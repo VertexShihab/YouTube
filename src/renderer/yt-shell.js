@@ -457,12 +457,25 @@ export const RESETTABLE_KEYS = [
   "youtube.sidebar-state",
   "yt.max-height",
   "yt.sponsorblock",
+  "yt.dearrow",
+  "yt.autoplay-next",
+  "yt.proxy.v1",
+  "youtube.media-keys",
+  "youtube.keep-screen-on",
   PREF_KEYS.reduceMotion,
   PREF_KEYS.autostart,
   PREF_KEYS.closeToTray,
 ];
 
 export function resetSettings(store = storage()) {
+  try {
+    const prefs = JSON.parse(store?.getItem("youtube.player.prefs") || "{}");
+    delete prefs.ambient; delete prefs.seekPreview;
+    delete prefs.speed; delete prefs.aspect;
+    delete prefs.subStyle; delete prefs.subPos; delete prefs.audioPref; delete prefs.autoPip;
+    delete prefs.playbackDiagnostics;
+    store?.setItem("youtube.player.prefs", JSON.stringify(prefs));
+  } catch { /* ignore */ }
   for (const key of RESETTABLE_KEYS) {
     try {
       store?.removeItem(key);

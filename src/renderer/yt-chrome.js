@@ -16,6 +16,8 @@
 import { icon } from "./icons.js";
 import { escapeHtml, formatDuration, state, setSponsorBlock, isIncognito, onIncognitoChange, youtubeQueue } from "./yt-state.js";
 import { attachPlayer, qualityOptions } from "./yt-player.js";
+import { mediaController } from "./yt-media.js";
+import { layerCount } from "./yt-shell.js";
 
 /* ------------------------------ pure helpers ------------------------------ */
 
@@ -127,6 +129,16 @@ const TIMING = /^(\s*(?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3}\s+-->\s*(?:\d{1,2}:)?\d{2
  * stripped and replaced with one centred placement, and payloads
  * longer than two lines fold into the second line so a cue never
  * grows past two lines.
+ *
+ * YouTube VTT also embeds a STYLE block (::cue(c.colorE5E5E5),
+ * ::cue(c.bgcolor080808), …) and wraps payloads in
+ * <c.color…bgcolor…> spans. Those embedded rules beat the page's
+ * plain #video::cue for colour and backdrop — measured in the
+ * harness: Colour=Yellow still rendered white and Backdrop=Off
+ * still rendered the 0.75-alpha box, i.e. the Subtitle style
+ * controls looked dead. The STYLE block and the <c…> class tags
+ * are stripped here so the player's own cueStyleCss governs;
+ * <b>/<i>/<u> emphasis is kept (cueStyleCss recolours it).
  */
 export function liftCues(vtt, line = 84) {
   const at = Math.max(8, Math.min(92, Number(line) || 84));
@@ -146,7 +158,13 @@ export function liftCues(vtt, line = 84) {
     }
     payload = null;
   };
+  let inStyle = false; // inside a VTT STYLE block (dropped, see above)
   for (const raw of String(vtt || "").split("\n")) {
+    if (inStyle) {
+      if (raw.trim() === "") { inStyle = false; out.push(raw); }
+      continue;
+    }
+    if (!payload && /^STYLE\s*$/.test(raw.trim())) { inStyle = true; continue; }
     const m = TIMING.exec(raw);
     if (m) {
       flush();
@@ -155,7 +173,10 @@ export function liftCues(vtt, line = 84) {
       out.push(m[1].trimEnd() + (kept.length ? ` ${kept.join(" ")}` : "") + placement);
       payload = [];
     } else if (payload && raw.trim() !== "") {
-      payload.push(raw);
+      // Drop YouTube's <c.color…bgcolor…> class spans (their STYLE
+      // rules are gone above; the tags alone would still match
+      // ::cue(c) defaults in some engines). Text/emphasis stays.
+      payload.push(raw.replace(/<\/?c(?:\.[^>\s]+)?\s*>/gi, ""));
     } else {
       flush();
       out.push(raw);
@@ -199,9 +220,21 @@ export function cueStyleCss(style, playerHeight = 0) {
   const color = (SUB_COLORS.find((s) => s[0] === st.color) || SUB_COLORS[0])[2];
   const edge = (SUB_EDGES.find((s) => s[0] === st.edge) || SUB_EDGES[1])[2];
   const bg = (SUB_BGS.find((s) => s[0] === st.bg) || SUB_BGS[1])[2];
-  return `#video::cue{font-size:${size};color:${color};text-shadow:${edge};background:${bg};` +
+  // Only ::cue-allowed properties (WebVTT cue cascade): the old
+  // padding/border-radius are not allowed on ::cue and Chromium
+  // silently drops them; background-color, not the shorthand, so
+  // the backdrop value is unambiguous. The ::cue(b/i/u/c) rules
+  // carry the same colour/backdrop/edge: styles.css recolours
+  // <b> gold and <i> blue, and a surviving inner span would
+  // otherwise ignore the Colour/Backdrop/Outline picks.
+  const paint = `color:${color};background-color:${bg};text-shadow:${edge};`;
+  return `#video::cue{font-size:${size};${paint}` +
     `font-family:var(--app-font,"DM Sans"),"Segoe UI","Nirmala UI","Noto Sans Bengali","Hind Siliguri","Noto Sans Devanagari",system-ui,sans-serif;` +
-    `line-height:1.35;padding:0.1em 0.45em;border-radius:0.32em;}` +
+    `font-weight:600;line-height:1.35;}` +
+    // Inner spans: colour/edge follow the pick, backdrop stays
+    // transparent — the root cue already paints the box, and a
+    // second translucent layer showed as a darker patch (harness).
+    `#video::cue(b),#video::cue(i),#video::cue(u),#video::cue(c){color:${color};background-color:transparent;text-shadow:${edge};}` +
     `#player-root.mini #video::cue{font-size:12px;}`;
 }
 
@@ -226,6 +259,13 @@ function prefs() {
 }
 function savePrefs(patch) {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify({ ...prefs(), ...patch })); } catch { /* ignore */ }
+}
+
+/** Playback diagnostics (the truth line under Quality: decoded
+ *  size, codec, bitrate, dropped frames) is opt-in: hidden unless
+ *  Settings > Playback turned it on. Default off. */
+export function playbackDiagnosticsEnabled(source) {
+  return source?.playbackDiagnostics === true;
 }
 
 /* ------------------------------ singleton ------------------------------ */
@@ -257,6 +297,9 @@ export function pauseSessionAudio() {
     // PiP owns playback in its own window; closing it normally
     // resumes here, so flag the return as suspended (wirePipEvents).
     P._pipSuspended = true;
+    P._pipReturnTo = null;
+    P._pipReturnRequested = false;
+    P._autoPipFrom = null;
     P.pipOut = false;
     P.root.classList.remove("pip-out");
     window.desktop?.pipClose?.().catch(() => {});
@@ -297,6 +340,8 @@ function build() {
     speed: SPEEDS.includes(prefs().speed) ? prefs().speed : 1,
     ambient: prefs().ambient === true,
     seekPreview: prefs().seekPreview !== false,
+    autoPip: prefs().autoPip !== false,
+    playbackDiagnostics: playbackDiagnosticsEnabled(prefs()),
     mutedCats: Array.isArray(prefs().sbMuted) ? prefs().sbMuted : [],
     subStyle: { size: "m", color: "white", edge: "shadow", bg: "soft", ...(prefs().subStyle || {}) },
     subPos: Number.isFinite(prefs().subPos) ? prefs().subPos : 84,
@@ -439,6 +484,40 @@ function build() {
 
   wireChrome();
   wirePipEvents();
+  wireWindowMinimize();
+  window.addEventListener("yt:player-prefs", () => {
+    const pr = prefs();
+    p.ambient = pr.ambient === true;
+    p.seekPreview = pr.seekPreview !== false;
+    p.autoPip = pr.autoPip !== false;
+    p.playbackDiagnostics = playbackDiagnosticsEnabled(pr);
+    p.root.classList.toggle("ambient-on", p.ambient);
+    ambientSync();
+    if (!p.seekPreview) stopPreview();
+    // Settings -> Player (features 3 + 10): default speed / aspect /
+    // subtitle style apply to the video on screen at once, not only
+    // to the next one. Values were validated by yt-player-prefs.js;
+    // re-check here so a hand-edited store cannot break the player.
+    if (SPEEDS.includes(pr.speed) && pr.speed !== p.speed) {
+      p.speed = pr.speed;
+      p.engine?.setSpeed?.(pr.speed);
+      p.video.playbackRate = pr.speed;
+    }
+    if (ASPECTS.some((a) => a[0] === pr.aspect) && pr.aspect !== p.aspect) {
+      p.aspect = pr.aspect;
+      paintAspect();
+    }
+    if (pr.subStyle && typeof pr.subStyle === "object") {
+      p.subStyle = { size: "m", color: "white", edge: "shadow", bg: "soft", ...pr.subStyle };
+      paintCueStyle();
+    }
+    if (Number.isFinite(pr.subPos) && pr.subPos !== p.subPos) {
+      p.subPos = Math.max(8, Math.min(92, Math.round(pr.subPos)));
+      applySubPosToCues();
+      if (p.session) applyCaptions();
+    }
+    if (p.menuOpen && p.session) paintMenu();
+  });
   wireGamepad();
   return p;
 }
@@ -588,11 +667,16 @@ function onKey(e) {
   if (p.pipOut) {
     if (e.code === "KeyI" && !e.ctrlKey && !e.metaKey && !e.altKey && !isField(e.target)) {
       e.preventDefault();
-      window.desktop?.pipRequestReturn?.().catch(() => {});
+      requestPipReturn("mini");
     }
     return;
   }
   if (!document.getElementById("modal-root").hidden) return;
+  // A shell layer (settings sheet, anchored menu, save picker) sits
+  // over the player: Esc closes that layer (yt-app), and player
+  // keys must not act behind it. The player menu is not a layer.
+  if (layerCount() > 0) return;
+  if (e.defaultPrevented) return;
   if (e.code === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const t = e.target;
     if (t && (t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable ||
@@ -953,8 +1037,36 @@ function updateSkipPill() {
 /* ------------------------------ captions ------------------------------ */
 
 function paintCueStyle() {
+  if (!P?.cueStyle) return;
   const h = P.root?.clientHeight || P.video?.clientHeight || 0;
   P.cueStyle.textContent = cueStyleCss(P.subStyle, h);
+}
+/** One cue's placement, mirroring liftCues' baked-in settings:
+ *  bottom anchored at `pos`% of player height, centred, 84% wide.
+ *  Applied to live cues so Position moves the on-screen cue at
+ *  once — and still works when the VTT fetch failed and the track
+ *  loaded direct from YouTube with its own bottom-left placement
+ *  (liftCues never ran on that path). */
+export function placeCue(cue, pos) {
+  if (!cue) return false;
+  try {
+    cue.snapToLines = false;
+    cue.line = Math.max(8, Math.min(92, Math.round(Number(pos) || 84)));
+    cue.lineAlign = "end";
+    cue.position = 50;
+    cue.positionAlign = "center";
+    cue.align = "center";
+    cue.size = 84;
+    return true;
+  } catch { return false; /* read-only cue in some engines */ }
+}
+function applySubPosToCues() {
+  let placed = 0;
+  for (const track of P.video?.textTracks || []) {
+    if (track.mode === "disabled" || !track.cues) continue;
+    for (const cue of track.cues) if (placeCue(cue, P.subPos)) placed++;
+  }
+  return placed;
 }
 function paintCc() {
   const has = !!P.session?.subtitles?.length;
@@ -967,6 +1079,7 @@ function paintCc() {
   $("p-subs").title = has ? "Subtitles (C)" : "No subtitles for this video";
 }
 async function applyCaptions() {
+  paintCueStyle(); // size re-measured against the live player height
   paintCc(); // CC button syncs with the toggle at once, not after fetch
   const subs = P.session?.subtitles || [];
   const gen = (P._captionGen = (P._captionGen || 0) + 1);
@@ -986,6 +1099,7 @@ async function applyCaptions() {
   const key = `${P.session.videoId}|${P.captionIndex}|${P.subPos}`;
   if (P._captionKey === key && P.captionTrack) {
     if (P.captionTrack.track) P.captionTrack.track.mode = "showing";
+    applySubPosToCues();
     paintCc();
     return;
   }
@@ -1019,6 +1133,9 @@ async function applyCaptions() {
       if (P.menuOpen) paintMenu();
     }
   });
+  // Direct-load fallback cues arrive with YouTube placement;
+  // place them (and blob cues, belt-and-braces) once parsed.
+  track.addEventListener("load", () => { if (P.captionTrack === track) applySubPosToCues(); });
   track.src = src;
   P.video.append(track);
   P.captionTrack = track;
@@ -1117,6 +1234,7 @@ function openMenu() {
   P.menuOpen = true;
   $("p-menu").hidden = false;
   P.root.classList.remove("idle", "chrome-hidden");
+  paintCueStyle();
   paintMenu();
 }
 function closeMenu() {
@@ -1184,17 +1302,34 @@ function paintMenu() {
   // and showing the cap there was the "720p" that looked like 480p.
   // No engine height yet (attaching / HLS ABR) reads "Auto".
   const currentHeight = P.engine?.height || 0;
-  const truthLine = P.engine?.truthLine ? P.engine.truthLine() : "";
+  // Auto owns quality until an exact pick; its row stays active
+  // while adaptation moves the height, labelled with the height
+  // actually playing. Picking Auto after an exact pick hands
+  // control back to the network-adaptive engine.
+  const autoQuality = P.engine?.autoQuality !== false;
+  const autoLabel = currentHeight ? `Auto · ${currentHeight}p` : "Auto";
+  const truthLine = P.playbackDiagnostics && P.engine?.truthLine ? P.engine.truthLine() : "";
   const qualityField = qOpts.length
-    ? selectField("Quality", "quality", qOpts.map((o) => ({
-        label: o.label,
-        active: o.value === currentHeight,
-        onclick: async () => {
-          toast(`Quality ${o.label}`, 1600);
-          await P.engine?.setQuality(o.value);
-          paintMenu();
+    ? selectField("Quality", "quality", [
+        {
+          label: autoLabel,
+          active: autoQuality,
+          onclick: async () => {
+            toast("Quality Auto", 1600);
+            await P.engine?.setQuality(0);
+            paintMenu();
+          },
         },
-      })), currentHeight ? null : "Auto")
+        ...qOpts.map((o) => ({
+          label: o.label,
+          active: !autoQuality && o.value === currentHeight,
+          onclick: async () => {
+            toast(`Quality ${o.label}`, 1600);
+            await P.engine?.setQuality(o.value);
+            paintMenu();
+          },
+        })),
+      ], autoQuality ? autoLabel : null)
     : null;
   const qualityNote = truthLine
     ? el("div", { class: "pm-empty pm-quality-note" }, truthLine)
@@ -1261,6 +1396,11 @@ function paintMenu() {
                     ? P.mutedCats.filter((x) => x !== c)
                     : [...new Set([...P.mutedCats, c])];
                   savePrefs({ sbMuted: P.mutedCats });
+                  // Live: enabling a category while already inside
+                  // one of its segments skips now, not next segment.
+                  if (want && state.sponsorBlock) {
+                    P.engine?.setSponsorBlock(true, P.session?.sponsorSegments);
+                  }
                   paintMenu();
                 };
                 return el("div", { class: "pm-field pm-skip-row", "data-skip-cat": c },
@@ -1287,9 +1427,13 @@ function paintMenu() {
         chip("Off", !P.seekPreview, () => { P.seekPreview = false; savePrefs({ seekPreview: false }); stopPreview(); paintMenu(); }),
         chip("On", P.seekPreview, () => { P.seekPreview = true; savePrefs({ seekPreview: true }); paintMenu(); }))));
 
+  // Order (Shihab): … Subtitle style, then the Skip box, then
+  // Keyboard shortcuts. The SponsorBlock Off/On row stays in the
+  // play group; only the collapsible Skip box moves down.
   const groups = [
-    group("play", null, speedField, qualityField, qualityNote, subsRow, subsNote, sbRow, sbCats, sbNote, ambientRow, previewRow),
+    group("play", null, speedField, qualityField, qualityNote, subsRow, subsNote, sbRow, sbNote, ambientRow, previewRow),
     subsOn && subs.length ? subStyleGroup() : null,
+    sbCats ? group("skip", null, sbCats) : null,
     group("keys", null, keysToggle(), P.keysOpen ? keysGuide() : null),
   ].filter(Boolean);
 
@@ -1359,7 +1503,8 @@ function styleSub(patch) {
 function setSubPos(pos) {
   P.subPos = Math.max(8, Math.min(92, Math.round(pos)));
   savePrefs({ subPos: P.subPos });
-  applyCaptions(); // cue line is baked into the lifted VTT
+  applySubPosToCues(); // on-screen cue moves now, not after a refetch
+  applyCaptions(); // cue line is also baked into the lifted VTT
   paintMenu();
 }
 function keysToggle() {
@@ -1396,7 +1541,7 @@ function stepQueue(dir) {
     const queued = dir > 0 ? youtubeQueue.next() : youtubeQueue.previous();
     if (queued && queued.id !== s.videoId) {
       dismissCountdown();
-      s.onNavigate?.(queued.id, s);
+      navigateInSurface(queued.id);
       return;
     }
     if (queued && queued.id === s.videoId && dir > 0) {
@@ -1407,7 +1552,7 @@ function stepQueue(dir) {
   const next = queueStep(s.queue, s.videoId, dir);
   if (!next) { toast(dir > 0 ? "No next video" : "No previous video", 1800); return; }
   dismissCountdown();
-  s.onNavigate?.(next.id, s);
+  navigateInSurface(next.id);
 }
 function onEnded() {
   const s = P.session;
@@ -1478,7 +1623,7 @@ function advanceAutoNext() {
   if (youtubeQueue.getState().items.some((i) => i.id === st.next.id)) {
     youtubeQueue.setCurrent(st.next.id);
   }
-  P.session?.onNavigate?.(st.next.id, P.session);
+  navigateInSurface(st.next.id);
 }
 function dismissCountdown() {
   if (!P?.countdown) return;
@@ -1489,11 +1634,72 @@ function dismissCountdown() {
   P.root.classList.remove("countdown");
 }
 
+/* ------------------------------ surface ------------------------------ */
+// One playback surface at a time: watch XOR mini XOR PiP.
+// Internal switches (next/prev/auto-next/up-next pick) stay on the
+// active surface; opening a watch page closes mini/PiP.
+export function surfaceTransition(current, action) {
+  const cur = ["watch","mini","pip"].includes(current) ? current : "watch";
+  switch (action) {
+    case "enter-mini": return cur === "pip" ? "mini" : "mini";
+    case "open-pip": return "pip";
+    case "pip-close": return "mini";
+    case "pip-expand": return "watch";
+    case "open-watch": return "watch";
+    case "switch-video": return cur;
+    case "close": return null;
+    default: return cur;
+  }
+}
+export function playbackSurface() {
+  if (!P?.session) return null;
+  return P.pipOut ? "pip" : P.mini ? "mini" : "watch";
+}
+/** Feature 12 — auto-PiP on minimize: minimising the main window
+ *  while a video is playing pops it into the always-on-top PiP
+ *  window (the in-app mini card would be minimised with the app,
+ *  so PiP is the only surface that stays visible). Paused/ended
+ *  videos and an already-floating PiP are left alone; the pref
+ *  (Settings > Playback, on by default) turns the whole thing off.
+ *  Returns the surface to move to, or null for "do nothing". */
+export function minimizeAutoPip({ enabled = true, surface = null, playing = false, ended = false } = {}) {
+  if (!enabled || !playing || ended) return null;
+  return surface === "watch" || surface === "mini" ? "pip" : null;
+}
+/** Restoring the main window hands an auto-opened PiP back to the
+ *  surface it came from (watch or mini). A PiP the user opened by
+ *  hand (autoFrom null) or already closed/expanded stays put. */
+export function restoreAutoPip({ autoFrom = null, surface = null } = {}) {
+  return (autoFrom === "watch" || autoFrom === "mini") && surface === "pip" ? autoFrom : null;
+}
+function syncSurface() {
+  const p = P; if (!p) return;
+  // Invariant: mini and PiP never coexist.
+  if (p.pipOut && p.mini) hideMiniChrome();
+  p.surface = playbackSurface();
+  if (p.root?.dataset) p.root.dataset.surface = p.surface || "none";
+}
+function hideMiniChrome() {
+  const p = P;
+  p.mini = false;
+  p.miniUpNextEl.hidden = true;
+  p.root.classList.remove("mini");
+  p.miniBar.hidden = true;
+}
+function navigateInSurface(id, opts = {}) {
+  const s = P.session;
+  s?.onNavigate?.(id, s, { ...opts, surface: playbackSurface() || "watch" });
+}
+
 /* ------------------------------ mini ------------------------------ */
 
 export function enterMini() {
   const p = build();
-  if (!p.session || p.mini || p.pipOut) return;
+  if (!p.session || p.mini) return;
+  if (p.pipOut) {
+    requestPipReturn("mini");
+    return;
+  }
   if (document.fullscreenElement) {
     p._leavingFullscreen = true;
     document.exitFullscreen().catch(() => {});
@@ -1511,12 +1717,13 @@ export function enterMini() {
   applyMiniPos();
   paintPlay();
   ambientSync();
+  syncSurface();
   p.session.onMiniChange?.(true);
 }
 export function exitMini() {
   const p = build();
   if (p.pipOut) {
-    window.desktop?.pipRequestReturn?.().catch(() => {});
+    requestPipReturn("watch");
     return;
   }
   if (!p.mini) return;
@@ -1541,6 +1748,7 @@ function leaveMiniToSlot(slot) {
   slot.append(p.root);
   p.root.classList.add("watch-page");
   p.root.hidden = false;
+  syncSurface();
   wake();
   ambientSync();
 }
@@ -1601,7 +1809,7 @@ function toggleMiniUpNext() {
     ...(rows.length
       ? rows.map((v, i) => el("button", {
           class: "p-mini-upnext-row", type: "button", title: v.title || "",
-          onclick: () => { host.hidden = true; s.onNavigate?.(v.id, s); },
+          onclick: () => { host.hidden = true; navigateInSurface(v.id); },
         }, el("span", { class: "p-mini-upnext-no" }, String(i + 1)),
            el("span", { class: "p-mini-upnext-title" }, v.title || v.id)))
       : [el("div", { class: "p-mini-upnext-empty" }, "No more videos after this one.")]));
@@ -1634,57 +1842,167 @@ function pipPayload() {
     qualityHeight: p.engine?.height || state.maxHeight,
     aspect: p.aspect,
     captionsOn: p.captionsOn,
+    subStyle: p.subStyle,
+    subPos: p.subPos,
     captionIndex: p.captionIndex,
     sponsorBlock: state.sponsorBlock,
     sbMuted: p.mutedCats,
     autoplayNext: s.autoplayNext !== false,
   };
 }
+/** Ask PiP to hand playback back to a named surface. The request
+ *  flag is what lets resume() tell "main asked for mini" apart
+ *  from the user pressing expand in PiP (focus=true, always watch)
+ *  even though PiP answers both with focus=true. */
+function requestPipReturn(to) {
+  const p = P;
+  p._pipReturnTo = to;
+  p._pipReturnRequested = true;
+  window.desktop?.pipRequestReturn?.().catch(() => {});
+}
 async function togglePip() {
   const p = build();
-  if (!p.session) return;
+  if (!p.session || p._pipOpening) return;
   if (p.pipOut) {
-    window.desktop?.pipRequestReturn?.().catch(() => {});
+    requestPipReturn("mini");
     return;
   }
+  await openPip(null);
+}
+/** Open the PiP window from watch or mini. `autoFrom` is the
+ *  origin surface when feature 12 opened it on minimize (null for
+ *  a manual open): restoring the window then returns it there. */
+async function openPip(autoFrom) {
+  const p = build();
+  if (!p.session || p.pipOut || p._pipOpening) return false;
+  const fromMini = p.mini;
   const payload = pipPayload();
+  p._pipOpening = true;
   try {
     await window.desktop.pipOpen(payload);
   } catch {
-    // No PiP window (browser harness / backend down): native PiP if
-    // the element offers it, else say so. Never a fake button.
-    if (document.pictureInPictureEnabled && p.video.requestPictureInPicture) {
-      try { await p.video.requestPictureInPicture(); return; } catch { /* fall through */ }
-    }
+    p._pipOpening = false;
+    // No native PiP fallback: WebView2 labels it with the app origin
+    // (tauri.localhost) instead of YouTube. Own PiP window or toast.
     toast("Picture-in-picture is unavailable here", 3200);
-    return;
+    return false;
   }
+  p._pipOpening = false;
+  p._pipReturnTo = fromMini ? "mini" : "watch";
+  p._pipReturnRequested = false;
+  p._autoPipFrom = autoFrom || null;
+  if (fromMini) hideMiniChrome(); // mini closes, PiP is the surface
   p.pipOut = true;
   p.root.classList.add("pip-out");
+  syncSurface();
   p.video.pause();
   p.engine?.audioEl?.pause?.();
   closeMenu();
   ambientSync();
   p.session.onMiniChange?.(true);
+  return true;
+}
+/** Feature 12: Rust reports main-window minimise/restore (title-bar
+ *  button, taskbar, Win+D alike — see on_window_event in main.rs).
+ *  Minimise pops a playing watch/mini session into PiP; restore
+ *  returns an auto-opened PiP to its origin surface. A PiP the
+ *  user closed or expanded by hand is never second-guessed:
+ *  resume() clears _autoPipFrom, so restore then does nothing. */
+function wireWindowMinimize() {
+  const p = P;
+  window.desktop?.onWindowMinimized?.(() => {
+    const surface = playbackSurface();
+    const target = minimizeAutoPip({
+      enabled: p.autoPip,
+      surface,
+      playing: !!p.session && !p.video.paused,
+      ended: !!p.video.ended,
+    });
+    if (target === "pip") openPip(surface);
+  });
+  window.desktop?.onWindowRestored?.(() => {
+    const back = restoreAutoPip({ autoFrom: p._autoPipFrom, surface: playbackSurface() });
+    if (back && !p._pipReturnRequested) requestPipReturn(back);
+  });
 }
 function wirePipEvents() {
   const p = P;
   const resume = (payload) => {
     const suspended = !!p._pipSuspended;
+    // Stale return after watch-open/close already took over: ignore,
+    // it must not hijack the new surface.
+    if (!p.pipOut && !suspended) return;
     p._pipSuspended = false;
-    if (!p.pipOut && !payload) return;
-    const wasOut = p.pipOut || suspended;
+    const focus = payload?.focus;
+    // A return the main window asked for (mini restore, I key,
+    // window un-minimise) lands on the surface it named; PiP's own
+    // expand/close buttons decide by focus as before.
+    const returnTo = p._pipReturnRequested && p._pipReturnTo ? p._pipReturnTo
+      : focus === true ? "watch"
+      : focus === false ? "mini"
+      : (p._pipReturnTo || "mini");
+    p._pipReturnTo = null;
+    p._pipReturnRequested = false;
+    p._autoPipFrom = null;
     p.pipOut = false;
     p.root.classList.remove("pip-out");
     const st = payload?.state || payload;
+    // SponsorBlock toggles made in PiP land here: persist + live
+    // engine, or returning silently reverted them.
+    if (st && typeof st.sponsorBlock === "boolean" && st.sponsorBlock !== state.sponsorBlock) {
+      setSponsorBlock(st.sponsorBlock);
+    }
+    if (st && Array.isArray(st.sbMuted)) {
+      p.mutedCats = st.sbMuted.filter((c) => typeof c === "string");
+      savePrefs({ sbMuted: p.mutedCats });
+    }
+    if (st && Array.isArray(st.sponsorSegments) && p.session) {
+      p.session.sponsorSegments = st.sponsorSegments;
+    }
+    if (p.engine && st && typeof st.sponsorBlock === "boolean") {
+      p.engine.setSponsorBlock(st.sponsorBlock, p.session?.sponsorSegments);
+    }
+    if (suspended) { syncSurface(); return; }
     if (st && st.videoId && p.session && st.videoId !== p.session.videoId) {
-      // PiP advanced to another video: take over that session.
-      p.session.onNavigate?.(st.videoId, p.session, { startAt: st.time || 0, resumePlay: st.playing !== false && !suspended });
+      // PiP switched video: land on the return surface with it.
+      if (returnTo === "mini") {
+        // Show mini shell first so the switch loads into it.
+        p.mini = true;
+        p.root.classList.add("mini");
+        document.body.append(p.root);
+        p.root.hidden = false;
+        p.miniBar.hidden = false;
+        applyMiniPos();
+        syncSurface();
+      }
+      p.session.onNavigate?.(st.videoId, p.session, {
+        startAt: st.time || 0,
+        resumePlay: st.playing !== false,
+        surface: returnTo,
+      });
       return;
     }
     if (st && Number.isFinite(st.time)) seekTo(st.time);
-    if (st && st.playing !== false && !suspended) p.video.play().catch(() => {});
-    if (wasOut) p.session?.onMiniChange?.(false);
+    if (returnTo === "mini") {
+      const wasMini = p.mini;
+      p.mini = false; // enterMini re-adds chrome at saved position
+      enterMini();
+      if (!wasMini && st && st.playing === false) p.video.pause();
+      else if (st && st.playing !== false) p.video.play().catch(() => {});
+    } else {
+      // Expand: watch surface. If root is parked in body (came
+      // from mini), re-open the watch page at PiP position.
+      syncSurface();
+      if (p.root.parentElement === document.body && p.session) {
+        p.session.onExpand?.(p.session.videoId, {
+          startAt: st?.time || p.video.currentTime || 0,
+          resumePlay: st?.playing !== false,
+        });
+      } else if (st && st.playing !== false) {
+        p.video.play().catch(() => {});
+      }
+      p.session?.onMiniChange?.(false);
+    }
     wake(true);
   };
   window.desktop?.onPipReturn?.((payload) => resume(payload));
@@ -1756,7 +2074,7 @@ async function recoverPlayback(session, slot, api, manual, cause) {
     p.session = null; // force a fresh engine on the new URLs
     p.playbackFailed = false;
     if (p.engine) { p.engine.stop(); p.engine = null; }
-    await openSession(keep, p.mini ? document.body : slot);
+    await openSession(keep, p.mini ? document.body : slot, { keepMini: p.mini });
     if (p.mini) enterMiniKeep();
   } catch (e) {
     p.playbackFailed = true;
@@ -1788,7 +2106,7 @@ export function resolveSessionStart(session, currentTime = 0) {
   return { seek: startAt, play: typeof s.resumePlay === "boolean" ? s.resumePlay : true };
 }
 
-export async function openSession(session, slot) {
+export async function openSession(session, slot, opts = {}) {
   const p = build();
   if (p.session && p.session.videoId === session.videoId && p.engine && !p.pipOut && !p.playbackFailed) {
     // Same video and the stream is healthy: keep it. A failed
@@ -1796,7 +2114,8 @@ export async function openSession(session, slot) {
     // fresh streams, use those. Position follows intent
     // (resolveSessionStart): fresh click restarts at 0.
     p.session = { ...p.session, ...session };
-    if (p.mini) leaveMiniToSlot(slot);
+    if (p.mini && !opts.keepMini) leaveMiniToSlot(slot);
+    else if (p.mini && opts.keepMini) { p.miniTitleEl.textContent = session.details?.title || ""; }
     else { slot.append(p.root); p.root.classList.add("watch-page"); p.root.hidden = false; }
     const start = resolveSessionStart(session, p.video.currentTime || 0);
     if (start.seek != null) seekTo(start.seek);
@@ -1807,11 +2126,15 @@ export async function openSession(session, slot) {
     wake();
     return p.session;
   }
-  if (p.pipOut) {
+  if (p.pipOut && !opts.keepMini) {
     p.pipOut = false;
+    p._pipReturnTo = null;
+    p._pipReturnRequested = false;
+    p._autoPipFrom = null;
     p.root.classList.remove("pip-out");
     window.desktop?.pipClose?.().catch(() => {});
   }
+  if (p.mini && !opts.keepMini) hideMiniChrome();
   dismissCountdown();
   closeMenu();
   if (p.engine) { p.engine.stop(); p.engine = null; }
@@ -1819,10 +2142,12 @@ export async function openSession(session, slot) {
   p.hasPlayed = false;
   p.playbackFailed = false;
   p.captionIndex = pickCaptionIndex(session.subtitles || []);
-  if (p.mini) {
-    // Next video from the mini card keeps the card (AniFam rule for
-    // mini up-next picks); the watch slot is not on screen.
+  if (p.mini && opts.keepMini) {
+    // Internal switch: new video plays in the mini card.
     p.miniTitleEl.textContent = session.details?.title || "";
+    document.body.append(p.root);
+    p.root.hidden = false;
+    p.miniBar.hidden = false;
   } else {
     slot.append(p.root);
     p.root.classList.add("watch-page");
@@ -1841,6 +2166,8 @@ export async function openSession(session, slot) {
   const api = session.youtube || window.youtube;
   p.engine = await attachPlayer(p.video, null, session.streams, {
     youtube: api,
+    videoId: session.videoId,
+    onSponsorSegments: (segments) => { session.sponsorSegments = segments; if (p.session === session) { paintMarks(); if (p.menuOpen) paintMenu(); } },
     startAt: session.startAt || 0,
     audioTracks: session.audioTracks || [],
     selectedAudioTrackId: session.selectedAudioTrackId || null,
@@ -1878,6 +2205,7 @@ export async function openSession(session, slot) {
   applyCaptions();
   paintPlay();
   paintMarks();
+  syncSurface();
   wake();
   ambientSync();
   return session;
@@ -1913,6 +2241,9 @@ export function closeSession() {
   }
   if (p.engine) { p.engine.stop(); p.engine = null; }
   p.session = null;
+  p._pipReturnTo = null;
+  p._pipReturnRequested = false;
+  p._autoPipFrom = null;
   p.mini = false;
   p.root.classList.remove("mini", "idle", "chrome-hidden", "clean", "watch-page", "countdown");
   p.miniBar.hidden = true;
@@ -1925,35 +2256,36 @@ export function closeSession() {
   document.body.append(p.root);
   p.root.hidden = true;
   ambientSync();
-  if (navigator.mediaSession) {
-    try { navigator.mediaSession.metadata = null; } catch { /* ignore */ }
-  }
+  // Features 2/19: overlay cleared, media keys unbound, wake lock
+  // and native keep-awake released (yt-media.js).
+  mediaController().clear();
 }
 
-/** Media Session handlers bound to the live session (full set). */
+/**
+ * Features 2/19: bind media keys / Windows media overlay and
+ * keep-screen-on to the live session. yt-media.js owns the page
+ * Media Session (metadata, playback/position state, full handler
+ * set), the native SMTC mirror, hardware-key keydown, and the
+ * WakeLock; this only hands it the session's transport actions.
+ */
 export function bindMediaSession(details, thumb) {
   const p = build();
-  if (!navigator.mediaSession) return;
-  try {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: details?.title || "",
-      artist: details?.channelName || "",
-      artwork: thumb ? [{ src: thumb, sizes: "512x512", type: "image/jpeg" }] : [],
-    });
-    const handlers = {
-      play: () => p.video.play().catch(() => {}),
+  mediaController().bind({
+    details,
+    thumb,
+    video: p.video,
+    handlers: {
+      // Ended -> replay() (audio element + countdown handled there),
+      // never a bare play() parked at the end.
+      play: () => { if (p.video.ended) replay(); else p.video.play().catch(() => {}); },
       pause: () => p.video.pause(),
-      seekbackward: (d) => nudge(-(d.seekOffset || 10)),
-      seekforward: (d) => nudge(d.seekOffset || 10),
-      seekto: (d) => { if (d.seekTime != null) seekTo(d.seekTime); },
       stop: () => p.video.pause(),
-      previoustrack: () => stepQueue(-1),
-      nexttrack: () => stepQueue(1),
-    };
-    for (const [action, handler] of Object.entries(handlers)) {
-      try { navigator.mediaSession.setActionHandler(action, handler); } catch { /* unsupported */ }
-    }
-  } catch { /* ignore */ }
+      prev: () => stepQueue(-1),
+      next: () => stepQueue(1),
+      seekBy: (secs) => nudge(secs),
+      seekTo: (secs) => seekTo(secs),
+    },
+  });
 }
 
 export { escapeHtml };

@@ -19,6 +19,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-deep-link = "2"
+# Native folder picker for Settings > Downloads folder (feature 5).
+# Called from Rust only; the renderer gets no dialog permission.
+tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tokio = { version = "1", features = ["sync", "time", "macros"] }
+
+# Features 2/19 (media keys / Windows media overlay + keep screen
+# on): native SMTC session and SetThreadExecutionState, Windows
+# only — other platforms keep the page Media Session / WakeLock.
+[target.'cfg(target_os = "windows")'.dependencies]
+souvlaki = "0.8"
+windows = { version = "0.62", features = ["Win32_System_Power"] }

@@ -25,7 +25,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -71,6 +71,13 @@ pub struct InnertubeClient {
     /// googlevideo range-limits VISIONOS stream URLs minted with a WEB/account
     /// visitor (the first open-ended `Range: bytes=0-` request gets 403).
     visionos_visitor: Mutex<Option<String>>,
+    /// Incognito: anonymous calls (no session) use throwaway
+    /// visitors kept apart from the account-linked ones above and
+    /// never persisted, so incognito browsing cannot be tied to
+    /// the signed-in account through visitor data either.
+    incognito: AtomicBool,
+    incognito_visitor: Mutex<Option<String>>,
+    incognito_visionos_visitor: Mutex<Option<String>>,
     /// Where visitor data is persisted, once [`Self::load_visitor_store`]
     /// has been called. `None` (tests, one-off clients) keeps it memory-only.
     visitor_store: Mutex<Option<PathBuf>>,
@@ -97,6 +104,9 @@ impl InnertubeClient {
             http,
             visitor: Mutex::new(None),
             visionos_visitor: Mutex::new(None),
+            incognito: AtomicBool::new(false),
+            incognito_visitor: Mutex::new(None),
+            incognito_visionos_visitor: Mutex::new(None),
             visitor_store: Mutex::new(None),
             locale: Mutex::new(("en".to_owned(), "US".to_owned())),
             origin: origin.to_owned(),
@@ -222,6 +232,25 @@ impl InnertubeClient {
     /// crash mid-write can't leave a torn file). Best-effort and silent:
     /// visitor data is an optimisation, never worth failing a call over,
     /// and its value is never logged.
+    /// Whether incognito is on (anonymous calls go throwaway-visitor).
+    pub fn incognito(&self) -> bool {
+        self.incognito.load(Ordering::SeqCst)
+    }
+
+    /// Turn incognito on/off. Every transition drops the throwaway
+    /// visitors: a new incognito stretch starts unlinkable from the
+    /// last one, and nothing incognito-minted survives turning off.
+    pub fn set_incognito(&self, on: bool) {
+        if self.incognito.swap(on, Ordering::SeqCst) != on {
+            if let Ok(mut v) = self.incognito_visitor.lock() {
+                *v = None;
+            }
+            if let Ok(mut v) = self.incognito_visionos_visitor.lock() {
+                *v = None;
+            }
+        }
+    }
+
     fn persist_visitors(&self) {
         let path = match self.visitor_store.lock() {
             Ok(store) => match store.clone() {
@@ -246,12 +275,21 @@ impl InnertubeClient {
     /// The visitor sent to `client`: VISIONOS uses its own visitor only, never
     /// the shared WEB/ANDROID one (googlevideo serves a range-limited stream for
     /// VISIONOS URLs minted with a WEB visitor, e.g. the signed-in home feed's).
-    fn visitor_for(&self, client: &Client) -> String {
-        if client.name == "VISIONOS" {
-            self.visionos_visitor_data()
-        } else {
-            self.visitor_data()
-        }
+    /// The visitor for one call. `anonymous_incognito` (incognito on
+    /// and no session on the call) reads the throwaway slot; signed
+    /// calls and normal browsing read the account-linked slots.
+    fn visitor_for_mode(&self, client: &Client, anonymous_incognito: bool) -> String {
+        let slot = match (client.name == "VISIONOS", anonymous_incognito) {
+            (true, true) => &self.incognito_visionos_visitor,
+            (true, false) => &self.visionos_visitor,
+            (false, true) => &self.incognito_visitor,
+            (false, false) => &self.visitor,
+        };
+        slot.lock().ok().and_then(|v| v.clone()).unwrap_or_default()
+    }
+
+    fn anonymous_incognito(&self, session: Option<&Session>) -> bool {
+        self.incognito() && session.is_none()
     }
 
     /// Call `endpoint` as `client`. `body` is merged with the client context
@@ -312,7 +350,7 @@ impl InnertubeClient {
             endpoint,
             &hl,
             &gl,
-            &self.visitor_for(client),
+            &self.visitor_for_mode(client, self.anonymous_incognito(session)),
             session.map(|s| s.cookie()).unwrap_or_default(),
             session.and_then(|s| s.channel()).unwrap_or_default(),
             &body.to_string(),
@@ -345,7 +383,8 @@ impl InnertubeClient {
     /// retrying and any `Retry-After` the server sent.
     async fn call_once(&self, client: &Client, endpoint: &str, mut body: Value, session: Option<&Session>) -> Result<Value, CallFailure> {
         let (hl, gl) = self.locale();
-        let visitor = self.visitor_for(client);
+        let anonymous_incognito = self.anonymous_incognito(session);
+        let visitor = self.visitor_for_mode(client, anonymous_incognito);
         let mut ctx_client = client.context();
         ctx_client["hl"] = json!(hl);
         ctx_client["gl"] = json!(gl);
@@ -406,7 +445,17 @@ impl InnertubeClient {
         }
         let value: Value = serde_json::from_str(&text).map_err(|e| CallFailure::permanent(YtError::Parse(format!("{endpoint}: {e}"))))?;
         if let Some(v) = value.pointer("/responseContext/visitorData").and_then(Value::as_str) {
-            if client.name == "VISIONOS" {
+            if anonymous_incognito {
+                // Throwaway slot only, never persisted.
+                let slot = if client.name == "VISIONOS" {
+                    &self.incognito_visionos_visitor
+                } else {
+                    &self.incognito_visitor
+                };
+                if let Ok(mut slot) = slot.lock() {
+                    *slot = Some(v.to_owned());
+                }
+            } else if client.name == "VISIONOS" {
                 self.set_visionos_visitor(v);
             } else {
                 self.set_visitor(v);
@@ -678,6 +727,28 @@ mod tests {
         // ...and the VISIONOS visitor stays in its own slot.
         assert_eq!(client.visionos_visitor_data(), "VOS_VISITOR");
         assert_eq!(client.visitor_data(), "WEB_VISITOR");
+    }
+
+    #[tokio::test]
+    async fn incognito_anonymous_call_uses_throwaway_visitor() {
+        let (origin, handle) = serve_once(|_| json_response("200 OK", r#"{"responseContext":{"visitorData":"INCOG_VISITOR"},"ok":true}"#, "")).await;
+        let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build().unwrap();
+        let client = InnertubeClient::with_origin(http, &origin);
+        client.set_visitor("ACCOUNT_VISITOR");
+        client.set_incognito(true);
+        // Anonymous incognito call (browse_session() returns None):
+        // the account visitor must not go out...
+        client.call(&WEB, "browse", json!({"browseId": "FEwhat_to_watch"}), None).await.unwrap();
+        let raw = handle.await.unwrap();
+        assert!(!raw.contains("ACCOUNT_VISITOR"), "incognito call leaked the account visitor: {raw}");
+        assert!(!raw.to_ascii_lowercase().contains("x-goog-visitor-id"));
+        // ...and the minted visitor lands in the throwaway slot only.
+        assert_eq!(client.visitor_data(), "ACCOUNT_VISITOR");
+        assert_eq!(client.visitor_for_mode(&WEB, true), "INCOG_VISITOR");
+        // Toggling off and on again starts unlinkable.
+        client.set_incognito(false);
+        client.set_incognito(true);
+        assert_eq!(client.visitor_for_mode(&WEB, true), "");
     }
 
     #[tokio::test]

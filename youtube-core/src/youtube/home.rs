@@ -56,6 +56,9 @@ pub fn parse_home(resp: &serde_json::Value) -> HomePage {
         }
     }
     page.shelves = shelves;
+    if page.continuation.is_none() {
+        page.continuation = deep_continuation_token(resp);
+    }
     dedupe_page(&mut page);
     page
 }
@@ -83,6 +86,58 @@ fn finish_shelf(mut s: Shelf) -> Shelf {
     s
 }
 
+/// Tag for chip params that are browseEndpoint params, not a
+/// continuation token (see parse_rich_grid / home_continue).
+pub const BROWSE_PARAMS_PREFIX: &str = "browse-params:";
+
+/// The token inside one `continuationItemRenderer` holder, in
+/// every command shape WEB uses: direct continuationEndpoint,
+/// button command, and commandExecutorCommand wrapping either.
+/// Missing any one shape loses the token and the feed ends after
+/// that page — intermittently, whichever shape that page used.
+fn continuation_token_of(holder: &serde_json::Value) -> Option<&str> {
+    let item = holder.get("continuationItemRenderer")?;
+    [
+        "/continuationEndpoint/continuationCommand/token",
+        "/button/buttonRenderer/command/continuationCommand/token",
+        "/button/buttonRenderer/command/commandExecutorCommand/commands/0/continuationCommand/token",
+        "/continuationEndpoint/commandExecutorCommand/commands/0/continuationCommand/token",
+    ]
+    .iter()
+    .find_map(|ptr| item.pointer(ptr).and_then(serde_json::Value::as_str))
+    .filter(|t| !t.is_empty())
+}
+
+/// Last `continuationItemRenderer` token anywhere in the answer,
+/// document order. The feed token is the last item; shelf-level
+/// tokens sit mid-feed, so last wins. Chip-bar continuations are
+/// chipCloudChipRenderer, never this shape, so they cannot be
+/// mistaken for the feed token. Fallback for wrappers
+/// process_items does not know (deeper nesting than one level).
+pub fn deep_continuation_token(resp: &serde_json::Value) -> Option<String> {
+    fn walk(v: &serde_json::Value, found: &mut Option<String>) {
+        match v {
+            serde_json::Value::Object(map) => {
+                if let Some(token) = continuation_token_of(v) {
+                    *found = Some(token.to_owned());
+                }
+                for child in map.values() {
+                    walk(child, found);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for child in items {
+                    walk(child, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = None;
+    walk(resp, &mut found);
+    found
+}
+
 fn parse_rich_grid(grid: &serde_json::Value, page: &mut HomePage, shelves: &mut Vec<Shelf>) {
     let items = grid.get("contents").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
     process_items(&items, page, shelves);
@@ -91,7 +146,24 @@ fn parse_rich_grid(grid: &serde_json::Value, page: &mut HomePage, shelves: &mut 
             let cc = &c["chipCloudChipRenderer"];
             let label = parse::runs_text(&cc["text"]);
             if !label.is_empty() {
-                page.chips.push(Chip { label, params: cc["navigationEndpoint"]["continuationCommand"]["token"].as_str().unwrap_or_default().to_owned() });
+                // Two chip shapes: a continuation token, or a
+                // browseEndpoint with params (which must go back as
+                // browseId+params, not as a continuation — sending
+                // it as one errors and that chip feed ends at once).
+                // The browse form is tagged so home_continue can
+                // tell them apart; the frontend treats it as opaque.
+                let nav = &cc["navigationEndpoint"];
+                let params = nav["continuationCommand"]["token"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        nav["browseEndpoint"]["params"]
+                            .as_str()
+                            .filter(|p| !p.is_empty())
+                            .map(|p| format!("{BROWSE_PARAMS_PREFIX}{p}"))
+                    })
+                    .unwrap_or_default();
+                page.chips.push(Chip { label, params });
             }
         }
     }
@@ -111,24 +183,22 @@ fn process_items(items: &[serde_json::Value], page: &mut HomePage, shelves: &mut
         // The feed token item, bare or wrapped one level deep
         // (richItemRenderer / richSectionRenderer content, or inside
         // an itemSectionRenderer) — all shapes seen from WEB.
-        let token = [
-            "/continuationItemRenderer/continuationEndpoint/continuationCommand/token",
-            "/continuationItemRenderer/button/buttonRenderer/command/continuationCommand/token",
-            "/richItemRenderer/content/continuationItemRenderer/continuationEndpoint/continuationCommand/token",
-            "/richSectionRenderer/content/continuationItemRenderer/continuationEndpoint/continuationCommand/token",
-        ]
-        .iter()
-        .find_map(|ptr| item.pointer(ptr))
+        let token = continuation_token_of(item)
+            .or_else(|| {
+                [
+                    "/richItemRenderer/content",
+                    "/richSectionRenderer/content",
+                ]
+                .iter()
+                .find_map(|ptr| item.pointer(ptr).and_then(continuation_token_of))
+            })
         .or_else(|| {
             item.pointer("/itemSectionRenderer/contents")
                 .and_then(serde_json::Value::as_array)
                 .and_then(|contents| {
-                    contents.iter().find_map(|c| {
-                        c.pointer("/continuationItemRenderer/continuationEndpoint/continuationCommand/token")
-                    })
+                    contents.iter().find_map(continuation_token_of)
                 })
-        })
-        .and_then(serde_json::Value::as_str);
+        });
         if let Some(cont) = token {
             if !cont.is_empty() {
                 page.continuation = Some(cont.to_owned());
@@ -383,6 +453,9 @@ pub fn parse_home_continuation(resp: &serde_json::Value) -> HomePage {
         }
     }
     page.shelves.extend(extra);
+    if page.continuation.is_none() {
+        page.continuation = deep_continuation_token(resp);
+    }
     dedupe_page(&mut page);
     page
 }
@@ -390,8 +463,16 @@ pub fn parse_home_continuation(resp: &serde_json::Value) -> HomePage {
 /// The next page of the home feed by its continuation token (also used for
 /// filter-chip tokens). Returns a full [`HomePage`]: shelves in feed order,
 /// the next continuation token, and chips when the answer carried them.
+/// Browse body for a continuation token or tagged chip params.
+pub fn home_continue_body(token: &str) -> serde_json::Value {
+    match token.strip_prefix(BROWSE_PARAMS_PREFIX) {
+        Some(params) => json!({"browseId": "FEwhat_to_watch", "params": params}),
+        None => json!({"continuation": token}),
+    }
+}
+
 pub async fn home_continue(client: &InnertubeClient, token: &str, session: Option<&Session>) -> Result<HomePage, YtError> {
-    let mut resp = client.call(&WEB, "browse", json!({"continuation": token}), session).await?;
+    let mut resp = client.call(&WEB, "browse", home_continue_body(token), session).await?;
     strip_ads(&mut resp);
     Ok(parse_home_continuation(&resp))
 }
@@ -609,5 +690,62 @@ mod tests {
             assert_eq!(page.shelves[0].videos[0].id, "n1");
             assert!(page.continuation.is_some(), "wrapped token lost: {resp}");
         }
+    }
+    #[test]
+    fn continuation_token_every_command_shape_and_deep_nesting() {
+        // Each shape WEB has used for the feed token; missing one
+        // ends the feed after that page, intermittently.
+        let shapes = [
+            json!({"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "S1"}}}}),
+            json!({"continuationItemRenderer": {"button": {"buttonRenderer": {"command": {"continuationCommand": {"token": "S2"}}}}}}),
+            json!({"continuationItemRenderer": {"button": {"buttonRenderer": {"command": {"commandExecutorCommand": {"commands": [{"continuationCommand": {"token": "S3"}}]}}}}}}),
+            json!({"continuationItemRenderer": {"continuationEndpoint": {"commandExecutorCommand": {"commands": [{"continuationCommand": {"token": "S4"}}]}}}}),
+            json!({"continuationItemRenderer": {"trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN", "continuationEndpoint": {"continuationCommand": {"token": "S5", "request": "CONTINUATION_REQUEST_TYPE_BROWSE"}}}}),
+        ];
+        for (i, shape) in shapes.iter().enumerate() {
+            let resp = json!({"onResponseReceivedActions": [{"appendContinuationItemsAction": {"continuationItems": [
+                rich_video("n1"), shape
+            ]}}]});
+            let page = parse_home_continuation(&resp);
+            assert_eq!(page.continuation.as_deref(), Some(format!("S{}", i + 1).as_str()), "shape {i}");
+        }
+        // Nested deeper than process_items walks: deep fallback,
+        // last token in document order (shelf token mid-feed loses).
+        let deep = json!({"contents": {"richGridRenderer": {"contents": [
+            rich_video("v1"),
+            {"richSectionRenderer": {"content": {"richShelfRenderer": {"title": {"simpleText": "Shelf"}, "contents": [
+                {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "SHELF"}}}}
+            ]}}}},
+            {"richSectionRenderer": {"content": {"itemSectionRenderer": {"contents": [
+                {"richItemRenderer": {"content": {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "FEED_DEEP"}}}}}}
+            ]}}}}
+        ]}}});
+        assert_eq!(parse_home(&deep).continuation.as_deref(), Some("FEED_DEEP"));
+        // Chip-bar continuations are not the feed token.
+        let chips_only = json!({"contents": {"richGridRenderer": {
+            "header": {"feedFilterChipBarRenderer": {"contents": [
+                {"chipCloudChipRenderer": {"text": {"simpleText": "Music"}, "navigationEndpoint": {"continuationCommand": {"token": "CHIP"}}}}
+            ]}},
+            "contents": [rich_video("v1")]
+        }}});
+        assert_eq!(parse_home(&chips_only).continuation, None);
+    }
+
+    #[test]
+    fn chip_browse_endpoint_params_round_trip_as_browse_not_continuation() {
+        let resp = json!({"contents": {"richGridRenderer": {
+            "header": {"feedFilterChipBarRenderer": {"contents": [
+                {"chipCloudChipRenderer": {"text": {"simpleText": "All"}, "navigationEndpoint": {"continuationCommand": {"token": "ALL_TOK"}}}},
+                {"chipCloudChipRenderer": {"text": {"simpleText": "Music"}, "navigationEndpoint": {"browseEndpoint": {"browseId": "FEwhat_to_watch", "params": "MUSIC_PARAMS"}}}}
+            ]}},
+            "contents": [rich_video("v1")]
+        }}});
+        let page = parse_home(&resp);
+        assert_eq!(page.chips[0].params, "ALL_TOK");
+        assert_eq!(home_continue_body(&page.chips[0].params), json!({"continuation": "ALL_TOK"}));
+        assert_eq!(
+            home_continue_body(&page.chips[1].params),
+            json!({"browseId": "FEwhat_to_watch", "params": "MUSIC_PARAMS"})
+        );
     }
 }

@@ -907,7 +907,7 @@ test("shorts supply: shorts-less pages get a Shorts row from the shorts feed", (
   assert.equal(state.shortsSupply.continuation, "SX");
 });
 
-test("never ends: token exhausts, fresh seed chains 20+ pages, relax only after all-dup", () => {
+test("never ends: token exhausts, fresh seed chains 20+ pages, all-dup seed walks its token", () => {
   const state = { seen: new Set(), continuation: "T0", rhythm: home.createFeedRhythm(), usedTokens: new Set() };
   const emitted = [];
   let token = "T0";
@@ -941,16 +941,21 @@ test("never ends: token exhausts, fresh seed chains 20+ pages, relax only after 
   const ids = emitted.flatMap((b) => b.videos.map((v) => v.id));
   assert.equal(new Set(ids).size, ids.length, "top set never repeats");
   assert.ok(ids.length >= 20 * 12, `painted ${ids.length}`);
-  // Exhaustion of dedupe itself: fresh seed is all duplicates and
-  // its token was already used -> relax seen for the fresh seed
-  // only, paint it once, then dedupe applies inside the new epoch.
+  // Fresh seed is all duplicates and its token was already used:
+  // seen is never relaxed (repeat 0) and the token is adopted and
+  // walked until new videos appear past the depth already shown.
   const stale = { seen: new Set(mkVideos("top-", 16).map((v) => v.id)), continuation: null, rhythm: home.createFeedRhythm(), usedTokens: new Set(["F6"]) };
   home.markSeen(stale.rhythm, stale, [...stale.seen]);
-  const relaxed = home.mergeReseedPage(stale, { shelves: [{ title: "", videos: mkVideos("top-", 16) }], continuation: "F6" });
-  assert.equal(relaxed.relaxed, true);
-  assert.equal(relaxed.added, 16);
+  const walked = home.mergeReseedPage(stale, { shelves: [{ title: "", videos: mkVideos("top-", 16) }], continuation: "F6" });
+  assert.equal(walked.relaxed, false);
+  assert.equal(walked.added, 0);
+  assert.equal(walked.walking, true);
+  assert.equal(stale.continuation, "F6");
   const again = home.mergeHomePage(stale, { shelves: [{ title: "", videos: mkVideos("top-", 16) }], continuation: "F7" }, "F6");
-  assert.equal(again.added, 0, "new epoch still dedupes");
+  assert.equal(again.added, 0);
+  assert.equal(again.cycle, false, "re-walking a used token is progress, not a cycle");
+  const fresh = home.mergeHomePage(stale, { shelves: [{ title: "", videos: mkVideos("new-", 16) }], continuation: "F8" }, "F7");
+  assert.equal(fresh.added, 16);
   // Reseed cap: never a silent end, a manual button after the cap.
   assert.equal(home.nextLoadAction({ painted: false, continuation: null, emptyStreak: 0, sentinelNear: true, reseedStreak: home.MAX_RESEED_STREAK }), "button");
 });
@@ -1174,7 +1179,7 @@ test("search cache: instant repeat, prefetch dedupe, signature", async () => {
 });
 
 // --- audit fix: reseed duplicates, chain-cap stall, skeleton lines ---
-test("audit reseed: ids still in DOM are never repainted, fresh seed instead", () => {
+test("audit reseed: ids still in DOM are never repainted, seed token is walked", () => {
   const domIds = mkVideos("top-", 39).map((v) => v.id);
   const state = {
     seen: new Set(domIds), continuation: null,
@@ -1190,22 +1195,23 @@ test("audit reseed: ids still in DOM are never repainted, fresh seed instead", (
   );
   assert.equal(suppressed.added, 0);
   assert.equal(suppressed.relaxed, false);
-  assert.equal(suppressed.needsFreshSeed, true);
+  assert.equal(suppressed.needsFreshSeed, false);
+  assert.equal(suppressed.walking, true);
   assert.equal(suppressed.suppressedDom, 39);
-  assert.equal(state.continuation, null);
-  // Seen/rhythm/usedTokens untouched: the next fresh fetch
-  // dedupes against the same history.
+  // The deterministic seed token is adopted and walked — the old
+  // code discarded it, refetched the same seed 6 times, and the
+  // Load more button repeated the loop forever.
+  assert.equal(state.continuation, "F6");
   assert.equal(state.seen.size, 39);
   assert.ok(state.usedTokens.has("F6"));
-  // Anti-starvation is a fresh-seed fetch, bounded, then button.
+  assert.equal(home.nextLoadAction({
+    painted: false, continuation: state.continuation, emptyStreak: 1,
+    sentinelNear: true, chainStreak: home.MAX_CHAIN_PAGES + 5,
+  }), "chain", "duplicate walk is not stopped by the prefetch chain cap");
   assert.equal(home.nextLoadAction({
     painted: false, continuation: null, emptyStreak: 1,
-    sentinelNear: true, reseedStreak: home.MAX_RESEED_STREAK, suppressedStreak: 1,
-  }), "reseed");
-  assert.equal(home.nextLoadAction({
-    painted: false, continuation: null, emptyStreak: 1,
-    sentinelNear: true, suppressedStreak: home.MAX_SUPPRESSED_RESEEDS,
-  }), "button");
+    sentinelNear: true, sourcesLeft: 0,
+  }), "button", "all seed sources exhausted: Load more fallback, never silence");
   // The fresh fetch rotates: new ids paint, DOM ids still suppressed.
   const fresh = home.mergeReseedPage(
     state,
@@ -1216,7 +1222,7 @@ test("audit reseed: ids still in DOM are never repainted, fresh seed instead", (
   assert.equal(state.continuation, "F7");
 });
 
-test("audit reseed: relaxed epoch paints only ids no longer in DOM", () => {
+test("audit reseed: seen ids no longer in DOM are never repainted either", () => {
   const domIds = mkVideos("top-", 10).map((v) => v.id);
   const seenIds = [...domIds, ...mkVideos("gone-", 6).map((v) => v.id)];
   const state = {
@@ -1228,10 +1234,9 @@ test("audit reseed: relaxed epoch paints only ids no longer in DOM", () => {
     { shelves: [{ title: "", videos: [...mkVideos("top-", 10), ...mkVideos("gone-", 6)] }], continuation: "F6" },
     domIds,
   );
-  assert.equal(relaxed.relaxed, true);
-  assert.equal(relaxed.added, 6);
-  assert.deepEqual(relaxed.shelves[0].videos.map((v) => v.id), mkVideos("gone-", 6).map((v) => v.id));
-  // New epoch still dedupes DOM ids on later pages.
+  assert.equal(relaxed.relaxed, false);
+  assert.equal(relaxed.added, 0, "repeat 0: shown before counts even when scrolled out of the DOM");
+  assert.equal(state.continuation, "F6");
   const again = home.mergeHomePage(
     state,
     { shelves: [{ title: "", videos: mkVideos("top-", 10) }], continuation: "F8" },
@@ -1273,4 +1278,180 @@ test("audit skeleton: text lines carry a visible wash in both themes", async () 
   assert.match(css, /\.yt-card\.sk \.yt-card-text \{ flex: 1 1 auto; \}/);
   assert.match(css, /\.yt-home \.sk-line, \.yt-feed-skeleton \.sk-line, \.yt-boot-splash \.sk-line \{ width: 100%; \}/);
   assert.match(css, /\.hero\.sk \.hero-info \{ width: min\(720px, calc\(100% - 190px\)\); \}/);
+});
+
+// --- permanent feed: token variants, seed rotation, long scroll ---
+test("seed rotation: cycle/same-token exhausts a source, next chip seed paints", () => {
+  const chips = [
+    { label: "All", params: "ALL" },
+    { label: "Custom feed", params: "CUSTOM" },
+    { label: "Music", params: "MUSIC" },
+    { label: "Gaming", params: "GAMING" },
+  ];
+  const sources = home.homeSeedSources(chips, { defaultIndex: 0, activeIndex: 0 });
+  assert.deepEqual(sources.map((s) => s.label), ["All", "Music", "Gaming"]);
+  const state = { seen: new Set(), continuation: null, rhythm: home.createFeedRhythm(), usedTokens: new Set() };
+  assert.equal(home.nextSeedSource(state, sources).kind, "home");
+  // Home seed: all duplicates, token cycles A->B->A with no paint.
+  home.mergeReseedPage(state, { shelves: [{ title: "", videos: mkVideos("top-", 4) }], continuation: "A" }, []);
+  // (top- ids were new here; mark the walk from a dup page instead)
+  const dup = home.mergeHomePage(state, { shelves: [{ title: "", videos: mkVideos("top-", 4) }], continuation: "B" }, "A");
+  assert.equal(dup.cycle, false);
+  const cyc = home.mergeHomePage(state, { shelves: [{ title: "", videos: mkVideos("top-", 4) }], continuation: "A" }, "B");
+  assert.equal(cyc.cycle, true);
+  assert.equal(state.continuation, null);
+  home.exhaustCurrentSeed(state);
+  assert.equal(home.seedSourcesLeft(state, sources), 2);
+  assert.equal(home.nextSeedSource(state, sources).label, "Music");
+  // Same-token answer is a cycle too, never a loop.
+  const same = home.mergeHomePage(state, { shelves: [], continuation: "M1" }, "M1");
+  assert.equal(same.sameToken, true);
+  assert.equal(same.cycle, true);
+  assert.equal(state.continuation, null);
+  home.exhaustCurrentSeed(state);
+  assert.equal(home.nextSeedSource(state, sources).label, "Gaming");
+  home.exhaustCurrentSeed(state);
+  assert.equal(home.nextSeedSource(state, sources), null, "all sources exhausted: button");
+  home.clearSeedRound(state);
+  assert.ok(home.nextSeedSource(state, sources), "click/scroll starts a fresh round");
+});
+
+test("nextLoadAction: walk budget scales, stall scroll auto-continues", () => {
+  assert.equal(home.emptyPageBudget(0), home.MAX_EMPTY_PAGES);
+  assert.ok(home.emptyPageBudget(675) >= 84);
+  assert.equal(home.nextLoadAction({
+    painted: false, continuation: "T", emptyStreak: 40, sentinelNear: false,
+    chainStreak: 999, emptyCap: home.emptyPageBudget(675),
+  }), "chain");
+  assert.equal(home.nextLoadAction({
+    painted: true, continuation: "T", emptyStreak: 0, sentinelNear: true,
+    chainStreak: home.MAX_CHAIN_PAGES,
+  }), "button");
+  assert.equal(home.nextLoadAction({
+    painted: true, continuation: null, emptyStreak: 0, sentinelNear: false, sourcesLeft: 3,
+  }), "idle", "reseed waits for the scroll, sentinel will fire it");
+  const st = { stalled: true, chainStreak: 9, emptyStreak: 9, reseedStreak: 9, exhaustedSeeds: new Set(["home"]) };
+  assert.equal(home.noteUserScroll(st), true);
+  assert.deepEqual([st.stalled, st.emptyStreak, st.reseedStreak, st.exhaustedSeeds.size], [false, 0, 0, 0]);
+});
+
+// Real-shape long scroll driver: mirrors loadMore's decisions
+// (merge -> rhythm -> nextLoadAction -> chain/reseed/button)
+// against a fake backend whose token graph faults intermittently
+// the ways the real one does: token dies, cycles, repeats itself,
+// empty page, all-duplicate page, deterministic reseed top set
+// with an already-used token. Faults fire once per token (the
+// real feed rotates), seed rotation + token walk must recover.
+function longScrollRun(seed) {
+  let a = seed >>> 0;
+  const rng = () => {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const chips = [
+    { label: "All", params: "ALL" }, { label: "Music", params: "MUSIC" },
+    { label: "Gaming", params: "GAMING" }, { label: "Live", params: "LIVE" },
+  ];
+  const sources = home.homeSeedSources(chips, { defaultIndex: 0, activeIndex: 0 });
+  const pageOf = (src, n) => ({
+    shelves: [
+      { title: "", videos: mkVideos(n === 0 ? "top-" : `${src}-p${n}-`, 20) },
+      { title: "Shorts", kind: "shorts", videos: mkVideos(n === 0 ? "tops-" : `${src}-s${n}-`, 7, true) },
+    ],
+    continuation: `${src}:${n + 1}`,
+  });
+  const faulted = new Set();
+  const fetchSeed = (src) => pageOf(src.kind === "home" ? "home" : src.label.toLowerCase(), 0);
+  const fetchToken = (token) => {
+    const [src, nRaw] = token.split(":");
+    const n = Number(nRaw);
+    const page = pageOf(src, n);
+    if (!faulted.has(token) && rng() < 0.16) {
+      faulted.add(token);
+      const kind = Math.floor(rng() * 5);
+      if (kind === 0) page.continuation = null; // token dies
+      else if (kind === 1) page.continuation = `${src}:1`; // cycles to depth 1
+      else if (kind === 2) page.continuation = token; // same token back
+      else if (kind === 3) page.shelves = []; // empty page, token advances
+      else page.shelves = pageOf(src, Math.max(0, n - 1)).shelves; // all-duplicate page
+    }
+    return page;
+  };
+  const state = {
+    seen: new Set(), continuation: null, rhythm: home.createFeedRhythm(),
+    usedTokens: new Set(), currentSeed: sources[0],
+  };
+  const emitted = [];
+  let fetches = 0, buttons = 0;
+  // First paint.
+  {
+    const first = fetchSeed(sources[0]); fetches++;
+    const m = home.mergeReseedPage(state, first, []);
+    emitted.push(...home.planFeedBlocks(m.shelves, state.rhythm).flatMap((b) => b.videos.map((v) => v.id)));
+  }
+  while (emitted.length < 550 && fetches < 400) {
+    const reseeding = !state.continuation;
+    let page;
+    if (reseeding) {
+      const src = home.nextSeedSource(state, sources);
+      if (!src) { buttons++; break; }
+      page = fetchSeed(src);
+    } else {
+      page = fetchToken(state.continuation);
+    }
+    fetches++;
+    const used = state.continuation;
+    const merged = reseeding
+      ? home.mergeReseedPage(state, page, emitted)
+      : home.mergeHomePage(state, page, used, emitted);
+    if (merged.added > 0) home.clearSeedRound(state);
+    if (!state.continuation) home.exhaustCurrentSeed(state);
+    const flush = !state.continuation && home.seedSourcesLeft(state, sources) === 0;
+    const blocks = home.planFeedBlocks(merged.shelves, state.rhythm, { flush });
+    for (const k of state.rhythm.seen) state.seen.add(k);
+    emitted.push(...blocks.flatMap((b) => b.videos.map((v) => v.id)));
+    state.emptyStreak = blocks.length || merged.added > 0 ? 0 : (state.emptyStreak || 0) + 1;
+    if (reseeding && !blocks.length && !merged.added) state.reseedStreak = (state.reseedStreak || 0) + 1;
+    else if (blocks.length) state.reseedStreak = 0;
+    const action = home.nextLoadAction({
+      painted: blocks.length > 0,
+      continuation: state.continuation,
+      emptyStreak: state.emptyStreak,
+      sentinelNear: true, // user keeps scrolling to the bottom
+      chainStreak: state.chainStreak || 0,
+      reseedStreak: state.reseedStreak || 0,
+      sourcesLeft: home.seedSourcesLeft(state, sources),
+      emptyCap: home.emptyPageBudget(state.seen.size),
+    });
+    if (action === "button") {
+      // Load more fallback: user clicks, fresh seed round.
+      buttons++;
+      state.emptyStreak = 0; state.chainStreak = 0; state.reseedStreak = 0;
+      home.clearSeedRound(state);
+      if (buttons > 3) break;
+      continue;
+    }
+    state.chainStreak = action === "idle" ? 0 : (state.chainStreak || 0) + 1;
+    if (blocks.length) state.chainStreak = 0; // user scroll between paints
+  }
+  return { emitted, fetches, buttons, unique: new Set(emitted).size };
+}
+
+test("long scroll 550+ cards: repeat 0, never ends, 60 seeded fault runs", () => {
+  let worstFetches = 0, totalButtons = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const run = longScrollRun(seed);
+    assert.ok(run.emitted.length >= 550, `seed ${seed}: emitted ${run.emitted.length} fetches ${run.fetches} buttons ${run.buttons}`);
+    assert.equal(run.unique, run.emitted.length, `seed ${seed}: repeats ${run.emitted.length - run.unique}`);
+    worstFetches = Math.max(worstFetches, run.fetches);
+    totalButtons += run.buttons;
+  }
+  assert.ok(worstFetches < 200, `worst fetches ${worstFetches}`);
+  // Deterministic: same seed, same result, run after run.
+  const a = longScrollRun(42), b = longScrollRun(42), c = longScrollRun(42);
+  assert.deepEqual([a.emitted.length, a.fetches, a.buttons], [b.emitted.length, b.fetches, b.buttons]);
+  assert.deepEqual([a.emitted.length, a.fetches], [c.emitted.length, c.fetches]);
+  assert.equal(a.unique, a.emitted.length);
 });

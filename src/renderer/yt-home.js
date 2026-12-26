@@ -950,8 +950,26 @@ export function createFeedRhythm() {
     normals: [], shorts: [], block: 0,
     sinceShorts: 0, // normal cards emitted since the last Shorts row
     shortsRows: 0, // Shorts rows emitted in this chip session
+    // Ids already planned/buffered/painted by the rhythm. NOT the
+    // chip state's seen set: mergeHomePage adds a page to state
+    // seen, then planFeedBlocks dedupes against rhythm seen —
+    // one shared set would filter the whole page back out.
     seen: new Set(),
   };
+}
+
+/** One-way seen sync before a merge: everything the rhythm has
+ *  planned/buffered (Shorts supply, first paint) must also count
+ *  as shown for the continuation dedupe. Sets stay separate (see
+ *  createFeedRhythm); a state restored with one shared set is
+ *  split again. */
+export function syncSeen(state) {
+  if (!state) return state;
+  state.seen = state.seen instanceof Set ? state.seen : new Set();
+  state.rhythm = state.rhythm || createFeedRhythm();
+  if (state.rhythm.seen === state.seen) state.rhythm.seen = new Set(state.seen);
+  for (const k of state.rhythm.seen || []) state.seen.add(k);
+  return state;
 }
 
 /** Mark ids as already shown (Continue Watching, restored feed)
@@ -990,7 +1008,7 @@ export function persistentSeenFor(key) {
   const k = String(key || "default");
   if (!homeSeenRegistry.has(k)) homeSeenRegistry.set(k, new Set());
   const set = homeSeenRegistry.get(k);
-  while (set.size > 6000) set.delete(set.values().next().value);
+  while (set.size > 30000) set.delete(set.values().next().value);
   return set;
 }
 export function clearHomeSeenRegistry() { homeSeenRegistry.clear(); }
@@ -1116,7 +1134,10 @@ export function planFeedBlocks(shelves, rhythm, { flush = false } = {}) {
     if (r.shorts.length && (r.sinceShorts > 0 || r.shortsRows === 0)) {
       emitShorts(r.shorts.splice(0, SHORTS_ROW_MAX));
     }
-    r.shorts.length = 0; // skipped: no normals left to separate rows
+    // Surplus Shorts stay buffered (they are already in seen, so
+    // dropping them lost them for good): the next normals to
+    // arrive unlock the next row, and a repeat flush cannot stack
+    // a second row (sinceShorts is 0 after the row above).
   }
   return blocks;
 }
@@ -1376,35 +1397,61 @@ export function stripPaintClasses(html) {
 // and an all-duplicate page recursed with no cap. The pure pieces
 // below are what mountHome drives, so the chain is testable.
 
-export const MAX_EMPTY_PAGES = 12;
+export const MAX_EMPTY_PAGES = 80;
 export const MAX_CHAIN_PAGES = 20;
 
-/** Merge one continuation page into a chip state: dedupe against
- *  everything already shown, rotate the token. A backend handing
- *  back the token just used would loop forever, so that reads as
- *  sameToken (caller offers a manual retry instead of ending
- *  silently). Mutates state.seen / state.continuation. Pure-ish. */
-export function mergeHomePage(state, next, usedToken) {
-  if (usedToken) (state.usedTokens ||= new Set()).add(usedToken);
-  // Add to seen as we filter: a video repeated across shelves of
-  // the SAME page (or under a prefixed Shorts entityId) must not
-  // pass twice just because neither copy was seen before the page.
+/** Empty-page budget for a duplicate walk. When a chain dies deep
+ *  in the feed, the reseed seed is the top set and its token
+ *  re-walks every page already shown before new videos appear:
+ *  ~1 empty page per page already consumed. The budget therefore
+ *  scales with how much has been seen, with a floor for short
+ *  feeds. Cycle detection (mergeHomePage) is the real stop; this
+ *  only bounds a backend minting fresh tokens over duplicate
+ *  pages forever. Pure. */
+export function emptyPageBudget(seenSize = 0) {
+  return Math.max(MAX_EMPTY_PAGES, Math.ceil((Number(seenSize) || 0) / 8));
+}
+
+const dedupeShelves = (state, shelves, domKeys) => {
   let added = 0;
-  const shelves = (next?.shelves || [])
+  const out = (shelves || [])
     .map((sh) => ({
       ...sh,
       videos: (sh.videos || []).filter((v) => {
-        if (!v?.id || state.seen.has(seenKey(v.id))) return false;
+        if (!v?.id || domKeys.has(seenKey(v.id)) || state.seen.has(seenKey(v.id))) return false;
         state.seen.add(seenKey(v.id));
         added++;
         return true;
       }),
     }))
     .filter((sh) => sh.videos.length);
+  return { shelves: out, added };
+};
+
+/** Merge one continuation page into a chip state: dedupe against
+ *  everything already shown (seen + ids still in the DOM, whose
+ *  spacers keep them present after the seen bound trims), rotate
+ *  the token. A token that comes back unchanged, or one already
+ *  visited in the current duplicate walk with nothing new
+ *  painted, is a cycle: this seed source is exhausted and the
+ *  caller rotates to the next seed instead of looping or ending.
+ *  A token visited in an EARLIER walk is not a cycle — re-walking
+ *  it is exactly how a reseed gets past the top set. Any new
+ *  video resets the walk. Mutates state. Pure-ish. */
+export function mergeHomePage(state, next, usedToken, domIds = null) {
+  syncSeen(state);
+  if (usedToken) (state.usedTokens ||= new Set()).add(usedToken);
+  const domKeys = new Set([...(domIds || [])].filter(Boolean).map(seenKey));
+  for (const key of domKeys) state.seen.add(key);
+  const { shelves, added } = dedupeShelves(state, next?.shelves, domKeys);
   const token = next?.continuation || null;
+  const walk = (state.walkTokens ||= new Set());
+  if (usedToken) walk.add(usedToken);
   const sameToken = !!token && token === usedToken;
-  state.continuation = token && !sameToken ? token : null;
-  return { shelves, added, sameToken, continuation: state.continuation };
+  const cycle = !!token && !added && (sameToken || walk.has(token));
+  if (added > 0) walk.clear();
+  state.continuation = token && !cycle ? token : null;
+  return { shelves, added, sameToken, cycle, continuation: state.continuation };
 }
 
 /** A fresh first page landing behind a paint that has no token
@@ -1416,158 +1463,161 @@ export function adoptFreshHome(state, fresh) {
   if (!state || state.continuation || !fresh?.continuation) {
     return { adopted: false, shelves: [] };
   }
-  const shelves = (fresh.shelves || [])
-    .map((sh) => ({
-      ...sh,
-      videos: (sh.videos || []).filter((v) => {
-        if (!v?.id || state.seen.has(seenKey(v.id))) return false;
-        state.seen.add(seenKey(v.id));
-        return true;
-      }),
-    }))
-    .filter((sh) => sh.videos.length);
+  syncSeen(state);
+  const { shelves } = dedupeShelves(state, fresh.shelves, new Set());
   state.continuation = fresh.continuation;
+  state.walkTokens = new Set();
   return { adopted: true, shelves };
 }
 
-/** Consecutive fresh-seed reseeds that painted nothing before a
- *  manual button replaces the auto chain (never a silent end). */
-export const MAX_RESEED_STREAK = 3;
+/** Consecutive seed sources that produced no paint and no token
+ *  to walk before a manual button replaces the auto chain (never
+ *  a silent end). Seed rotation normally exhausts first. */
+export const MAX_RESEED_STREAK = 24;
 
-/** Consecutive fresh seeds suppressed whole because every seed
- *  id is still in the DOM (never repaint a visible duplicate).
- *  Anti-starvation is another fresh-seed fetch — a new browse
- *  usually rotates the top set / token — not a repaint, so this
- *  budget is wider than MAX_RESEED_STREAK; a user scroll or a
- *  paint resets it, and the button ends it (never silence). */
+/** Kept for callers/tests: whole-seed suppression no longer ends
+ *  in refetching the same seed — the seed's token is walked. */
 export const MAX_SUPPRESSED_RESEEDS = 6;
 
-/** After an append: chain the next page while the sentinel is
- *  still near (observer will not re-fire) or nothing painted, but
- *  cap consecutive empty pages and offer a manual button instead
- *  of burning tokens in a silent loop. A dead continuation is
- *  not the end of the feed (youtube.com never ends): "reseed"
- *  re-requests a fresh home browse / chip page for a new token,
- *  capped by reseedStreak so a broken backend ends in a button,
- *  never silence. Painted + sentinel far waits for the scroll;
- *  loadMore reseeds when the sentinel fires. */
-export function nextLoadAction({ painted, continuation, emptyStreak, sentinelNear, chainStreak = 0, reseedStreak = 0, suppressedStreak = 0 }) {
-  if (!continuation) {
-    if (suppressedStreak > 0) {
-      // Whole seed still in the DOM: fetch a fresh seed again
-      // instead of repainting duplicates, up to the budget.
-      if (suppressedStreak >= MAX_SUPPRESSED_RESEEDS) return "button";
-      return !painted || sentinelNear ? "reseed" : "idle";
+/* Seed sources: where a dead chain reseeds from. The old reseed
+ * re-requested the same fresh home page, got the same top set
+ * (all in the DOM) and the same deterministic token, discarded
+ * that token as "already used", and repeated until the button —
+ * which repeated it again. That was the feed ending at ~500+
+ * cards. Now the token is walked (dedupe eats the repeats until
+ * new videos), and when a source truly cycles/exhausts the next
+ * source is YouTube's own home filter chips (Music, Gaming, …),
+ * each with its own continuation chain. Only when every source
+ * is exhausted in one round does the Load more button show, and
+ * clicking/scrolling starts a fresh round. */
+export function homeSeedSources(chips, { defaultIndex = 0, activeIndex = 0, params = "" } = {}) {
+  const list = Array.isArray(chips) ? chips : [];
+  const chipSources = list
+    .map((c, i) => ({ kind: "chip", label: String(c?.label || "").trim(), params: c?.params || "", index: i }))
+    .filter((c) => c.params && !/^custom feed$/i.test(c.label));
+  const home = { kind: "home", label: "All", params: "", index: defaultIndex };
+  const own = chipSources.find((c) => c.index === activeIndex);
+  const ordered = activeIndex === defaultIndex
+    ? [home, ...chipSources.filter((c) => c.index !== defaultIndex)]
+    : [
+        ...(own ? [own] : params ? [{ kind: "chip", label: "", params, index: activeIndex }] : []),
+        home,
+        ...chipSources.filter((c) => c.index !== activeIndex && c.index !== defaultIndex),
+      ];
+  const seenKeys = new Set();
+  return ordered.filter((src) => {
+    const key = seedSourceKey(src);
+    if (seenKeys.has(key)) return false;
+    seenKeys.add(key);
+    return true;
+  });
+}
+export function seedSourceKey(src) {
+  return src?.kind === "home" ? "home" : `chip:${src?.params || ""}`;
+}
+/** Sources not yet exhausted this round. Pure-ish. */
+export function seedSourcesLeft(state, sources) {
+  const exhausted = state?.exhaustedSeeds || new Set();
+  return (sources || []).filter((src) => !exhausted.has(seedSourceKey(src))).length;
+}
+/** Next seed source to try, rotating past exhausted ones; null
+ *  when every source is exhausted this round (button). */
+export function nextSeedSource(state, sources) {
+  const list = Array.isArray(sources) ? sources : [];
+  if (!list.length) return null;
+  const exhausted = (state.exhaustedSeeds ||= new Set());
+  const start = Number(state.seedCursor) || 0;
+  for (let n = 0; n < list.length; n++) {
+    const src = list[(start + n) % list.length];
+    if (!exhausted.has(seedSourceKey(src))) {
+      state.seedCursor = (start + n + 1) % list.length;
+      state.currentSeed = src;
+      return src;
     }
-    if (reseedStreak >= MAX_RESEED_STREAK) return "button";
+  }
+  return null;
+}
+/** Mark the source feeding the current chain exhausted (its
+ *  token died/cycled with nothing new). A paint clears the whole
+ *  round: the feed is alive again. */
+export function exhaustCurrentSeed(state) {
+  if (state?.currentSeed) (state.exhaustedSeeds ||= new Set()).add(seedSourceKey(state.currentSeed));
+}
+export function clearSeedRound(state) {
+  if (!state) return;
+  state.exhaustedSeeds?.clear();
+  state.reseedStreak = 0;
+}
+
+/** After an append: chain while nothing painted (duplicate walk /
+ *  buffered rhythm — token progress, bounded by emptyCap + cycle
+ *  detection, never by the prefetch chain cap) or while the
+ *  sentinel is still near (observer will not re-fire; capped so
+ *  prefetch cannot burn pages far ahead of the scroll). A dead
+ *  continuation reseeds from the next seed source; only with no
+ *  sources left (or the reseed streak cap) does the manual Load
+ *  more button replace the chain — never a silent end. Painted +
+ *  sentinel far waits for the scroll. */
+export function nextLoadAction({ painted, continuation, emptyStreak, sentinelNear, chainStreak = 0, reseedStreak = 0, sourcesLeft = 1, emptyCap = MAX_EMPTY_PAGES }) {
+  if (!continuation) {
+    if (sourcesLeft <= 0 || reseedStreak >= MAX_RESEED_STREAK) return "button";
     return !painted || sentinelNear ? "reseed" : "idle";
   }
-  if (!painted && emptyStreak >= MAX_EMPTY_PAGES) return "button";
-  if ((!painted || sentinelNear) && chainStreak >= MAX_CHAIN_PAGES) return "button";
-  if (!painted || sentinelNear) return "chain";
+  if (!painted) return emptyStreak >= emptyCap ? "button" : "chain";
+  if (sentinelNear) return chainStreak >= MAX_CHAIN_PAGES ? "button" : "chain";
   return "idle";
 }
 
-/** A real user scroll (wheel/touch/pointer/key, never a
- *  programmatic anchor restore) earns a fresh chain budget:
- *  the chain cap exists to stop a silent token-burning loop,
- *  not to stall a user actively scrolling at the bottom behind
- *  a "Load more" flash. Resets chainStreak; when the cap had
- *  already stalled the feed (chainCapped, button showing) it
- *  also clears the empty/reseed/suppressed streaks like the
- *  button click does and returns true so the caller can
+/** A real user scroll (wheel/touch/pointer/key/scrollbar, never a
+ *  programmatic anchor restore) earns a fresh chain budget. When
+ *  the feed had stalled behind the Load more button it also
+ *  clears every streak and the exhausted-seed round like the
+ *  button click does, and returns true so the caller can
  *  auto-continue when the sentinel is near. Pure. */
 export function noteUserScroll(state) {
   if (!state) return false;
-  const capped = !!state.chainCapped;
+  const capped = !!(state.chainCapped || state.stalled);
   state.chainStreak = 0;
   if (capped) {
     state.chainCapped = false;
+    state.stalled = false;
     state.emptyStreak = 0;
     state.reseedStreak = 0;
     state.suppressedStreak = 0;
+    clearSeedRound(state);
   }
   return capped;
 }
 
-/** Merge a fresh-seed page (token exhausted: re-requested home
- *  browse or chip params) into a chip state. The fresh page
- *  usually repeats the top set: dedupe eats it and the chain
- *  continues on its new token. Only when the seed is ALL
- *  duplicates AND brings no new token (none, or one already
- *  used) is seen relaxed for the fresh seed alone — a new
- *  dedupe epoch, so the seed paints once and later pages
- *  dedupe inside the epoch instead of starving forever.
- *
- *  `domIds` are the ids still in the DOM (materialised cards,
- *  virtual spacers, Continue Watching, hero). The relaxed epoch
- *  is seeded with them, so a seed card the user can still see
- *  is NEVER repainted as a duplicate further down (the audit
- *  found 39). When the whole seed is still in the DOM nothing
- *  paints and seen/rhythm/usedTokens stay untouched: the
- *  result carries needsFreshSeed so the caller fetches a fresh
- *  seed again (anti-starvation by fetch, not by repaint),
- *  bounded by MAX_SUPPRESSED_RESEEDS in nextLoadAction. */
+/** Merge a fresh-seed page (dead chain: fresh home browse or a
+ *  chip feed) into a chip state. Seen is NEVER relaxed: a video
+ *  already shown — in the DOM or only in seen — never repaints
+ *  (repeat 0). The seed's token is always adopted, even when the
+ *  whole seed is duplicates and the token was used before:
+ *  walking it dedupes page by page until new videos appear past
+ *  the depth already shown. Only a seed with no token and
+ *  nothing new is exhausted (needsFreshSeed: rotate source). */
 export function mergeReseedPage(state, fresh, domIds = null) {
+  syncSeen(state);
   state.usedTokens ||= new Set();
   const token = fresh?.continuation || null;
   const tokenReused = !!token && state.usedTokens.has(token);
   const domKeys = new Set([...(domIds || [])].filter(Boolean).map(seenKey));
-  // A card in the DOM but somehow not in seen (hero/continue)
-  // must not repeat in the grid either.
   for (const key of domKeys) state.seen.add(key);
   const seedIds = [];
   for (const sh of fresh?.shelves || []) {
     for (const v of sh.videos || []) if (v?.id) seedIds.push(v.id);
   }
   const suppressedDom = new Set(seedIds.map(seenKey).filter((k) => domKeys.has(k))).size;
-  const take = () => {
-    let added = 0;
-    const shelves = (fresh?.shelves || [])
-      .map((sh) => ({
-        ...sh,
-        videos: (sh.videos || []).filter((v) => {
-          if (!v?.id || domKeys.has(seenKey(v.id)) || state.seen.has(seenKey(v.id))) return false;
-          state.seen.add(seenKey(v.id));
-          added++;
-          return true;
-        }),
-      }))
-      .filter((sh) => sh.videos.length);
-    return { shelves, added };
-  };
-  let { shelves, added } = take();
-  let relaxed = false;
-  if (!added && (!token || tokenReused)) {
-    // Relax only what can actually paint: seed ids no longer
-    // in the DOM. Whole seed still visible -> no repaint, no
-    // epoch reset; the caller fetches a fresh seed instead.
-    const paintable = new Set(seedIds.map(seenKey).filter((k) => !domKeys.has(k)));
-    if (!paintable.size) {
-      state.continuation = null;
-      return {
-        shelves: [], added: 0, relaxed: false, suppressedDom,
-        needsFreshSeed: true, continuation: null,
-      };
-    }
-    relaxed = true;
-    state.seen.clear();
-    for (const key of domKeys) state.seen.add(key);
-    state.usedTokens.clear();
-    if (state.rhythm) {
-      state.rhythm.seen?.clear();
-      for (const key of domKeys) state.rhythm.seen?.add(key);
-      state.rhythm.normals = [];
-      state.rhythm.shorts = [];
-    }
-    ({ shelves, added } = take());
-  }
-  // A reused token with new videos painted would cycle the
-  // chain through duplicate pages; drop it and reseed again.
-  state.continuation = token && (!tokenReused || relaxed) ? token : null;
+  const { shelves, added } = dedupeShelves(state, fresh?.shelves, domKeys);
+  state.continuation = token;
+  state.walkTokens = new Set();
+  if (added > 0) clearSeedRound(state);
   return {
-    shelves, added, relaxed, suppressedDom,
-    needsFreshSeed: false, continuation: state.continuation,
+    shelves, added, relaxed: false, suppressedDom, tokenReused,
+    walking: !added && !!token,
+    needsFreshSeed: !added && !token,
+    continuation: state.continuation,
   };
 }
 
@@ -1581,7 +1631,7 @@ export function mergeReseedPage(state, fresh, domIds = null) {
 export function ingestShortsSupply(state, feed) {
   const supply = (state.shortsSupply ||= { continuation: null, exhausted: false, fetching: false, dupStreak: 0 });
   supply.continuation = feed?.continuation || null;
-  if (!supply.continuation) supply.exhausted = true;
+  if (!supply.continuation) { supply.exhausted = true; supply.exhaustedAt = Date.now(); }
   const rhythm = (state.rhythm ||= createFeedRhythm());
   let added = 0;
   for (const item of Array.isArray(feed?.items) ? feed.items : []) {
@@ -1813,7 +1863,13 @@ export async function mountHome(root, deps = {}) {
   let paintedFromDisk = !session && !!page;
   let disposed = false;
   let interacted = false; // chip switch / load-more since this mount
-  let loading = false;
+  // Per-chip in-flight loads + a render generation. The old single
+  // `loading` flag made timing decide the feed: a sentinel crossing
+  // or chip click during a load was dropped, and a repaint during a
+  // load orphaned the state the page then appended into.
+  const loadingChips = new Set();
+  let renderGen = 0;
+  let pendingAdopt = null; // fresh page that landed mid-load
   let activeChip = 0;
   let defaultIndex = 0;
   let states = new Map(); // chip index -> {html, continuation, seen, rhythm}
@@ -2020,7 +2076,7 @@ export async function mountHome(root, deps = {}) {
     if (ids.length) {
       const st = states.get(defaultIndex);
       if (st) {
-        st.rhythm = st.rhythm || createFeedRhythm();
+        syncSeen(st);
         markSeen(st.rhythm, st, ids);
       }
       const keys = new Set(ids.map(seenKey));
@@ -2047,17 +2103,27 @@ export async function mountHome(root, deps = {}) {
     const st = states.get(chipIndex);
     if (!st || chipIndex !== defaultIndex || disposed || isIncognito()) return;
     if (typeof api.shortsFeed !== "function") return;
-    st.rhythm = st.rhythm || createFeedRhythm();
+    syncSeen(st);
     const supply = (st.shortsSupply ||= { continuation: null, exhausted: false, fetching: false, dupStreak: 0 });
-    if (supply.fetching || supply.exhausted) return;
+    if (supply.fetching) return;
+    if (supply.exhausted) {
+      // Exhausted is not forever: the seedless sequence rotates,
+      // so retry it after a cooldown instead of starving Shorts
+      // rows for the rest of the session.
+      if (Date.now() - (supply.exhaustedAt || 0) < 120000) return;
+      supply.exhausted = false;
+      supply.continuation = null;
+      supply.dupStreak = 0;
+    }
     if (supply.retryAfter && Date.now() < supply.retryAfter) return;
     if (st.rhythm.shorts.length >= SHORTS_ROW_MAX * 2) return;
     supply.fetching = true;
+    const gen = renderGen;
     Promise.resolve()
       .then(() => api.shortsFeed(null, supply.continuation))
       .then((feed) => {
         supply.fetching = false;
-        if (disposed) return;
+        if (disposed || gen !== renderGen || states.get(chipIndex) !== st) return;
         const added = ingestShortsSupply(st, feed);
         if (added) {
           const html = renderFeedShelves([], { rhythm: st.rhythm, flush: false, eagerAll: true });
@@ -2083,79 +2149,149 @@ export async function mountHome(root, deps = {}) {
       });
   }
 
+  const sourcesFor = (st, chipIndex) =>
+    homeSeedSources(page?.chips, {
+      defaultIndex, activeIndex: chipIndex,
+      params: st?.params || page?.chips?.[chipIndex]?.params || "",
+    });
+  const viewScrollTop = () => root.closest("#view")?.scrollTop || 0;
+
+  function showLoadMoreButton(st, chipIndex, label = "Load more videos") {
+    st.stalled = true;
+    st.stallScrollTop = viewScrollTop();
+    if (activeChip !== chipIndex) return;
+    feedEl()?.querySelector(".yt-feed-skeleton")?.remove();
+    setStatus(`<button type="button" class="yt-more" id="yt-home-retry">${label}</button>`);
+    statusEl()?.querySelector("#yt-home-retry")?.addEventListener("click", () => {
+      st.emptyStreak = 0;
+      st.chainStreak = 0;
+      st.reseedStreak = 0;
+      st.suppressedStreak = 0;
+      st.chainCapped = false;
+      st.stalled = false;
+      clearSeedRound(st); // a click starts a fresh seed round
+      loadMore();
+    });
+  }
+
+  // Paint whatever the rhythm buffers hold (surplus Shorts stay
+  // buffered for the next normals; see planFeedBlocks flush).
+  function flushBuffers(st, chipIndex) {
+    syncSeen(st);
+    const flushed = renderFeedShelves([], { rhythm: st.rhythm, flush: true, eagerAll: true });
+    if (!flushed) return "";
+    st.html = (st.html || "") + flushed;
+    if (activeChip === chipIndex && feedEl()) {
+      const nodes = appendFeedHtml(feedEl(), flushed);
+      virtual?.refresh(true);
+      nodes.forEach((node) => applyDeArrow(node));
+    }
+    return flushed;
+  }
+
+  const withTimeout = (promise, ms = 45000) =>
+    Promise.race([
+      Promise.resolve(promise),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("Loading more videos timed out")), ms)),
+    ]);
+
   async function loadMore() {
     const chipIndex = activeChip;
     const st = states.get(chipIndex);
-    if (!st || loading || disposed) return;
-    // Token exhausted is not the end: reseed from a fresh home
-    // browse (default chip) or the chip's own params, below.
+    if (!st || loadingChips.has(chipIndex) || disposed) return;
+    syncSeen(st);
+    const sources = sourcesFor(st, chipIndex);
     const reseeding = !st.continuation;
-    if (reseeding && chipIndex !== defaultIndex && !st.params) return;
+    let seed = null;
+    if (reseeding) {
+      seed = nextSeedSource(st, sources);
+      if (!seed) {
+        // Every seed source exhausted this round: buffered cards
+        // paint, then the Load more fallback — never a silent end
+        // (the old chip-without-params path returned silently).
+        flushBuffers(st, chipIndex);
+        showLoadMoreButton(st, chipIndex);
+        return;
+      }
+    }
     interacted = true;
-    loading = true;
-    setStatus(`<span class="yt-feed-loading">Loading more videos…</span>`);
-    // Skeleton row at the feed bottom while the page loads: the
-    // scroll bottom must never be a half-screen blank.
-    if (feedEl() && !feedEl().querySelector(".yt-feed-skeleton")) {
-      feedEl().insertAdjacentHTML("beforeend", skeletonFeedOnly());
+    loadingChips.add(chipIndex);
+    const gen = renderGen;
+    const stale = () => disposed || gen !== renderGen || states.get(chipIndex) !== st;
+    if (activeChip === chipIndex) {
+      setStatus(`<span class="yt-feed-loading">Loading more videos…</span>`);
+      // Skeleton row at the feed bottom while the page loads: the
+      // scroll bottom must never be a half-screen blank.
+      if (feedEl() && !feedEl().querySelector(".yt-feed-skeleton")) {
+        feedEl().insertAdjacentHTML("beforeend", skeletonFeedOnly());
+      }
     }
     try {
       const usedToken = st.continuation;
-      const next = reseeding
-        ? chipIndex === defaultIndex
-          ? await api.home({ force: true })
-          : await api.homeContinue(st.params)
-        : await api.homeContinue(usedToken);
-      if (disposed) return;
+      const next = await withTimeout(
+        reseeding
+          ? seed.kind === "home"
+            ? api.home({ force: true })
+            : api.homeContinue(seed.params)
+          : api.homeContinue(usedToken)
+      );
+      if (stale()) return;
       // Ids still in the DOM (cards, virtual spacers, Continue
-      // Watching) plus hero/continue ids: a relaxed reseed must
-      // never repaint any of them as a visible duplicate.
-      const domIds = reseeding
-        ? [
-            ...root.querySelectorAll("[data-video-id]"),
-          ].map((el) => el.dataset.videoId).concat(heroIds(), continueIds())
-        : null;
+      // Watching) plus hero/continue ids, on every page: seen
+      // alone can trim, the DOM cannot lie about what is shown.
+      const domIds = [...root.querySelectorAll("[data-video-id]")]
+        .map((el) => el.dataset.videoId).concat(heroIds(), continueIds());
       const merged = reseeding
         ? mergeReseedPage(st, next, domIds)
-        : mergeHomePage(st, next, usedToken);
-      const shelves = merged.shelves;
-      // Rhythm state carries across pages; at the end of the feed
-      // the buffers flush so no video stays held back.
-      st.rhythm = st.rhythm || createFeedRhythm();
-      const html = renderFeedShelves(shelves, { rhythm: st.rhythm, flush: !st.continuation && !reseeding, eagerAll: true });
+        : mergeHomePage(st, next, usedToken, domIds);
+      if (merged.added > 0) clearSeedRound(st);
+      // Chip params rotate/expire: refresh them by label from any
+      // seed page that carried a chip bar, so a later rotation
+      // never reseeds with a dead params token.
+      if (Array.isArray(next?.chips) && next.chips.length && Array.isArray(page?.chips)) {
+        for (const freshChip of next.chips) {
+          const label = String(freshChip?.label || "").trim().toLowerCase();
+          if (!label || !freshChip.params) continue;
+          const at = page.chips.findIndex((c) => String(c?.label || "").trim().toLowerCase() === label);
+          if (at >= 0) {
+            page.chips[at] = { ...page.chips[at], params: freshChip.params };
+            const el = root.querySelector(`[data-chip-index="${at}"]`);
+            if (el) el.dataset.chipParams = freshChip.params;
+            const chipState = states.get(at);
+            if (chipState && at !== chipIndex) chipState.params = freshChip.params;
+          }
+        }
+      }
+      // This source's chain died or cycled: exhaust it so the
+      // next reseed rotates instead of refetching the same seed.
+      if (!st.continuation) exhaustCurrentSeed(st);
+      const flush = !st.continuation && seedSourcesLeft(st, sources) === 0;
+      const html = renderFeedShelves(merged.shelves, {
+        rhythm: st.rhythm, flush, eagerAll: true,
+      });
+      for (const k of st.rhythm.seen) st.seen.add(k);
       if (html) st.html = (st.html || "") + html; // model HTML, never read back from the bounded DOM
       if (activeChip === chipIndex && feedEl()) {
+        feedEl().querySelector(".yt-feed-skeleton")?.remove();
         if (html) {
           const anchorBefore = captureAnchor();
-          feedEl().querySelector(".yt-feed-skeleton")?.remove();
           const nodes = appendFeedHtml(feedEl(), html);
           virtual?.refresh(true);
           restoreToAnchor(anchorBefore);
           nodes.forEach((node) => applyDeArrow(node));
-        } else {
-          feedEl().querySelector(".yt-feed-skeleton")?.remove();
         }
       }
-      for (const k of st.rhythm.seen) st.seen.add(k);
-      setStatus("");
-      // Keep going while nothing painted (all buffered/deduped)
-      // or the sentinel is still within the observer margin: the
-      // observer only fires on a crossing, so a short append at
-      // the bottom would otherwise stall with a token in hand.
-      // Consecutive empty pages are capped; past the cap a manual
-      // button continues instead of a silent token-burning loop.
-      st.emptyStreak = html ? 0 : (st.emptyStreak || 0) + 1;
-      // Whole seed suppressed (still in DOM): the fresh-seed
-      // fetch budget governs, not the generic reseed cap.
-      if (merged.needsFreshSeed) {
-        st.suppressedStreak = (st.suppressedStreak || 0) + 1;
+      if (activeChip === chipIndex) setStatus("");
+      // Buffered-but-unpainted is progress, not an empty page:
+      // the rhythm holding a partial block must not burn the
+      // duplicate-walk budget.
+      st.emptyStreak = html || merged.added > 0 ? 0 : (st.emptyStreak || 0) + 1;
+      if (reseeding && !html && !merged.added) {
+        st.reseedStreak = (st.reseedStreak || 0) + 1;
       } else if (html) {
-        st.suppressedStreak = 0;
+        st.reseedStreak = 0;
       }
-      if (reseeding && !merged.needsFreshSeed) {
-        st.reseedStreak = html ? 0 : (st.reseedStreak || 0) + 1;
-      }
-      if (merged.sameToken) st.continuation = null; // dead token: reseed, never loop it
       ensureShortsSupply(chipIndex);
       const action = nextLoadAction({
         painted: !!html,
@@ -2164,53 +2300,45 @@ export async function mountHome(root, deps = {}) {
         sentinelNear: activeChip === chipIndex && sentinelNear(),
         chainStreak: st.chainStreak || 0,
         reseedStreak: st.reseedStreak || 0,
-        suppressedStreak: st.suppressedStreak || 0,
+        sourcesLeft: seedSourcesLeft(st, sources),
+        emptyCap: emptyPageBudget(st.seen.size),
       });
       if (action === "chain" || action === "reseed") {
         st.chainCapped = false;
+        st.stalled = false;
         st.chainStreak = (st.chainStreak || 0) + 1;
-        loading = false;
+        loadingChips.delete(chipIndex);
+        // Paused, not lost, when the user switched chips mid-chain:
+        // the token stays in this state and returning to the chip
+        // resumes from the sentinel/scroll (wireChips cached path).
         if (activeChip === chipIndex) return loadMore();
         return;
       }
-      // Remember a chain-cap stall before resetting the streak:
-      // the next user scroll auto-continues instead of leaving
-      // the "Load more" button sitting at the bottom.
       st.chainCapped = action === "button" && (st.chainStreak || 0) >= MAX_CHAIN_PAGES;
       st.chainStreak = 0;
-      if (action === "button" && activeChip === chipIndex) {
-        setStatus(`<button type="button" class="yt-more" id="yt-home-retry">Load more videos</button>`);
-        statusEl()?.querySelector("#yt-home-retry")?.addEventListener("click", () => {
-          st.emptyStreak = 0;
-          st.chainStreak = 0;
-          st.reseedStreak = 0;
-          st.suppressedStreak = 0;
-          st.chainCapped = false;
-          loadMore();
-        });
+      if (action === "button") {
+        if (!st.continuation) flushBuffers(st, chipIndex);
+        showLoadMoreButton(st, chipIndex);
+      } else {
+        st.stalled = false;
       }
     } catch (e) {
-      if (!disposed) {
-        // A failed page must not hide buffered videos: flush the
-        // rhythm buffers into the feed, retry continues after them.
-        const st2 = states.get(chipIndex);
-        const flushed = st2?.rhythm
-          ? renderFeedShelves([], { rhythm: st2.rhythm, flush: true })
-          : "";
-        if (flushed) st2.html = (st2.html || "") + flushed;
-        if (activeChip === chipIndex && feedEl()) {
-          feedEl().querySelector(".yt-feed-skeleton")?.remove();
-          if (flushed) {
-            appendFeedHtml(feedEl(), flushed);
-            virtual?.refresh(true);
-          }
-        }
-        setStatus(`<button type="button" class="yt-more" id="yt-home-retry">Couldn't load more. Try again</button>`);
-        statusEl()?.querySelector("#yt-home-retry")?.addEventListener("click", () => loadMore());
+      if (!stale()) {
+        // A failed page must not hide buffered videos, and the
+        // retry is always offered (never a silent end).
+        flushBuffers(st, chipIndex);
+        showLoadMoreButton(st, chipIndex, "Couldn't load more. Try again");
         deps.onError?.(e);
       }
     } finally {
-      loading = false;
+      loadingChips.delete(chipIndex);
+      // A fresh page that landed mid-load adopts now, in order,
+      // instead of racing the merge above for the token.
+      if (pendingAdopt && !loadingChips.has(defaultIndex) && !disposed) {
+        const fresh = pendingAdopt;
+        pendingAdopt = null;
+        maybeRepaint(fresh);
+      }
     }
   }
 
@@ -2219,7 +2347,7 @@ export async function mountHome(root, deps = {}) {
   // that has nothing to scroll.
   function maybeFillFeed() {
     const st = states.get(activeChip);
-    if (!st || loading || disposed) return;
+    if (!st || loadingChips.has(activeChip) || disposed) return;
     if (feedEl()?.querySelector(".yt-shelf:not(.yt-continue) .yt-card, .yt-short-card")) return;
     loadMore();
   }
@@ -2228,7 +2356,7 @@ export async function mountHome(root, deps = {}) {
     root.querySelectorAll("[data-chip-index]").forEach((chip) => {
       chip.addEventListener("click", async () => {
         const index = Number(chip.dataset.chipIndex);
-        if (index === activeChip || loading) return;
+        if (index === activeChip) return; // a load on another chip never swallows this click
         interacted = true;
         restoreAnchor = null; // a chosen chip starts at its own top
         // The outgoing chip's model HTML is already kept in its
@@ -2253,6 +2381,10 @@ export async function mountHome(root, deps = {}) {
           applyDeArrow(feed);
           setStatus("");
           ensureShortsSupply(index);
+          // Resume a chain paused by switching away, or re-show
+          // the stall button this chip was left behind.
+          if (cached.stalled) showLoadMoreButton(cached, index);
+          else if (sentinelNear()) loadMore();
           maybeFillFeed();
           return;
         }
@@ -2281,59 +2413,68 @@ export async function mountHome(root, deps = {}) {
           return;
         }
         if (!params) {
-          feed.innerHTML = emptyState({ iconName: "compass", title: "Nothing here yet", sub: "This topic has no videos right now." });
-          states.set(index, { html: feed.innerHTML, continuation: null, seen: persistentSeenFor(seenKeyFor(index)) });
+          // No chip token (label-only paint): seed from home/other
+          // chips through loadMore instead of a dead empty state.
+          const seen = persistentSeenFor(seenKeyFor(index));
+          states.set(index, {
+            html: "", continuation: null, seen,
+            rhythm: createFeedRhythm(), params: "",
+          });
+          feed.innerHTML = skeletonFeedOnly();
+          loadMore();
           return;
         }
-        loading = true;
+        if (loadingChips.has(index)) { feed.innerHTML = skeletonFeedOnly(); return; }
+        loadingChips.add(index);
         feed.innerHTML = skeletonFeedOnly();
         setStatus("");
         try {
-          const next = await api.homeContinue(params);
-          if (disposed || activeChip !== index) return;
+          const next = await withTimeout(api.homeContinue(params));
+          if (disposed) return;
           const shelves = next?.shelves || [];
-          const rhythm = createFeedRhythm();
           const chipSeen = persistentSeenFor(seenKeyFor(index));
-          markSeen(rhythm, null, [...chipSeen]);
+          const rhythm = createFeedRhythm();
+          markSeen(rhythm, null, [...chipSeen, ...continueIds(), ...heroIds()]);
           const continuation = next?.continuation || null;
           const html = renderFeedShelves(shelves, {
             eagerFirstShelf: true,
             rhythm,
-            flush: !continuation,
+            flush: false, // buffered cards wait for the chain, never dropped
           });
           const hasVideos = shelves.some((s) => (s?.videos || []).length);
           // Buffered-only first page: keep the skeleton and let
           // loadMore fill the first rhythm block; model HTML stays
           // empty until real cards land.
-          feed.innerHTML =
-            html ||
-            (hasVideos
-              ? skeletonFeedOnly()
-              : emptyState({ iconName: "compass", title: "Nothing here yet", sub: "This topic has no videos right now." }));
           for (const k of seenOf(shelves)) chipSeen.add(k);
-          for (const k of rhythm.seen) chipSeen.add(k);
-          states.set(index, {
-            html: html || (hasVideos ? "" : feed.innerHTML),
+          const chipState = {
+            html: html || (hasVideos ? "" : emptyState({ iconName: "compass", title: "Nothing here yet", sub: "This topic has no videos right now." })),
             continuation,
             seen: chipSeen,
             rhythm,
             params,
-          });
-          fadeNewImgs(feed);
-          loading = false; // let maybeFillFeed pull the next page
-          maybeFillFeed();
+            currentSeed: { kind: "chip", label: chip.textContent?.trim() || "", params, index },
+          };
+          states.set(index, chipState);
+          loadingChips.delete(index);
+          if (activeChip === index) {
+            feed.innerHTML = html || (hasVideos ? skeletonFeedOnly() : chipState.html);
+            fadeNewImgs(feed);
+            if (!continuation || !html) loadMore();
+            maybeFillFeed();
+          }
         } catch (e) {
           if (disposed || activeChip !== index) return;
           feed.innerHTML = errorState({ message: e?.message || "", offline: isOfflineError(e) });
           wireStateActions(feed, { onRetry: () => { states.delete(index); activeChip = -1; chip.click(); } });
         } finally {
-          loading = false;
+          loadingChips.delete(index);
         }
       });
     });
   }
 
   function render(nextPage, restore = null) {
+    renderGen++; // in-flight loads for the old paint discard deterministically
     renderCleanups.forEach((fn) => fn?.());
     renderCleanups = [];
     page = nextPage;
@@ -2357,7 +2498,7 @@ export async function mountHome(root, deps = {}) {
       restoreChip ? [] : continueEntries,
       {
         rhythm: rhythm || undefined,
-        flush: rhythm ? !page.continuation : undefined,
+        flush: rhythm ? false : undefined, // chain/reseed fills buffers; flush would drop Shorts
         feedHtml: restore?.states ? restore.feedHtml ?? "" : undefined,
         continuePlaceholder: !restoreChip && reserveContinue(),
       }
@@ -2400,6 +2541,7 @@ export async function mountHome(root, deps = {}) {
             seen: defaultSeen,
             rhythm,
             params: page.chips?.[defaultIndex]?.params || "",
+            currentSeed: { kind: "home", label: "All", params: "", index: defaultIndex },
           },
         ],
       ]);
@@ -2462,11 +2604,41 @@ export async function mountHome(root, deps = {}) {
         view.addEventListener(type, onUserScroll, { passive: true });
       }
       view.addEventListener("keydown", onUserKey);
+      // Scroll fallback, rAF-throttled: scrollbar drags fire no
+      // wheel/pointerdown on the view, and an observer crossing
+      // dropped while a load was in flight never re-fires. Either
+      // used to strand the feed at the bottom with a token in
+      // hand — intermittently, depending on how the user scrolled.
+      let scrollRaf = 0;
+      const onScrollFallback = () => {
+        if (scrollRaf) return;
+        const run = () => {
+          scrollRaf = 0;
+          if (disposed || !sentinelNear()) return;
+          const st = states.get(activeChip);
+          if (!st || loadingChips.has(activeChip)) return;
+          if (st.stalled) {
+            // Only a real downward move past the stall point earns
+            // the retry; anchor restores are small deltas.
+            if (view.scrollTop > (st.stallScrollTop || 0) + 240 && noteUserScroll(st)) {
+              setStatus("");
+              loadMore();
+            }
+            return;
+          }
+          loadMore();
+        };
+        scrollRaf = typeof requestAnimationFrame !== "undefined"
+          ? requestAnimationFrame(run) : setTimeout(run, 16);
+      };
+      view.addEventListener("scroll", onScrollFallback, { passive: true });
       renderCleanups.push(() => {
         for (const type of ["wheel", "touchstart", "pointerdown"]) {
           view.removeEventListener?.(type, onUserScroll);
         }
         view.removeEventListener?.("keydown", onUserKey);
+        view.removeEventListener?.("scroll", onScrollFallback);
+        if (scrollRaf && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(scrollRaf);
       });
     }
     applyDeArrow(feedEl());
@@ -2496,6 +2668,13 @@ export async function mountHome(root, deps = {}) {
 
   function maybeRepaint(fresh) {
     if (!fresh || fresh === page || !isCurrent()) return;
+    if (loadingChips.has(defaultIndex)) {
+      // Adopting mid-load races the merge for state.continuation:
+      // whichever landed second won, intermittently. Queue it;
+      // loadMore applies it in order when the load settles.
+      pendingAdopt = fresh;
+      return;
+    }
     const view = root.closest("#view");
     const scrollTop = view ? view.scrollTop : 0;
     // Never yank a restored place, a chosen chip, or loaded pages.
@@ -2518,7 +2697,8 @@ export async function mountHome(root, deps = {}) {
             const chip = (fresh.chips || [])[Number(c.dataset.chipIndex)];
             if (chip?.params) c.dataset.chipParams = chip.params;
           });
-          st.rhythm = st.rhythm || createFeedRhythm();
+          syncSeen(st);
+          st.currentSeed = { kind: "home", label: "All", params: "", index: defaultIndex };
           // Seen must cover Continue Watching too, whichever chip
           // is showing when the fresh page lands.
           markSeen(st.rhythm, st, continueIds());

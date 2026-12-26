@@ -827,9 +827,9 @@ body.reduce-motion .yt-chan-ava.img-fade { animation: none; }
 .yt-profile-toggles { margin-top: 14px; }
 .yt-profile-toggles .menu-item { width: 100%; text-align: left; font: inherit; }
 
-/* Scroll blur-off: glass chrome drops backdrop blur while the
-   feed scrolls (body.is-scrolling, yt-app) — resting look returns
-   140 ms after scrolling stops. */
+/* Scroll state changes no fill or blur anywhere (2026-12-27):
+   chrome is transparent with no backdrop blur resting and
+   scrolling alike; only card transitions pause while moving. */
 body.is-scrolling #sidebar,
 body.is-scrolling #topbar {
   -webkit-backdrop-filter: none;

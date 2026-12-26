@@ -117,7 +117,7 @@ test("incognito flag toggles state and session storage", () => {
   assert.equal(round.isIncognito(), false);
 });
 
-test("data export/import round-trip is safe and validated", () => {
+test("data export/import round-trip is safe and validated", async () => {
   const store = fakeStore2();
   store.setItem("youtube.watch-positions", JSON.stringify({
     v1: { id: "v1", t: 42, durationSecs: 100, title: "One", channelName: "C", channelId: "UC1", thumb: "", updated: 5 },
@@ -135,7 +135,10 @@ test("data export/import round-trip is safe and validated", () => {
   const store2 = fakeStore2();
   const q2 = round.createQueue({ store: fakeStore2() });
   const counts = round.applyDataImport(parsed, { store: store2, queue: q2 });
-  assert.deepEqual(counts, { subscriptions: 1, playlists: 1, positions: 1, queue: 1 });
+  assert.deepEqual(
+    { subscriptions: counts.subscriptions, playlists: counts.playlists, positions: counts.positions, queue: counts.queue },
+    { subscriptions: 1, playlists: 1, positions: 1, queue: 1 });
+  assert.deepEqual(await counts.accountImport, { skipped: "backend unavailable" });
   const reexported = round.buildDataExport({ store: store2, queue: q2.getState() });
   assert.deepEqual(reexported.subscriptions, exported.subscriptions);
   assert.deepEqual(reexported.playlists, exported.playlists);
@@ -201,4 +204,76 @@ test("suggestion cache hits, expires and evicts", () => {
   cache.set("c", ["c"]);
   assert.equal(cache.size, 2);
   assert.equal(cache.get("a"), null);
+});
+
+test("playlist summaries never wipe stored videos; export merges them in", () => {
+  const store = fakeStore2();
+  round.saveLocalPlaylistVideos({ id: "PL1", title: "List", author: "Me", videos: [qv("p1"), qv("p2")] }, store);
+  // Library page saves summaries (no videos) afterwards.
+  round.saveLocalPlaylists([{ id: "PL1", title: "List", author: "Me" }], store);
+  assert.deepEqual(round.listLocalPlaylists(store)[0].videos.map((v) => v.id), ["p1", "p2"]);
+  // Settings export passes fresh summaries; videos come from local.
+  const exported = round.buildDataExport({ store, playlists: [{ id: "PL1", title: "List", author: "Me" }] });
+  assert.deepEqual(exported.playlists[0].videos.map((v) => v.id), ["p1", "p2"]);
+});
+
+test("import subscribes the account when signed in, skips signed out", async () => {
+  const data = {
+    format: round.DATA_FORMAT, version: 1,
+    subscriptions: [{ id: "UCaaa" }, { id: "UCbbb" }, { id: "not-a-channel" }, { id: "UCaaa" }],
+    playlists: [], history: { positions: {}, recentSearches: [] },
+    queue: { items: [], currentId: null, repeat: "off", shuffle: false },
+  };
+  const calls = [];
+  const api = {
+    status: async () => ({ signedIn: true }),
+    subscriptionsImport: async (ids) => { calls.push(ids); return { subscribed: ids.length, failedChannelIds: [] }; },
+  };
+  const counts = round.applyDataImport(data, { store: fakeStore2(), queue: round.createQueue({ store: fakeStore2() }), api });
+  assert.deepEqual(await counts.accountImport, { subscribed: 2, failedChannelIds: [] });
+  assert.deepEqual(calls, [["UCaaa", "UCbbb"]]); // deduped, non-channel ids filtered
+  const signedOut = round.applyDataImport(data, {
+    store: fakeStore2(), queue: round.createQueue({ store: fakeStore2() }),
+    api: { status: async () => ({ signedIn: false }), subscriptionsImport: async () => { throw new Error("must not run"); } },
+  });
+  assert.deepEqual(await signedOut.accountImport, { skipped: "signed out" });
+});
+
+test("sponsorBlock toggle notifies live listeners", () => {
+  const seen = [];
+  const off = round.onSponsorBlockChange((on) => seen.push(on));
+  round.setSponsorBlock(false);
+  round.setSponsorBlock(true);
+  off();
+  round.setSponsorBlock(false);
+  assert.deepEqual(seen, [false, true]);
+  round.setSponsorBlock(true);
+});
+
+test("audit incognito: local lists/session not written; explicit import forces", async () => {
+  const store = fakeStore2();
+  round.setIncognito(true, fakeStore2());
+  try {
+    round.saveLocalSubscriptions([{ id: "UC1", title: "C" }], store);
+    round.saveLocalPlaylists([{ id: "PL1", title: "L", videos: [qv("p1")] }], store);
+    round.saveLocalPlaylistVideos({ id: "PL2", title: "L2", videos: [qv("p2")] }, store);
+    store.setItem("yt.session.v1", JSON.stringify({ route: "#/watch/v1" }));
+    assert.equal(round.writeSessionState({ route: "#/watch/v2", videoId: "v2" }, store), null);
+    assert.equal(store.getItem("yt.local-subscriptions.v1"), null);
+    assert.equal(store.getItem("yt.local-playlists.v1"), null);
+    assert.equal(store.getItem("yt.session.v1"), null);
+    const counts = round.applyDataImport({
+      format: round.DATA_FORMAT, version: 1,
+      subscriptions: [{ id: "UC1" }, { id: "UC1" }],
+      playlists: [{ id: "PL1", title: "L", videos: [] }, { id: "PL1", title: "L", videos: [] }],
+      history: { positions: {}, recentSearches: [] },
+      queue: { items: [], currentId: null, repeat: "off", shuffle: false },
+    }, { store, queue: round.createQueue({ store: fakeStore2() }) });
+    assert.equal(counts.subscriptions, 1); // deduped
+    assert.equal(counts.playlists, 1);
+    assert.ok(store.getItem("yt.local-subscriptions.v1")); // explicit import writes
+    await counts.accountImport;
+  } finally {
+    round.setIncognito(false, fakeStore2());
+  }
 });

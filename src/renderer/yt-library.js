@@ -10,7 +10,7 @@
 // downloads in yt-downloads.js (re-exported for existing callers).
 
 import {
-  escapeHtml, isIncognito, saveLocalSubscriptions, saveLocalPlaylists, bestThumbnail,
+  escapeHtml, isIncognito, saveLocalSubscriptions, saveLocalPlaylists, saveLocalPlaylistVideos, bestThumbnail,
 } from "./yt-state.js";
 import { readDiskCache, LIBRARY_DISK_KEY, SUBSCRIPTIONS_DISK_KEY } from "./yt-cache.js";
 import { offlineBannerHtml, applyDeArrow } from "./yt-home.js";
@@ -801,6 +801,11 @@ export async function mountPlaylist(root, playlistId, deps = {}) {
   root.innerHTML = skeletonPlaylistPage();
   try {
     const page = await api.playlist(playlistId);
+    // Keep the video list for the data export (summaries carry none).
+    const knownVideos = [...(page.videos || [])];
+    if (!isIncognito()) {
+      saveLocalPlaylistVideos({ id: playlistId, title: page.playlist?.title || "", author: page.playlist?.author || "", videos: knownVideos });
+    }
     root.innerHTML = renderPlaylistPage(page);
     paintPage(root);
     wireCoverFallback(root);
@@ -812,6 +817,10 @@ export async function mountPlaylist(root, playlistId, deps = {}) {
       itemsOf: (p) => p.videos || [],
     });
     wireInfinite(root, pager, (items) => {
+      knownVideos.push(...items);
+      if (!isIncognito()) {
+        saveLocalPlaylistVideos({ id: playlistId, title: page.playlist?.title || "", author: page.playlist?.author || "", videos: knownVideos });
+      }
       const list = root.querySelector(".yt-search-results");
       if (!list || !items.length) return;
       list.insertAdjacentHTML(

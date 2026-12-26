@@ -391,3 +391,32 @@ test("disk trim keeps the thumb variant the fresh paint picks", async () => {
   const widths = trimmed.thumbnails.map((t) => t.width);
   assert.deepEqual(widths, [...widths].sort((a, b) => a - b), "width order stable for srcset");
 });
+
+test("local cache size counts disk paint copies and clear frees exactly that", async () => {
+  const cache = await import("./yt-cache.js");
+  const map = new Map([
+    [cache.HOME_DISK_KEY, "x".repeat(100)],
+    [cache.LIBRARY_DISK_KEY, "y".repeat(50)],
+    ["youtube.continue-disk.v1", "z".repeat(10)],
+    ["youtube.account-disk.v1", "a".repeat(5)],
+    ["youtube.theme", "dark"],
+    ["youtube.watch-positions", "{}"],
+  ]);
+  const store = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, v),
+    removeItem: (k) => map.delete(k),
+  };
+  const expected =
+    cache.HOME_DISK_KEY.length + 100 +
+    cache.LIBRARY_DISK_KEY.length + 50 +
+    "youtube.continue-disk.v1".length + 10 +
+    "youtube.account-disk.v1".length + 5;
+  assert.equal(cache.localCacheBytes(store), expected);
+  assert.equal(cache.clearLocalCaches(store), expected);
+  assert.equal(cache.localCacheBytes(store), 0);
+  // Settings and history are not cache.
+  assert.equal(map.get("youtube.theme"), "dark");
+  assert.equal(map.get("youtube.watch-positions"), "{}");
+  assert.equal(cache.clearLocalCaches(store), 0);
+});

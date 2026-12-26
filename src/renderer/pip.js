@@ -54,15 +54,17 @@ function paintPlay() {
   $("pip-play").innerHTML = icon(video.paused || video.ended ? "play" : "pause", 18);
 }
 function paintCc() {
-  $("pip-cc").innerHTML = CC_SVG(!!(S?.captionsOn && S.captionIndex >= 0));
 }
 function paintTime() {
   const d = video.duration || 0;
   $("pip-cur").textContent = formatDuration(video.currentTime || 0);
   $("pip-dur").textContent = d ? formatDuration(d) : "--:--";
-  if (document.activeElement !== $("pip-seek")) {
-    $("pip-seek").value = d > 0 ? Math.round(((video.currentTime || 0) / d) * 1000) : 0;
+  const seek = $("pip-seek");
+  if (document.activeElement !== seek) {
+    seek.value = d > 0 ? Math.round(((video.currentTime || 0) / d) * 1000) : 0;
   }
+  const pct = d > 0 ? Math.min(100, Math.max(0, ((video.currentTime || 0) / d) * 100)) : 0;
+  seek.style.background = `linear-gradient(to right, #ff0033 ${pct}%, rgba(255,255,255,0.28) ${pct}%)`;
 }
 function statePayload() {
   return {
@@ -112,14 +114,28 @@ async function applyCaptions() {
   if (captionTrack.track) captionTrack.track.mode = "showing";
 }
 
+let cueStyleEl = null;
+/** Cue paint follows the main player's subtitle style (handed over
+ *  in the payload); wire() runs before the handoff, so this paints
+ *  again on every loadSession. */
+function paintCueStyle() {
+  if (!cueStyleEl) {
+    cueStyleEl = document.createElement("style");
+    document.head.append(cueStyleEl);
+  }
+  cueStyleEl.textContent = cueStyleCss(S?.subStyle || {}).replaceAll("#video", "#pip-video")
+    .replace("#player-root.mini #pip-video::cue{font-size:12px;}", "#pip-video::cue{font-size:16px;}");
+}
+
 async function loadSession(payload, { startAt, resumePlay } = {}) {
   S = payload;
+  paintCueStyle();
   returned = false;
   dismissCountdown();
   closePanel();
   $("pip-title").textContent = S.title || "YouTube";
   $("pip-sub").textContent = S.channelName || "";
-  document.title = `${S.title || "YouTube"} — Picture in picture`;
+  document.title = "YouTube";
   if (S.thumb) $("pip-poster").style.backgroundImage = `url("${S.thumb.replace(/"/g, "%22")}")`;
   video.volume = Number.isFinite(S.volume) ? S.volume : 1;
   video.muted = !!S.muted;
@@ -130,6 +146,13 @@ async function loadSession(payload, { startAt, resumePlay } = {}) {
   $("pip-error").hidden = true;
   engine = await attachPlayer(video, null, S.streams || [], {
     youtube: window.youtube,
+    videoId: S.videoId,
+    onSponsorSegments: (segments) => {
+      S.sponsorSegments = segments;
+      // Segments fetched by toggling On live: show their category
+      // chips without making the user reopen the panel.
+      if (panel === "settings") paintSettings();
+    },
     audioTracks: S.audioTracks || [],
     selectedAudioTrackId: S.selectedAudioTrackId || null,
     storyboard: S.storyboard || null,
@@ -279,7 +302,8 @@ function paintSettings() {
     `</div></div>` +
     (qOpts.length
       ? `<div class="pm-field"><span class="pm-field-label">Quality</span><div class="pm-chips">` +
-        qOpts.map((o) => chip(o.label, (engine?.height || 0) === o.value, `data-quality="${o.value}"`)).join("") +
+        chip("Auto", engine?.autoQuality !== false, `data-quality="0"`) +
+        qOpts.map((o) => chip(o.label, engine?.autoQuality === false && (engine?.height || 0) === o.value, `data-quality="${o.value}"`)).join("") +
         `</div></div>`
       : "") +
     `<div class="pm-field"><span class="pm-field-label">Subtitles</span><div class="pm-chips">` +
@@ -310,13 +334,24 @@ function paintSettings() {
   }));
   body.querySelectorAll("[data-sb]").forEach((b) => b.addEventListener("click", () => {
     S.sponsorBlock = b.dataset.sb === "on";
+    try { localStorage.setItem("yt.sponsorblock", S.sponsorBlock ? "on" : "off"); } catch { /* main applies on return */ }
     engine?.setSponsorBlock(S.sponsorBlock, S.sponsorSegments);
     paintSettings();
+    report();
   }));
   body.querySelectorAll("[data-sb-cat]").forEach((b) => b.addEventListener("click", () => {
     const c = b.dataset.sbCat;
-    S.sbMuted = (S.sbMuted || []).includes(c) ? S.sbMuted.filter((x) => x !== c) : [...(S.sbMuted || []), c];
+    const enabling = (S.sbMuted || []).includes(c);
+    S.sbMuted = enabling ? S.sbMuted.filter((x) => x !== c) : [...(S.sbMuted || []), c];
+    try {
+      const prefs = JSON.parse(localStorage.getItem("youtube.player.prefs") || "{}");
+      prefs.sbMuted = S.sbMuted;
+      localStorage.setItem("youtube.player.prefs", JSON.stringify(prefs));
+    } catch { /* main applies on return */ }
+    // Live: enabling while inside that segment skips now.
+    if (enabling && S.sponsorBlock !== false) engine?.setSponsorBlock(true, S.sponsorSegments);
     paintSettings();
+    report();
   }));
 }
 
@@ -332,10 +367,7 @@ function wire() {
   $("pip-close").innerHTML = icon("close", 16);
   $("pip-panel-close").innerHTML = icon("close", 14);
   paintCc();
-  const cueStyle = document.createElement("style");
-  cueStyle.textContent = cueStyleCss({}).replaceAll("#video", "#pip-video")
-    .replace("#player-root.mini #pip-video::cue{font-size:12px;}", "#pip-video::cue{font-size:16px;}");
-  document.head.append(cueStyle);
+  paintCueStyle();
 
   $("pip-play").onclick = () => (video.paused ? video.play().catch(() => {}) : video.pause());
   $("pip-prev").onclick = () => stepQueue(-1);
@@ -345,13 +377,6 @@ function wire() {
   $("pip-upnext").onclick = () => openPanel("upnext");
   $("pip-settings").onclick = () => openPanel("settings");
   $("pip-panel-close").onclick = () => closePanel();
-  $("pip-cc").onclick = () => {
-    const subs = S?.subtitles || [];
-    if (!subs.length) { toast("No subtitles for this video", 2200); return; }
-    S.captionsOn = !S.captionsOn;
-    if (S.captionsOn && S.captionIndex < 0) S.captionIndex = 0;
-    applyCaptions();
-  };
   $("pip-retry").onclick = () => reloadCurrent();
   $("pip-error-return").onclick = () => returnToMain(true);
   $("pip-countdown-cancel").onclick = () => dismissCountdown();
@@ -395,6 +420,7 @@ function wire() {
       case "KeyN": stepQueue(1); break;
       case "KeyP": stepQueue(-1); break;
       case "KeyI": case "Escape":
+        e.preventDefault();
         if (panel) closePanel();
         else if (countdown) dismissCountdown();
         else returnToMain(true);

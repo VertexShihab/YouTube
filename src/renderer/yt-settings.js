@@ -20,7 +20,7 @@ import {
   buildDataExport, parseDataImport, applyDataImport, getStartupMarks,
 } from "./yt-state.js";
 import { getTheme, setTheme, resolvedTheme } from "./theme.js";
-import { FONTS, getFont, setFont, fontFamily } from "./fonts.js";
+import { FONTS, getFont, setFont, fontFamily, DEFAULT_FONT } from "./fonts.js";
 import { getAccentMode, getCustomAccent, setAccentMode, applyDefaultTint } from "./accent.js";
 import { THEME_PRESETS, getAppliedPresetId, applyThemePreset, clearThemePreset } from "./themes.js";
 import {
@@ -38,11 +38,21 @@ import {
 import { icon } from "./icons.js";
 import { exportBackup, parseBackup, applyBackup, exportDiagnostics } from "./yt-data.js";
 import { diagnosticsCounts } from "./diagnostics.js";
+import { renderPlayerPrefsSection, wirePlayerPrefsSection } from "./yt-player-prefs.js";
+import { normalizeQualityPref } from "./yt-auto-quality.js";
+import {
+  MEDIA_PREFS_EVENT, mediaKeysEnabled, keepScreenOnEnabled,
+  setMediaKeysEnabled, setKeepScreenOnEnabled,
+} from "./yt-media.js";
 
+// Preferred quality: 0 = Auto (default — follows the network, up
+// to 1080p); a number is a manual cap adaptive switching stays
+// under. See yt-auto-quality.js.
 export const QUALITY_CHOICES = [
+  { value: 0, label: "Auto (default)" },
   { value: 2160, label: "2160p (4K)" },
   { value: 1440, label: "1440p" },
-  { value: 1080, label: "1080p (default)" },
+  { value: 1080, label: "1080p" },
   { value: 720, label: "720p" },
   { value: 480, label: "480p" },
   { value: 360, label: "360p" },
@@ -62,26 +72,39 @@ const PAGES = [
 /** Search index over every settings row. */
 export const SETTINGS_INDEX = [
   { page: "appearance", label: "Theme", hint: "auto dark light follow system" },
-  { page: "appearance", label: "Theme presets", hint: "poster crimson violet ocean emerald amber sakura" },
+  { page: "appearance", label: "Theme presets", hint: THEME_PRESETS.map((p) => p.name.toLowerCase()).join(" ") },
   { page: "appearance", label: "Accent colour", hint: "poster red custom colour" },
-  { page: "appearance", label: "Font", hint: "dm sans inter manrope poppins sora" },
+  { page: "appearance", label: "Font", hint: FONTS.map((f) => f.name.toLowerCase()).join(" ") },
   { page: "appearance", label: "Reduce motion", hint: "animation transitions" },
   { page: "general", label: "Collapse sidebar", hint: "rail icons" },
   { page: "general", label: "Start with Windows", hint: "autostart login" },
   { page: "general", label: "Close to tray", hint: "minimise background" },
   { page: "general", label: "Reset settings", hint: "defaults restore" },
-  { page: "playback", label: "Maximum video quality", hint: "1080p 720p resolution cap" },
+  { page: "playback", label: "Preferred quality", hint: "auto adaptive network maximum 1080p 720p resolution cap" },
   { page: "playback", label: "Skip SponsorBlock segments", hint: "sponsor skip auto" },
-  { page: "playback", label: "Downloads folder", hint: "offline files path" },
+  { page: "playback", label: "Downloads folder", hint: "offline files path change move folder" },
   { page: "account", label: "Sign in with Google", hint: "account channel" },
   { page: "account", label: "Sign out", hint: "account" },
   { page: "data", label: "Export backup", hint: "settings preferences json save" },
   { page: "data", label: "Import backup", hint: "settings preferences json restore" },
   { page: "data", label: "Export diagnostics log", hint: "log errors playback report" },
+  { page: "data", label: "Storage", hint: "size downloads cache app data disk space" },
+  { page: "data", label: "Clear cache", hint: "cache clear free space temporary" },
   { page: "shortcuts", label: "Keyboard shortcuts", hint: "ctrl keys" },
   { page: "general", label: "Incognito", hint: "private history searches resume not recorded" },
   { page: "general", label: "Proxy", hint: "http socks5 host port network" },
   { page: "playback", label: "DeArrow", hint: "clickbait titles thumbnails sponsorblock" },
+  { page: "playback", label: "Autoplay next video", hint: "auto next countdown" },
+  { page: "playback", label: "Ambient glow", hint: "glow behind player" },
+  { page: "playback", label: "Thumbnail preview", hint: "seekbar frame preview" },
+  { page: "playback", label: "Picture-in-picture on minimize", hint: "auto pip minimise mini player window" },
+  { page: "playback", label: "Playback diagnostics", hint: "resolution codec bitrate dropped frames truth line player menu" },
+  { page: "playback", label: "Media keys and Windows overlay", hint: "media keys overlay smtc play pause next previous hardware" },
+  { page: "playback", label: "Keep screen on while playing", hint: "screen awake sleep wake lock display" },
+  { page: "playback", label: "Default playback speed", hint: "speed rate 1.5x faster slower" },
+  { page: "playback", label: "Default aspect ratio", hint: "fit stretch crop 16:9 4:3 21:9" },
+  { page: "playback", label: "Preferred audio language", hint: "always original dub hindi bengali english voice" },
+  { page: "playback", label: "Subtitle style", hint: "captions size colour outline backdrop position preview" },
   { page: "data", label: "Export subscriptions and history", hint: "data json queue playlists import" },
   { page: "data", label: "Import subscriptions and history", hint: "data json queue playlists export" },
   { page: "about", label: "Check for updates", hint: "version github release whats new" },
@@ -103,6 +126,21 @@ const section = (title, inner, note = "") =>
   `<div class="stg-card">${inner}</div>` +
   (note ? `<p class="stg-section-note">${escapeHtml(note)}</p>` : "") +
   `</section>`;
+
+/** Human storage size: B / KB / MB / GB / TB, one decimal past KB. */
+export function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${Math.round(n)} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = n / 1024;
+  let unit = units[0];
+  for (let i = 1; i < units.length && value >= 1024; i++) {
+    value /= 1024;
+    unit = units[i];
+  }
+  const text = value >= 100 ? String(Math.round(value)) : value.toFixed(1).replace(/\.0$/, "");
+  return `${text} ${unit}`;
+}
 
 /* ------------------------------ sections ---------------------------- */
 
@@ -154,14 +192,15 @@ export function renderAccountSection(status, account) {
  *  player toggles that also live in the player settings popup
  *  (autoplay-next, ambient glow, thumbnail preview). */
 export function renderPlaybackSection(maxHeight, sponsorBlock, extra = {}) {
+  const pref = normalizeQualityPref(maxHeight);
   const opts = QUALITY_CHOICES.map(
-    (q) => `<option value="${q.value}"${q.value === maxHeight ? " selected" : ""}>${escapeHtml(q.label)}</option>`
+    (q) => `<option value="${q.value}"${q.value === pref ? " selected" : ""}>${escapeHtml(q.label)}</option>`
   ).join("");
   return section(
     "Playback",
     row(
-      "Maximum video quality",
-      "Videos start at this quality or lower. You can still change it on the watch page.",
+      "Preferred quality",
+      "Auto follows your network and switches quality as it changes, up to 1080p. A set quality is a maximum: playback adapts under it and never goes above it. You can still change quality on the watch page.",
       `<select id="yt-setting-quality" class="yt-stg-select">${opts}</select>`
     ) +
       `<div class="stg-divider"></div>` +
@@ -198,18 +237,94 @@ export function renderPlaybackSection(maxHeight, sponsorBlock, extra = {}) {
         "Thumbnail preview",
         "Show a frame preview while hovering or dragging the seekbar.",
         extra.seekPreview !== false
+      ) +
+      `<div class="stg-divider"></div>` +
+      toggleRow(
+        "yt-setting-auto-pip",
+        "Picture-in-picture on minimize",
+        "Minimizing the window while a video plays pops it into the always-on-top mini player. Restoring the window brings it back.",
+        extra.autoPip !== false
+      ) +
+      `<div class="stg-divider"></div>` +
+      toggleRow(
+        "yt-setting-playback-diagnostics",
+        "Playback diagnostics",
+        "Show the resolution, codec, bitrate and dropped frames line in the player settings. Off by default.",
+        extra.playbackDiagnostics === true
+      ) +
+      `<div class="stg-divider"></div>` +
+      toggleRow(
+        "yt-setting-media-keys",
+        "Media keys and Windows overlay",
+        "Keyboard media keys and the Windows volume overlay control playback and show the video title. On by default.",
+        extra.mediaKeys !== false
+      ) +
+      `<div class="stg-divider"></div>` +
+      toggleRow(
+        "yt-setting-keep-screen-on",
+        "Keep screen on while playing",
+        "The display stays awake while a video is playing. Pausing, ending or closing the video lets it sleep again. On by default.",
+        extra.keepScreenOn !== false
       )
   );
 }
 
-/** The downloads section: where files are saved. */
+/** The downloads section (feature 5): where offline files are
+ *  saved, with change / open / reset. Changing the folder moves
+ *  the existing downloads to the new one. */
 export function renderDownloadsSection(dataDir) {
   const d = dataDir || {};
+  const custom = !!d.isCustomDownloadsDir;
+  const unavailable = d.unavailableDownloadsDir || "";
+  const hint = unavailable
+    ? `Your chosen folder (${unavailable}) is not available right now, so downloads use the default folder. The choice is kept for when it comes back.`
+    : custom
+      ? "Custom folder. Changing it moves your existing downloads to the new folder."
+      : "Default folder inside the app data. Changing it moves your existing downloads to the new folder.";
   return section(
     "Downloads",
-    row("Downloads folder", "", `<code class="yt-path">${escapeHtml(d.downloadsDir || "")}</code>`) +
+    `<div class="stg-row stack"><span class="pf-sw-text"><b>Downloads folder</b>` +
+      `<em class="yt-dl-path">${escapeHtml(d.downloadsDir || "")}</em>` +
+      `<em>${escapeHtml(hint)}</em></span>` +
+      `<span class="stg-ctl yt-dl-actions">` +
+      `<button type="button" class="btn" id="yt-dl-folder-change">Change folder…</button>` +
+      `<button type="button" class="btn" id="yt-dl-folder-open">Open folder</button>` +
+      (custom
+        ? `<button type="button" class="btn" id="yt-dl-folder-reset">Use default folder</button>`
+        : "") +
+      `</span></div>` +
       `<div class="stg-divider"></div>` +
       row("Session folder", "", `<code class="yt-path">${escapeHtml(d.sessionDir || "")}</code>`)
+  );
+}
+
+/** The storage section (feature 8): downloads / cache / app-data
+ *  sizes and clear cache. `storage` is null while sizes load. */
+export function renderStorageSection(storage) {
+  const value = (bytes) =>
+    storage ? `<span class="stg-value">${escapeHtml(formatBytes(bytes))}</span>` : `<span class="stg-value">Calculating…</span>`;
+  const cacheBytes = storage ? (Number(storage.cacheBytes) || 0) + (Number(storage.localCacheBytes) || 0) : 0;
+  const count = storage ? Number(storage.downloadsCount) || 0 : 0;
+  return section(
+    "Storage",
+    row(
+      "Downloads",
+      storage ? `${count} downloaded video${count === 1 ? "" : "s"} in the downloads folder.` : "Downloaded videos in the downloads folder.",
+      value(storage?.downloadsBytes)
+    ) +
+      `<div class="stg-divider"></div>` +
+      row(
+        "Cache",
+        "Saved page copies and the prepared player files. Clearing it frees space; sign-in, settings, history and downloads stay.",
+        value(cacheBytes) +
+          `<button type="button" class="btn" id="yt-clear-cache">Clear cache</button>`
+      ) +
+      `<div class="stg-divider"></div>` +
+      row(
+        "App data",
+        "Everything the app keeps in its own data folder: sign-in session, settings, logs and cache — and downloads while they use the default folder.",
+        value(storage?.appDataBytes)
+      )
   );
 }
 
@@ -406,9 +521,11 @@ function renderShortcutsPage() {
   );
 }
 
-/** The My data section: backup export/import + diagnostics export. */
-export function renderMyDataSection(counts = { errors: 0, attempts: 0 }) {
+/** The My data section: storage + clear cache, backup
+ *  export/import, diagnostics export. */
+export function renderMyDataSection(counts = { errors: 0, attempts: 0 }, storage = null) {
   return (
+    renderStorageSection(storage) +
     section(
       "Backup",
       row(
@@ -434,7 +551,7 @@ export function renderMyDataSection(counts = { errors: 0, attempts: 0 }) {
         `<div class="stg-divider"></div>` +
         row(
           "Import subscriptions and history",
-          "Restores subscriptions, local history, queue and playlists from an export file. Account data on YouTube is not changed.",
+          "Restores subscriptions, local history, queue and playlists from an export file. When signed in, the subscriptions are also added to your YouTube account; playlists stay local.",
           `<button type="button" class="btn" id="yt-data-import-library">Import</button>` +
             `<input type="file" id="yt-data-library-file" accept="application/json,.json" hidden />`
         )
@@ -478,6 +595,8 @@ export async function openSettings(deps = {}, startPage = "appearance") {
   let status = { signedIn: false };
   let dataDir = {};
   let appVersion = "";
+  let storage = null;
+  let storageLoading = false;
   try { status = await api.status(); } catch { /* ignore */ }
   let account = state.account || null;
   if (status.signedIn && api.account) {
@@ -511,6 +630,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
     `<div class="stg-body"><div class="stg-column"></div></div>` +
     `</div>`;
   document.body.append(overlay);
+  document.body.classList.add("settings-open");
   requestAnimationFrame(() => overlay.classList.add("open"));
   document.getElementById("settings-btn")?.classList.add("stg-open");
 
@@ -523,6 +643,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
   const close = () => {
     unregister();
     overlay.classList.remove("open");
+    document.body.classList.remove("settings-open");
     document.getElementById("settings-btn")?.classList.remove("stg-open");
     setTimeout(() => overlay.remove(), 170);
     if (openSheetClose === close) openSheetClose = null;
@@ -542,17 +663,21 @@ export async function openSettings(deps = {}, startPage = "appearance") {
         let playerPrefs = {};
         try { playerPrefs = JSON.parse(localStorage.getItem("youtube.player.prefs") || "{}"); } catch { /* ignore */ }
         let autoplayNext = true;
-        try { autoplayNext = localStorage.getItem("yt.autoplay-next") !== "0"; } catch { /* ignore */ }
-        return renderPlaybackSection(state.maxHeight || 1080, state.sponsorBlock !== false, {
+        try { autoplayNext = !["off", "0"].includes(localStorage.getItem("yt.autoplay-next")); } catch { /* ignore */ }
+        return renderPlaybackSection(state.maxHeight ?? 0, state.sponsorBlock !== false, {
           autoplayNext,
-          ambient: playerPrefs.ambient,
+          ambient: playerPrefs.ambient === true,
           seekPreview: playerPrefs.seekPreview,
+          autoPip: playerPrefs.autoPip,
+          playbackDiagnostics: playerPrefs.playbackDiagnostics === true,
+          mediaKeys: mediaKeysEnabled(localStorage),
+          keepScreenOn: keepScreenOnEnabled(localStorage),
           dearrow: ytState.dearrow,
-        }) + renderDownloadsSection(dataDir);
+        }) + renderPlayerPrefsSection() + renderDownloadsSection(dataDir);
       case "account":
         return renderAccountSection(status, account);
       case "data":
-        return renderMyDataSection(diagnosticsCounts());
+        return renderMyDataSection(diagnosticsCounts(), storage);
       case "shortcuts":
         return renderShortcutsPage();
       case "about":
@@ -562,7 +687,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
     }
   };
 
-  const showPage = (key) => {
+  const showPage = (key, opts = {}) => {
     currentPage = key;
     const page = PAGES.find((p) => p.key === key);
     crumb.textContent = page ? page.label : "";
@@ -573,8 +698,24 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       `<div class="stg-page-head"><span class="stg-page-ico">${icon(page?.iconName || "gear", 20)}</span>` +
       `<span class="stg-page-text"><h2>${escapeHtml(page?.label || "")}</h2><p>${escapeHtml(page?.hint || "")}</p></span></div>` +
       pageHtml(key);
-    body.scrollTop = 0;
+    body.scrollTop = opts.keepScroll ? (opts.scrollTop ?? body.scrollTop) : 0;
     wirePage();
+  };
+
+  const loadStorage = async () => {
+    if (storage || storageLoading) return;
+    storageLoading = true;
+    try {
+      const [info, localCacheBytes] = await Promise.all([
+        api.storageInfo ? api.storageInfo() : Promise.resolve(null),
+        api.localCacheBytes ? api.localCacheBytes().catch(() => 0) : Promise.resolve(0),
+      ]);
+      if (info) storage = { ...info, localCacheBytes: Number(localCacheBytes) || 0 };
+    } catch { /* sizes stay "Calculating…" rather than guessing */ }
+    storageLoading = false;
+    if (storage && currentPage === "data" && overlay.isConnected) {
+      showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
+    }
   };
 
   const wirePage = () => {
@@ -582,7 +723,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
     column.querySelectorAll("[data-theme-choice]").forEach((btn) =>
       btn.addEventListener("click", () => {
         setTheme(btn.dataset.themeChoice);
-        showPage(currentPage);
+        showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
       })
     );
     column.querySelector("#yt-setting-motion")?.addEventListener("change", (e) => {
@@ -593,7 +734,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       const apply = () => {
         applyThemePreset(card.dataset.preset);
         toast(`${THEME_PRESETS.find((p) => p.id === card.dataset.preset)?.name || "Preset"} applied`);
-        showPage(currentPage);
+        showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
       };
       card.addEventListener("click", apply);
       card.addEventListener("keydown", (e) => {
@@ -607,7 +748,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       chip.addEventListener("click", () => {
         clearThemePreset();
         setAccentMode(chip.dataset.accentMode, chip.dataset.accentMode === "custom" ? getCustomAccent() : undefined);
-        showPage(currentPage);
+        showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
       })
     );
     column.querySelector("#yt-accent-custom")?.addEventListener("input", (e) => {
@@ -618,7 +759,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
     column.querySelectorAll("[data-font]").forEach((card) => {
       const apply = () => {
         setFont(card.dataset.font);
-        showPage(currentPage);
+        showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
       };
       card.addEventListener("click", apply);
       card.addEventListener("keydown", (e) => {
@@ -665,15 +806,22 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       if (!ok) return;
       resetSettings();
       deps.onReset?.();
+      try { setFont(DEFAULT_FONT); } catch { /* ignore */ }
+      clearThemePreset();
+      setAccentMode("poster");
+      setDeArrow(false);
+      setIncognito(false);
       applyReduceMotion();
-      applyDefaultTint();
+      window.dispatchEvent(new CustomEvent(MEDIA_PREFS_EVENT));
       toast("Settings reset");
-      showPage(currentPage);
+      showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     });
 
     // Playback
+    wirePlayerPrefsSection(column);
     column.querySelector("#yt-setting-quality")?.addEventListener("change", (e) => {
-      deps.setMaxHeight?.(parseInt(e.target.value, 10) || 1080);
+      // 0 is Auto, a real choice — not a missing value.
+      deps.setMaxHeight?.(normalizeQualityPref(e.target.value));
     });
     column.querySelector("#yt-setting-sb")?.addEventListener("change", (e) => {
       deps.setSponsorBlock?.(e.target.checked);
@@ -717,17 +865,86 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       manualCheckForUpdates(e.currentTarget);
     });
     column.querySelector("#yt-setting-autoplay-next")?.addEventListener("change", (e) => {
-      try { localStorage.setItem("yt.autoplay-next", e.target.checked ? "1" : "0"); } catch { /* private mode */ }
+      try { localStorage.setItem("yt.autoplay-next", e.target.checked ? "on" : "off"); } catch { /* private mode */ }
     });
-    for (const [id, key] of [["#yt-setting-ambient", "ambient"], ["#yt-setting-preview", "seekPreview"]]) {
+    // Media keys / keep screen on (yt-media.js): youtube.media-keys
+    // and youtube.keep-screen-on, both default on. The dispatch
+    // makes the live session re-evaluate without a restart.
+    column.querySelector("#yt-setting-media-keys")?.addEventListener("change", (e) => {
+      setMediaKeysEnabled(localStorage, e.target.checked);
+      window.dispatchEvent(new CustomEvent(MEDIA_PREFS_EVENT));
+    });
+    column.querySelector("#yt-setting-keep-screen-on")?.addEventListener("change", (e) => {
+      setKeepScreenOnEnabled(localStorage, e.target.checked);
+      window.dispatchEvent(new CustomEvent(MEDIA_PREFS_EVENT));
+    });
+    for (const [id, key] of [["#yt-setting-ambient", "ambient"], ["#yt-setting-preview", "seekPreview"], ["#yt-setting-auto-pip", "autoPip"], ["#yt-setting-playback-diagnostics", "playbackDiagnostics"]]) {
       column.querySelector(id)?.addEventListener("change", (e) => {
         try {
           const prefs = JSON.parse(localStorage.getItem("youtube.player.prefs") || "{}");
           prefs[key] = e.target.checked;
           localStorage.setItem("youtube.player.prefs", JSON.stringify(prefs));
+          window.dispatchEvent(new CustomEvent("yt:player-prefs"));
         } catch { /* private mode */ }
       });
     }
+
+    // Downloads folder (feature 5) + storage / clear cache (8)
+    const applyFolderResult = (result) => {
+      if (!result || result.cancelled || !result.changed) return;
+      dataDir = { ...dataDir, ...result };
+      storage = null;
+      const moved = Number(result.movedFiles) || 0;
+      const left = Number(result.leftFiles) || 0;
+      toast(
+        `Downloads folder changed${moved ? ` — ${moved} file${moved === 1 ? "" : "s"} moved` : ""}` +
+          (left ? `. ${left} file${left === 1 ? "" : "s"} stayed in the old folder (already there or could not move)` : "")
+      );
+      showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
+    };
+    column.querySelector("#yt-dl-folder-change")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        applyFolderResult(await api.downloadsFolderChange());
+      } catch (err) {
+        toast(err?.message || "Could not change the downloads folder");
+      }
+      btn.disabled = false;
+    });
+    column.querySelector("#yt-dl-folder-open")?.addEventListener("click", async () => {
+      try { await api.downloadReveal(); } catch { toast("Could not open the downloads folder"); }
+    });
+    column.querySelector("#yt-dl-folder-reset")?.addEventListener("click", async () => {
+      const ok = await confirmModal({
+        title: "Use the default downloads folder?",
+        body: "Your downloads move back to the default folder inside the app data.",
+        confirmLabel: "Use default",
+      });
+      if (!ok) return;
+      try {
+        applyFolderResult(await api.downloadsFolderReset());
+      } catch (err) {
+        toast(err?.message || "Could not change the downloads folder");
+      }
+    });
+    if (column.querySelector("#yt-clear-cache") && !storage) loadStorage();
+    column.querySelector("#yt-clear-cache")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Clearing…";
+      try {
+        const result = await api.clearCache();
+        const freed = Number(result?.clearedBytes) || 0;
+        storage = null;
+        toast(freed ? `Cache cleared — ${formatBytes(freed)} freed` : "Cache cleared");
+        showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
+      } catch (err) {
+        toast(err?.message || "Could not clear the cache");
+        btn.disabled = false;
+        btn.textContent = "Clear cache";
+      }
+    });
 
     // My data
     column.querySelector("#yt-data-export")?.addEventListener("click", () => {
@@ -758,9 +975,10 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       });
       if (!ok) return;
       const count = applyBackup(parsed);
+      window.dispatchEvent(new CustomEvent(MEDIA_PREFS_EVENT));
       deps.onBackupImported?.();
       toast(`Backup imported (${count} settings). Restart the app to apply everything.`);
-      showPage(currentPage);
+      showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     });
     column.querySelector("#yt-data-diagnostics")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
@@ -799,9 +1017,18 @@ export async function openSettings(deps = {}, startPage = "appearance") {
           if (channels.size) subscriptions = [...channels.values()];
         } catch { /* local copy */ }
         try {
-          const lib = await api.library();
-          if (Array.isArray(lib?.playlists)) playlists = lib.playlists;
-        } catch { /* local copy */ }
+          // Full video lists, not library summaries: subscriptionsExport
+          // already refreshed them, this reads them back directly so
+          // the export does not depend on the local stash merging.
+          const full = await api.playlistsExport?.();
+          if (Array.isArray(full) && full.length) playlists = full;
+        } catch { /* fall through to summaries */ }
+        if (!playlists) {
+          try {
+            const lib = await api.library();
+            if (Array.isArray(lib?.playlists)) playlists = lib.playlists;
+          } catch { /* local copy */ }
+        }
         const data = buildDataExport({ subscriptions, playlists });
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);
@@ -833,7 +1060,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       }
       const ok = await confirmModal({
         title: "Import subscriptions and history?",
-        body: `${parsed.subscriptions.length} subscriptions, ${parsed.playlists.length} playlists, ${Object.keys(parsed.history.positions).length} history entries and a queue of ${parsed.queue.items.length} replace the local copies. Account data on YouTube is not changed.`,
+        body: `${parsed.subscriptions.length} subscriptions, ${parsed.playlists.length} playlists, ${Object.keys(parsed.history.positions).length} history entries and a queue of ${parsed.queue.items.length} replace the local copies. When signed in, the subscriptions are also added to your YouTube account; playlists stay local.`,
         confirmLabel: "Import",
       });
       if (!ok) return;
@@ -850,12 +1077,14 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       try {
         await api.loginStart();
         status = await api.status();
-        deps.onSignIn?.(status);
+        account = status.signedIn && api.account ? await api.account().catch(() => null) : null;
+        if (state) state.account = account;
+        await deps.onSignIn?.(status);
         toast(status.signedIn ? "Signed in" : "Sign-in was not completed");
       } catch (err) {
         toast(err?.message || "Sign-in failed");
       }
-      showPage(currentPage);
+      showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     });
     column.querySelector("#yt-setting-channel")?.addEventListener("change", async (e) => {
       const ch = (account?.channels || [])[Number(e.currentTarget.value)];
@@ -869,7 +1098,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       } catch (err) {
         toast(err?.message || "Could not switch channel");
       }
-      showPage(currentPage);
+      showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     });
     column.querySelector("#yt-sign-out")?.addEventListener("click", async () => {
       const ok = await confirmModal({
@@ -883,9 +1112,11 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       } catch {
         status = { signedIn: false };
       }
+      account = null;
+      if (state) state.account = null;
       deps.onSignOut?.();
       toast("Signed out");
-      showPage(currentPage);
+      showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     });
   };
 
@@ -900,7 +1131,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
     const q = searchInput.value.trim();
     searchClear.hidden = !q;
     if (!q) {
-      showPage(currentPage);
+      showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
       return;
     }
     const results = matchSettings(SETTINGS_INDEX, q);
@@ -930,11 +1161,11 @@ export async function openSettings(deps = {}, startPage = "appearance") {
   searchClear.addEventListener("click", () => {
     searchInput.value = "";
     searchClear.hidden = true;
-    showPage(currentPage);
+    showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     searchInput.focus();
   });
 
-  showPage(currentPage);
+  showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
   overlay.querySelector(".stg-sheet").focus();
   return close;
 }

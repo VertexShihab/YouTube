@@ -72,6 +72,12 @@
       castResume: function () { return Promise.reject(new Error(UNAVAILABLE)); },
       castStop: function () { return Promise.resolve(); },
       castStatus: function () { return Promise.resolve({ active: false, device: null }); },
+      // Features 2/19: no native SMTC / keep-awake outside Tauri —
+      // report not-live so yt-media.js keeps the page Media Session
+      // and WakeLock in charge.
+      mediaSessionUpdate: function () { return Promise.resolve(false); },
+      keepAwakeSet: function () { return Promise.resolve(false); },
+      onMediaKey: function () { return function () {}; },
       // Feature 8: no second window outside Tauri — pipOpen rejects so
       // the player falls back to native video PiP, and the rest are
       // harmless no-ops (nothing is listening on the other side).
@@ -86,7 +92,11 @@
       onPipReturn: function () { return function () {}; },
       onPipClosed: function () { return function () {}; },
       onPipReturnRequest: function () { return function () {}; },
-      onPipHandoff: function () { return function () {}; }
+      onPipHandoff: function () { return function () {}; },
+      // Feature 12: no native window outside Tauri, so it never
+      // minimises — auto-PiP simply never triggers.
+      onWindowMinimized: function () { return function () {}; },
+      onWindowRestored: function () { return function () {}; }
     };
     window.__youtubeProxy = {
       base: function () { return Promise.resolve(''); },
@@ -257,6 +267,17 @@
     castStatus: function () {
       return invoke('cast_status', {});
     },
+    // Features 2/19: native Windows media overlay (SMTC) + keep
+    // screen on. mediaSessionUpdate mirrors the live session (null
+    // clears it) and resolves true when the native session owns the
+    // overlay; onMediaKey delivers its button presses back.
+    mediaSessionUpdate: function (payload) {
+      return invoke('media_session_update', { payload: payload || null });
+    },
+    keepAwakeSet: function (on) {
+      return invoke('keep_awake_set', { on: !!on });
+    },
+    onMediaKey: function (fn) { return onEvent('media:key', fn); },
     // Round 6: dominant colours of a poster image, computed in Rust (the
     // renderer cannot sample a poster itself — the cover CDN sends no CORS
     // headers, so a canvas readback is tainted). Rejects when the fetch,
@@ -296,7 +317,12 @@
     onPipReturn: function (fn) { return onEvent('pip:return', fn); },
     onPipClosed: function (fn) { return onEvent('pip:closed', fn); },
     onPipReturnRequest: function (fn) { return onEvent('pip:return-request', fn); },
-    onPipHandoff: function (fn) { return onEvent('pip:handoff', fn); }
+    onPipHandoff: function (fn) { return onEvent('pip:handoff', fn); },
+    // Feature 12: main-window minimise/restore, reported by Rust
+    // (on_window_event) so taskbar/Win+D minimises count too, not
+    // just the in-app title-bar button.
+    onWindowMinimized: function (fn) { return onEvent('window:minimized', fn); },
+    onWindowRestored: function (fn) { return onEvent('window:restored', fn); }
   };
 
   // Proxy helper used by player.js. The Rust proxy forwards media requests

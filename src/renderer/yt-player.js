@@ -29,16 +29,23 @@
 // kept rare and evidence-based; on the MSE path the same ramp is
 // a segment switch with no rebuffer. A stall watchdog switches a
 // throttled direct stream to the media proxy and downshifts Auto
-// quality instead of buffering forever at the cap. An explicit
-// setQuality() pick cancels the ramp/downshift, never overridden.
+// quality instead of buffering forever at the cap. After the ramp,
+// Auto keeps adapting to the measured connection (yt-auto-quality.js:
+// down when the estimate cannot carry the rendition, up on proven
+// headroom), always under the preferred-quality cap — Auto's own
+// ceiling is 1080p, a manual Settings pick is a cap never crossed.
+// An explicit setQuality() pick cancels the ramp/adaptation, never
+// overridden; setQuality(0) hands control back to Auto.
 //
 // Pure helpers (pickQuality, pickStartQuality, shouldRamp,
 // coveringSegment, formatTime, ...) are unit tested with Node.
 
-import { formatDuration, state as appState, isIncognito } from "./yt-state.js";
+import { formatDuration, state as appState, isIncognito, onSponsorBlockChange, QUALITY_PREF_EVENT } from "./yt-state.js";
+import { adaptiveQualityDecision, qualityCapHeight, normalizeQualityPref } from "./yt-auto-quality.js";
 import { icon } from "./icons.js";
 import { startPlaybackAttempt, markPlaybackPlaying, notePlayback } from "./diagnostics.js";
 import { MseVideoEngine, mseEligible, mseSupported } from "./yt-mse.js";
+import { readPlayerPrefs, preferredAudioLanguage, pickPreferredAudioTrack, PLAYER_PREFS_EVENT } from "./yt-player-prefs.js";
 
 /** Aliases for tests. */
 export const formatTime = formatDuration;
@@ -275,6 +282,14 @@ export function coveringSegment(segments, t) {
   return null;
 }
 
+/** Turning SponsorBlock on mid-play needs a segment fetch when the
+ *  watch payload was loaded with it off (empty list) and this video
+ *  has not been fetched yet. */
+export function sponsorFetchNeeded(on, segments, fetchedFor, videoId) {
+  return !!on && !!videoId && fetchedFor !== videoId &&
+    (!Array.isArray(segments) || segments.length === 0);
+}
+
 /** A readable byte size: "1.2 MB". */
 export function formatBytes(n) {
   const v = Number(n) || 0;
@@ -395,8 +410,9 @@ export function defaultAudioTrack(tracks, explicitDefaultLanguage) {
   const list = Array.isArray(tracks) ? tracks : [];
   if (!list.length) return null;
   if (explicitDefaultLanguage) {
-    const want = String(explicitDefaultLanguage).toLowerCase();
-    const hit = list.find((t) => String(t.language || "").toLowerCase() === want);
+    const base = (c) => String(c || "").trim().toLowerCase().replace("_", "-").split("-")[0];
+    const want = base(explicitDefaultLanguage);
+    const hit = list.find((t) => base(t.language) === want);
     if (hit) return hit;
   }
   return list.find((t) => t.isOriginal) || list.find((t) => !t.isAutoDubbed) || list[0];
@@ -814,12 +830,17 @@ export function startCapFromBandwidth(memory) {
  * rendition's bitrate and drag the memory down to it — the start
  * cap could then never be earned. A sample counts when download
  * outpaces playback, or when the buffer is thin (download-bound).
+ * Download clearly slower than playback (ratio < 0.9) also counts
+ * however deep the buffer is: an idle capped download grows the
+ * buffer end at playback speed, never slower, so a slow ratio is
+ * genuine capacity evidence — discarding it left Auto reacting to
+ * a collapsed network only once the buffer had drained.
  */
 export function bandwidthSampleKbps({ gainedSecs = 0, wallSecs = 0, bufferedAhead = 0,
   height = 0, stream = null } = {}) {
   if (!(wallSecs > 0) || !(gainedSecs > 0.2)) return 0;
   const ratio = gainedSecs / wallSecs;
-  if (ratio < 1.15 && bufferedAhead > 10) return 0;
+  if (ratio >= 0.9 && ratio < 1.15 && bufferedAhead > 10) return 0;
   const kbps = Math.round(ratio * approxBitrateKbps(height, stream));
   return kbps >= 150 && kbps <= 80000 ? kbps : 0;
 }
@@ -906,6 +927,45 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   let currentAudioEl = audioEl || null;
   let sponsorSegments = Array.isArray(opts.sponsorSegments) ? opts.sponsorSegments : [];
   let sponsorOn = opts.sponsorBlock !== false;
+  const sponsorVideoId = opts.videoId || opts.watch?.details?.id || appState.videoId || null;
+  let sponsorFetchedFor = sponsorSegments.length ? sponsorVideoId : null;
+  let sponsorFetching = null;
+  const checkSponsorSkip = () => {
+    if (!sponsorOn || stopped || videoEl.paused) return;
+    const seg = coveringSegment(sponsorSegments, videoEl.currentTime || 0);
+    if (!seg) return;
+    if (opts.sponsorSegmentEnabled && !opts.sponsorSegmentEnabled(seg)) return;
+    videoEl.currentTime = seg.end + 0.01;
+    if (currentAudioEl) currentAudioEl.currentTime = seg.end + 0.01;
+    opts.onSponsorSkip && opts.onSponsorSkip(seg);
+  };
+  // Live apply: toggling SponsorBlock on (player menu, Settings, or
+  // PiP) fetches this video's segments when the payload had none,
+  // then skips at once if playback is already inside one. Toggling
+  // off stops skipping immediately; segments stay for a re-toggle.
+  const ensureSponsorSegments = () => {
+    if (!sponsorFetchNeeded(sponsorOn, sponsorSegments, sponsorFetchedFor, sponsorVideoId)) return;
+    if (sponsorFetching || !api?.sponsorblock) return;
+    sponsorFetching = Promise.resolve()
+      .then(() => api.sponsorblock(sponsorVideoId))
+      .then((segments) => {
+        sponsorFetchedFor = sponsorVideoId;
+        if (Array.isArray(segments)) {
+          sponsorSegments = segments;
+          opts.onSponsorSegments && opts.onSponsorSegments(segments);
+        }
+        checkSponsorSkip();
+      })
+      .catch(() => { sponsorFetchedFor = sponsorVideoId; })
+      .finally(() => { sponsorFetching = null; });
+  };
+  const offSponsorBlock = onSponsorBlockChange((on) => {
+    sponsorOn = !!on;
+    if (sponsorOn) ensureSponsorSegments();
+  });
+  // No fetch at attach: the watch payload already asked SponsorBlock
+  // when it was on at load; an empty list then means "none", and
+  // re-asking per video would double that traffic for nothing.
   // Fast first frame: start low, ramp to the cap once stable. An
   // explicit setQuality() pick (player popup) cancels the ramp.
   // Watch-payload extras (audio tracks / storyboard / chapters /
@@ -923,14 +983,19 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       watchPayload.details?.heatmap || watchPayload.details?.mostReplayed || null,
   };
   let audioTracks = normalizeAudioTracks(extras.audioTracks, streams);
-  // Default voice is ALWAYS Original on a new video; a remembered
-  // pick is recorded (yt.audio-language) for a future explicit
-  // default-audio setting but never auto-applied here.
+  // Settings -> Player preferred audio (feature 10): "original"
+  // (default) resolves to null and the Original track starts; a
+  // language pick starts that dub when the video has one.
+  const resolveDefaultAudioLanguage = () =>
+    opts.defaultAudioLanguage ?? preferredAudioLanguage(readPlayerPrefs());
+  // Default voice is Original on a new video unless Settings ->
+  // Player names a preferred language; a remembered per-video pick
+  // (yt.audio-language) is recorded only, never auto-applied.
   // PiP handoff passes the live pick for the SAME video; a fresh
   // watch passes none and starts on Original.
   let selectedAudio =
     audioTracks.find((t) => opts.selectedAudioTrackId && t.id === String(opts.selectedAudioTrackId)) ||
-    defaultAudioTrack(audioTracks, opts.defaultAudioLanguage);
+    defaultAudioTrack(audioTracks, resolveDefaultAudioLanguage());
   let subtitleDelayMs = (() => {
     try { return clampSubtitleDelay(Number(localStorage.getItem("yt.subtitle-delay-ms")) || 0); }
     catch { return 0; }
@@ -975,12 +1040,28 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     } catch { /* ignore */ }
   };
   const attemptIdRef = { id: null };
-  const plan = pickStartQuality(planStreams, opts.maxHeight || 0, startPlanOpts);
+  // Preferred quality: 0 = Auto (ceiling 1080p), a number is a
+  // manual cap. Mutable: a Settings change mid-video re-caps the
+  // playing engine via QUALITY_PREF_EVENT instead of next-video.
+  let qualityPref = normalizeQualityPref(opts.maxHeight);
+  const capHeight = () => qualityCapHeight(qualityPref);
+  const plan = pickStartQuality(planStreams, capHeight(), startPlanOpts);
   qoe.startHeight = plan.start ? plan.start.height || 0 : 0;
   qoe.targetHeight = plan.target ? plan.target.height || 0 : 0;
   let currentStream = plan.start;
   let rampTarget = plan.ramp ? plan.target : null;
   let explicitQuality = false;
+  // Last quality change of any kind (ramp/adaptive/stall/manual):
+  // the adaptive cooldowns run from here, attach included, so the
+  // start plan gets its chance before adaptation argues with it.
+  let lastQualitySwitchAt = Date.now();
+  // Direct throughput from timed MSE segment fetches (kbps EMA).
+  // Unlike buffer growth this stays measurable with a full buffer:
+  // the pump keeps fetching segments as the playhead advances, and
+  // each fetch's bytes/time is the connection's real speed. It is
+  // what lets Auto climb back after a network recovery instead of
+  // sticking under the cap on a stale estimate.
+  let fetchKbpsEma = 0;
   let ramped = false;
   let playedSecs = 0;
   let lastTickTime = null;
@@ -1348,6 +1429,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   const fetchRange = async (url, start, end, signal) => {
     const chunks = [];
     let total = 0;
+    const fetchStartedAt = Date.now();
     for (let at = start; at <= end; at += 4 * 1024 * 1024) {
       const spanEnd = Math.min(end, at + 4 * 1024 * 1024 - 1);
       const res = await fetch(url, {
@@ -1375,6 +1457,17 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       }
       chunks.push(usable);
       total += usable.length;
+    }
+    // Timed segment throughput for Auto quality (see fetchKbpsEma).
+    // Small init/index fetches say nothing; segments do.
+    const fetchMs = Date.now() - fetchStartedAt;
+    if (total >= 128 * 1024 && fetchMs >= 30) {
+      const kbps = Math.round((total * 8) / fetchMs);
+      if (kbps >= 150 && kbps <= 80000) {
+        fetchKbpsEma = fetchKbpsEma > 0
+          ? Math.round(fetchKbpsEma * 0.65 + kbps * 0.35)
+          : kbps;
+      }
     }
     if (chunks.length === 1) return chunks[0];
     const out = new Uint8Array(total);
@@ -1609,16 +1702,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   videoEl.addEventListener("timeupdate", syncAudio);
   videoEl.addEventListener("waiting", onWaiting);
 
-  const onTimeUpdate = () => {
-    if (!sponsorOn) return;
-    const seg = coveringSegment(sponsorSegments, videoEl.currentTime || 0);
-    if (seg && opts.sponsorSegmentEnabled && !opts.sponsorSegmentEnabled(seg)) return;
-    if (seg) {
-      videoEl.currentTime = seg.end + 0.01;
-      if (currentAudioEl) currentAudioEl.currentTime = seg.end + 0.01;
-      opts.onSponsorSkip && opts.onSponsorSkip(seg);
-    }
-  };
+  const onTimeUpdate = () => { checkSponsorSkip(); };
   videoEl.addEventListener("timeupdate", onTimeUpdate);
 
   // First frame: measure attach -> first "playing" into diagnostics
@@ -1693,6 +1777,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     const target = rampTarget;
     rampTarget = null;
     ramped = true;
+    lastQualitySwitchAt = Date.now();
     try {
       if (attemptId != null) {
         notePlayback(attemptId, "quality-ramp", {
@@ -1819,6 +1904,21 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
         });
         hls.loadSource(vUrl);
         hls.attachMedia(videoEl);
+        // hls.js ABR is the adaptive engine on this path; the
+        // preferred-quality cap still binds it (Auto ceiling or
+        // the manual cap, whichever the setting says).
+        if (HlsCtor.Events.MANIFEST_PARSED) {
+          hls.on(HlsCtor.Events.MANIFEST_PARSED, (_evt, data) => {
+            try {
+              const levels = data?.levels || hls.levels || [];
+              let cap = -1;
+              levels.forEach((level, i) => {
+                if ((level.height || 0) <= capHeight()) cap = i;
+              });
+              if (cap >= 0) hls.autoLevelCapping = cap;
+            } catch { /* ABR uncapped beats no playback */ }
+          });
+        }
         hls.on(HlsCtor.Events.ERROR, (_evt, data) => {
           if (data && data.fatal) {
             if (opts.onExpired) {
@@ -2096,7 +2196,90 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   });
   let bwSample = null;
   let bwMemory = bandwidthMemory;
+  let bwFreshSamples = 0; // samples proven this session, not remembered
   let bwWrittenAt = 0;
+  // Auto quality, mid-video: on the bandwidth sampler's cadence,
+  // ask yt-auto-quality.js whether the measured connection still
+  // earns the current rendition (or a higher one), under the
+  // preferred-quality cap. The ramp owns the start-of-video climb
+  // and the stall watchdog owns emergencies; this owns the long
+  // middle where the network changes under a playing video. An
+  // explicit popup pick is never overridden.
+  const maybeAdaptQuality = (now = Date.now()) => {
+    if (stopped || busy || !currentStream || mode === "hls" || explicitQuality) return null;
+    if (!firstFrameSeen || videoEl.paused || videoEl.ended || videoEl.seeking) return null;
+    const pool = (selectedAudio && streamsForTrack(selectedAudio.id)) || streams;
+    const byHeight = new Map();
+    for (const s of Array.isArray(pool) ? pool : []) {
+      if (!s || !s.url || s.kind === "hls" || !(s.height > 0)) continue;
+      byHeight.set(s.height, betterSameHeight(byHeight.get(s.height), s));
+    }
+    const ladder = [...byHeight.values()].map((s) => ({
+      height: s.height, bitrateKbps: approxBitrateKbps(s.height, s),
+    }));
+    const t = videoEl.currentTime || 0;
+    const duration = videoEl.duration || 0;
+    let connectionKbps = 0;
+    try {
+      const downlink = Number(navigator?.connection?.downlink) || 0; // Mbps
+      if (downlink > 0) connectionKbps = Math.round(downlink * 1000);
+    } catch { /* no Network Information API */ }
+    const decision = adaptiveQualityDecision({
+      ladder,
+      currentHeight: currentStream.height || 0,
+      capHeight: capHeight(),
+      // Remembered bandwidth shaped the start plan; only samples
+      // proven in this session may move quality mid-video: buffer
+      // growth, or timed MSE segment fetches (fetchKbpsEma).
+      estimateKbps: Math.max(bwFreshSamples > 0 ? bwMemory?.kbps || 0 : 0, fetchKbpsEma),
+      connectionKbps,
+      bufferedAhead: bufferedAheadAt(videoEl.buffered, t),
+      explicit: explicitQuality,
+      paused: !!videoEl.paused,
+      ended: !!videoEl.ended,
+      seamless: !!(mse && mse.active),
+      sinceSwitchMs: now - lastQualitySwitchAt,
+      playedSecs,
+      remainingSecs: duration > 0 ? Math.max(0, duration - t) : 0,
+    });
+    if (!decision) return null;
+    if (rampTarget && decision.action === "up") return null; // ramp owns the climb
+    const target = pickQuality(pool, decision.targetHeight);
+    if (!target || target === currentStream || (target.height || 0) > capHeight()) return null;
+    if (decision.action === "down") rampTarget = null;
+    lastQualitySwitchAt = now;
+    qoe.qualitySwitches.push({
+      from: currentStream.height || 0, to: target.height || 0,
+      atSecs: Math.round(t), manual: false, auto: decision.action,
+      estimateKbps: decision.estimateKbps, seamless: !!(mse && mse.active),
+    });
+    noteQoe(`quality-auto-${decision.action}`, {
+      toHeight: target.height || 0, estimateKbps: decision.estimateKbps,
+      reason: decision.reason,
+    });
+    try {
+      if (attemptId != null) {
+        notePlayback(attemptId, `quality-auto-${decision.action}`, {
+          fromHeight: qoe.qualitySwitches[qoe.qualitySwitches.length - 1].from,
+          toHeight: target.height || 0, estimateKbps: decision.estimateKbps,
+          reason: decision.reason, atSecs: Math.round(t),
+        });
+      }
+    } catch { /* diagnostics never breaks playback */ }
+    if (decision.action === "down") playerToast(`Quality ${target.height}p (connection)`, 2200);
+    switchQualityTo(target);
+    return decision;
+  };
+  // Settings changed the preferred quality mid-video: re-cap now.
+  // A lowered cap comes down at once (decision reason "cap"); a
+  // raised cap / Auto earns its climb through the normal gates.
+  if (typeof window !== "undefined") {
+    onExtra(window, QUALITY_PREF_EVENT, (e) => {
+      if (stopped) return;
+      qualityPref = normalizeQualityPref(e.detail?.maxHeight);
+      maybeAdaptQuality();
+    });
+  }
   const bufferedEndAt = (t) => {
     try {
       for (let i = 0; i < videoEl.buffered.length; i++) {
@@ -2125,12 +2308,17 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       bufferedAhead: Math.max(0, end - (videoEl.currentTime || 0)),
       height: currentStream?.height, stream: currentStream,
     });
-    if (!kbps) return;
-    bwMemory = foldBandwidthSample(bwMemory, kbps, qoe.rebufferCount === 0 ? qoe.startHeight : 0);
-    if (now - bwWrittenAt > 5000) {
-      bwWrittenAt = now;
-      writeBandwidthMemory(bwMemory);
+    if (kbps) {
+      bwMemory = foldBandwidthSample(bwMemory, kbps, qoe.rebufferCount === 0 ? qoe.startHeight : 0);
+      bwFreshSamples++;
+      if (now - bwWrittenAt > 5000) {
+        bwWrittenAt = now;
+        writeBandwidthMemory(bwMemory);
+      }
     }
+    // Adapt even on a no-sample tick: a draining buffer or a
+    // changed downlink is signal enough for the decision.
+    maybeAdaptQuality(now);
   });
 
   /* ---- settings popup injection (AniFam one-line dropdown) ---- */
@@ -2349,6 +2537,13 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     }, { passive: true });
     onExtra(videoEl, "loadedmetadata", paintSeekbarExtras);
   };
+  if (typeof window !== "undefined") {
+    onExtra(window, PLAYER_PREFS_EVENT, (e) => {
+      if (stopped || e.detail?.audioPref === undefined || audioTracks.length < 2) return;
+      const target = pickPreferredAudioTrack(audioTracks, readPlayerPrefs().audioPref);
+      if (target && target.id !== selectedAudio?.id) setAudioTrack(target.id);
+    });
+  }
   const mountExtras = () => {
     if (typeof document === "undefined") return;
     watchMenu();
@@ -2437,6 +2632,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     }
     if (lower) {
       rampTarget = null;
+      lastQualitySwitchAt = now;
       qoe.qualitySwitches.push({
         from: currentStream.height || 0, to: lower.height || 0,
         atSecs: Math.round(videoEl.currentTime || 0), manual: false,
@@ -2457,12 +2653,24 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
 
   return {
     async setQuality(maxHeight, { explicit = true } = {}) {
+      // Auto (0 / "auto"): hand quality back to the adaptive
+      // engine under the preferred-quality cap, and evaluate at
+      // once instead of waiting out the switch cooldown — picking
+      // Auto is itself the user's explicit action.
+      if (maxHeight === 0 || maxHeight === "auto" || maxHeight == null) {
+        explicitQuality = false;
+        rampTarget = null;
+        lastQualitySwitchAt = Date.now() - 60000;
+        maybeAdaptQuality();
+        return;
+      }
       // A popup pick is exact: cancel any pending ramp so the
       // player's choice is never overridden after it.
       if (explicit) {
         explicitQuality = true;
         rampTarget = null;
       }
+      lastQualitySwitchAt = Date.now();
       const pool = (selectedAudio && streamsForTrack(selectedAudio.id)) || streams;
       const next = pickQuality(pool, maxHeight);
       if (next && next !== currentStream) {
@@ -2480,6 +2688,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     },
     stop() {
       stopped = true;
+      offSponsorBlock?.();
       // Hand the element back with the USER's mute state, not our
       // forced separate-audio/gate mute (silent-next-video bug).
       if (separateAudio || gateMutedVideo) setVideoMuted(userMuted);
@@ -2519,7 +2728,11 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     },
     setSponsorBlock(on, segments) {
       sponsorOn = !!on;
-      if (Array.isArray(segments)) sponsorSegments = segments;
+      if (Array.isArray(segments) && segments.length) {
+        sponsorSegments = segments;
+        sponsorFetchedFor = sponsorVideoId;
+      }
+      if (sponsorOn) { ensureSponsorSegments(); checkSponsorSkip(); }
     },
     setStreams(nextStreams, nextSegments) {
       streams = Array.isArray(nextStreams) ? nextStreams : streams;
@@ -2538,15 +2751,18 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       if (Array.isArray(nextStreams)) {
         audioTracks = normalizeAudioTracks(extras.audioTracks, streams);
         if (selectedAudio && !audioTracks.some((t) => t.id === selectedAudio.id)) {
-          selectedAudio = defaultAudioTrack(audioTracks, opts.defaultAudioLanguage);
+          selectedAudio = defaultAudioTrack(audioTracks, resolveDefaultAudioLanguage());
         }
         repaintExtras();
       }
-      if (Array.isArray(nextSegments)) sponsorSegments = nextSegments;
+      if (Array.isArray(nextSegments)) {
+        sponsorSegments = nextSegments;
+        if (nextSegments.length) sponsorFetchedFor = sponsorVideoId;
+      }
       // Fresh URLs for the same video: point a pending ramp at the
       // new list's cap pick instead of a stale signed URL.
       if (rampTarget && !explicitQuality && !ramped) {
-        const next = pickQuality(streams, opts.maxHeight || 0);
+        const next = pickQuality(streams, capHeight());
         rampTarget = next && (next.height || 0) > (currentStream?.height || 0) ? next : null;
       }
     },
@@ -2563,7 +2779,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
         extras.audioTracks = next.audioTracks;
         audioTracks = normalizeAudioTracks(next.audioTracks, streams);
         if (!selectedAudio || !audioTracks.some((t) => t.id === selectedAudio.id)) {
-          selectedAudio = defaultAudioTrack(audioTracks, opts.defaultAudioLanguage);
+          selectedAudio = defaultAudioTrack(audioTracks, resolveDefaultAudioLanguage());
         }
       }
       if (next.storyboard !== undefined) extras.storyboard = next.storyboard;
@@ -2582,6 +2798,10 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     get seamless() { return !!(mse && mse.active); },
     get rampPending() { return !!rampTarget; },
     get explicitQuality() { return explicitQuality; },
+    /** True while Auto owns quality (no exact popup pick). */
+    get autoQuality() { return !explicitQuality; },
+    /** Preferred quality in effect: 0 = Auto, else the manual cap. */
+    get qualityPref() { return qualityPref; },
   };
 }
 

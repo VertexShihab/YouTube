@@ -7,7 +7,7 @@
        modules, the same proxy/loopback media and the same posters. -->
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self' tauri: asset:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost https://*.ytimg.com https://*.ggpht.com https://*.googleusercontent.com https://dearrow-thumb.ajay.app; media-src 'self' blob: asset: http://asset.localhost http://127.0.0.1:* https://*.googlevideo.com; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost http://127.0.0.1:* blob: https://www.youtube.com https://*.googlevideo.com https://github.com https://api.github.com https://release-assets.githubusercontent.com https://sponsor.ajay.app; font-src 'self' data:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'" />
-  <title>YouTube — Picture in picture</title>
+  <title>YouTube</title>
   <link rel="icon" type="image/png" href="logo-dark.png" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="pip.css" />
@@ -30,7 +30,6 @@
           <div id="pip-sub"></div>
         </div>
         <span class="pip-grow"></span>
-        <button id="pip-cc" class="pbtn" type="button" title="Subtitles (C)" aria-label="Subtitles"></button>
         <button id="pip-cast" class="pbtn" type="button" title="Cast to TV" aria-label="Cast to TV"></button>
         <button id="pip-settings" class="pbtn" type="button" title="Player settings" aria-label="Player settings"></button>
         <button id="pip-upnext" class="pbtn" type="button" title="Up next" aria-label="Up next"></button>

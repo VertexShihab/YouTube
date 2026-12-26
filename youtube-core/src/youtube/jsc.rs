@@ -179,6 +179,17 @@ impl Solver {
         self.slot(script).player.lock().unwrap().as_ref().map(|(p, at)| (p.clone(), at.elapsed() >= PLAYER_TTL))
     }
 
+    /// Forgets the prepared players (Settings > Clear cache deletes
+    /// their files): the next play prepares again instead of solving
+    /// against a file that is gone. A past failure is forgotten too,
+    /// so the clear is not blocked by its retry pause.
+    pub fn forget_prepared(&self) {
+        for slot in [&self.web, &self.tv] {
+            *slot.player.lock().unwrap() = None;
+            *slot.failed.lock().unwrap() = None;
+        }
+    }
+
     /// Prepare the current player and load it into the worker ahead of the first song.
     pub async fn warm(&self, http: &reqwest::Client, script: Script) -> anyhow::Result<()> {
         let player = self.player(http, script).await?;

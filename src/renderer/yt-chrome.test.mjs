@@ -80,14 +80,51 @@ test("cue size is % of player height, measured at player widths", () => {
   assert.equal(chrome.cueFontPx("m", 0), 0);
 });
 
+test("liftCues strips YouTube STYLE block and <c.color> spans", () => {
+  // Embedded ::cue(c.colorE5E5E5)/bgcolor rules beat the page's
+  // #video::cue: Colour/Backdrop picks looked dead (harness-
+  // measured). They must not survive into the blob track.
+  const vtt = "WEBVTT\nKind: captions\nLanguage: en\n\nSTYLE\n" +
+    "::cue(c.colorE5E5E5) { color: rgb(229,229,229); }\n" +
+    "::cue(c.bgcolor080808) { background-color: rgba(8,8,8,0.75); }\n\n" +
+    "00:00:01.000 --> 00:00:04.000 align:start position:0%\n" +
+    "<c.colorE5E5E5.bgcolor080808>Hi <i>there</i></c>\n";
+  const out = chrome.liftCues(vtt, 72);
+  assert.ok(!out.includes("STYLE"));
+  assert.ok(!out.includes("colorE5E5E5"));
+  assert.ok(!out.includes("bgcolor"));
+  assert.ok(!out.includes("<c"));
+  assert.ok(out.includes("Hi <i>there</i>")); // emphasis kept
+  assert.ok(out.includes("line:72%,end position:50% align:center size:84%"));
+});
+
+test("placeCue mirrors liftCues placement on a live cue", () => {
+  const cue = {};
+  assert.equal(chrome.placeCue(cue, 72), true);
+  assert.deepEqual(
+    [cue.snapToLines, cue.line, cue.lineAlign, cue.position, cue.positionAlign, cue.align, cue.size],
+    [false, 72, "end", 50, "center", "center", 84]);
+  chrome.placeCue(cue, 500);
+  assert.equal(cue.line, 92); // clamped like liftCues
+  assert.equal(chrome.placeCue(null, 84), false);
+});
+
 test("cue style css carries px size/colour/edge/backdrop/Bengali fallback", () => {
   const css = chrome.cueStyleCss({ size: "l", color: "yellow", edge: "outline", bg: "solid" }, 720);
   assert.ok(css.includes("font-size:31.7px"));
   assert.ok(!css.includes("vh"));
-  assert.ok(css.includes("#ffe14d"));
-  assert.ok(css.includes("background:#000"));
+  assert.ok(css.includes("color:#ffe14d"));
+  assert.ok(css.includes("background-color:#000"));
+  assert.ok(!css.includes("background:#")); // longhand only
   assert.ok(css.includes("Noto Sans Bengali"));
-  assert.ok(css.includes("border-radius:0.32em")); // background pill
+  // Only ::cue-allowed properties; inner spans recoloured too.
+  assert.ok(!css.includes("padding:"));
+  assert.ok(!css.includes("border-radius:"));
+  assert.ok(css.includes("#video::cue(b),#video::cue(i),#video::cue(u),#video::cue(c)"));
+  // Backdrop off / edge off are real values, not omitted.
+  const off = chrome.cueStyleCss({ size: "s", color: "cyan", edge: "off", bg: "off" }, 720);
+  assert.ok(off.includes("background-color:transparent"));
+  assert.ok(off.includes("text-shadow:none"));
   // Before the first player measure: container-height proportion.
   assert.ok(chrome.cueStyleCss({ size: "m" }).includes("3.6cqh"));
 });
@@ -169,4 +206,51 @@ test("countdown keys: Space replays, Enter advances", () => {
   assert.equal(chrome.countdownKeyAction("KeyK"), "replay");
   assert.equal(chrome.countdownKeyAction("Enter"), "advance");
   assert.equal(chrome.countdownKeyAction("KeyN"), null);
+});
+
+test("playback surface: one surface, switch stays, PiP close returns mini", () => {
+  const t = chrome.surfaceTransition;
+  assert.equal(t("watch", "enter-mini"), "mini");
+  assert.equal(t("mini", "open-pip"), "pip"); // mini closes
+  assert.equal(t("watch", "open-pip"), "pip");
+  assert.equal(t("pip", "pip-close"), "mini");
+  assert.equal(t("pip", "pip-expand"), "watch");
+  assert.equal(t("mini", "open-watch"), "watch");
+  assert.equal(t("pip", "open-watch"), "watch");
+  assert.equal(t("mini", "switch-video"), "mini");
+  assert.equal(t("pip", "switch-video"), "pip");
+  assert.equal(t("watch", "switch-video"), "watch");
+  assert.equal(t("mini", "close"), null);
+});
+
+test("auto-PiP on minimize: playing watch/mini pops out, rest left alone", () => {
+  const m = chrome.minimizeAutoPip;
+  assert.equal(m({ enabled: true, surface: "watch", playing: true }), "pip");
+  assert.equal(m({ enabled: true, surface: "mini", playing: true }), "pip");
+  assert.equal(m({ enabled: true, surface: "pip", playing: true }), null); // already floating
+  assert.equal(m({ enabled: true, surface: null, playing: true }), null); // no session
+  assert.equal(m({ enabled: true, surface: "watch", playing: false }), null); // paused
+  assert.equal(m({ enabled: true, surface: "watch", playing: true, ended: true }), null);
+  assert.equal(m({ enabled: false, surface: "watch", playing: true }), null); // pref off
+  assert.equal(m({ surface: "watch", playing: true }), "pip"); // pref defaults on
+});
+
+test("auto-PiP restore: returns to origin surface, manual PiP untouched", () => {
+  const r = chrome.restoreAutoPip;
+  assert.equal(r({ autoFrom: "watch", surface: "pip" }), "watch");
+  assert.equal(r({ autoFrom: "mini", surface: "pip" }), "mini");
+  assert.equal(r({ autoFrom: null, surface: "pip" }), null); // opened by hand
+  assert.equal(r({ autoFrom: "watch", surface: "mini" }), null); // user closed it to mini
+  assert.equal(r({ autoFrom: "watch", surface: "watch" }), null); // user expanded it
+  assert.equal(r({}), null);
+});
+
+test("playback diagnostics (truth line) is hidden by default, opt-in only", () => {
+  const on = chrome.playbackDiagnosticsEnabled;
+  assert.equal(on(undefined), false);
+  assert.equal(on(null), false);
+  assert.equal(on({}), false);
+  assert.equal(on({ playbackDiagnostics: false }), false);
+  assert.equal(on({ playbackDiagnostics: "on" }), false);
+  assert.equal(on({ playbackDiagnostics: true }), true);
 });

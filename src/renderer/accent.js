@@ -43,6 +43,12 @@ const assetUrl = (p) => p || "";
 
 const KEY = "youtube.accent";
 
+// Incognito: backdrop/tint still paint live, but the thumbnail URL
+// and colour are not persisted (they name what was watched).
+const incognitoOn = () => {
+  try { return sessionStorage.getItem("yt.incognito") === "on"; } catch { return false; }
+};
+
 // Round 22 item 14: the accent proper (--accent & friends in styles.css)
 // can follow the poster tint, stay YouTube red, or be a colour the user
 // picked. `currentTint` mirrors the last setTint() so poster mode can
@@ -328,7 +334,7 @@ export function setBackdrop(url) {
   layers[bgFront].classList.remove("on");
   bgFront = 1 - bgFront;
   try {
-    localStorage.setItem(BG_KEY, url);
+    if (!incognitoOn()) localStorage.setItem(BG_KEY, url);
   } catch {
     /* private mode — the backdrop just won't survive a restart */
   }
@@ -374,9 +380,11 @@ export function setTint(colour, meta) {
   if (rgb) root.style.setProperty("--tint-rgb", rgb.join(" "));
   root.setAttribute("data-tinted", "1");
   try {
-    localStorage.setItem(KEY, colour);
-    if (meta && Number.isFinite(meta.brightness)) localStorage.setItem(`${KEY}.meta`, JSON.stringify(meta));
-    else localStorage.removeItem(`${KEY}.meta`);
+    if (!incognitoOn()) {
+      localStorage.setItem(KEY, colour);
+      if (meta && Number.isFinite(meta.brightness)) localStorage.setItem(`${KEY}.meta`, JSON.stringify(meta));
+      else localStorage.removeItem(`${KEY}.meta`);
+    }
   } catch {
     /* private mode — tint just won't survive a restart */
   }

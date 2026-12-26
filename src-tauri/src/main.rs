@@ -21,6 +21,7 @@
 
 // The YouTube backend (InnerTube, sign-in, media proxy, downloads), in its
 // own file: `yt_*` Tauri commands, plus the `--yt-login` child mode.
+mod media_session;
 mod window_state;
 mod yt_commands;
 
@@ -1464,7 +1465,7 @@ async fn pip_open(
         PIP_LABEL,
         tauri::WebviewUrl::App("pip.html".into()),
     )
-    .title("YouTube — Picture in picture")
+    .title("YouTube")
     .inner_size(PIP_WIDTH, PIP_HEIGHT)
     .min_inner_size(320.0, 180.0)
     .decorations(false)
@@ -1630,6 +1631,30 @@ fn pip_panel(app: AppHandle, open: bool) {
 }
 
 /* --------------------------- window / theme -------------------------------- */
+
+/// Feature 12 (auto-PiP on minimize): last known minimised state of
+/// the main window, so the renderer hears each transition once.
+static MAIN_MINIMIZED: AtomicBool = AtomicBool::new(false);
+
+/// Report main-window minimise/restore to its renderer. Tauri has
+/// no dedicated minimise event, so this is polled from the resize /
+/// focus events a minimise and restore both produce; the swap
+/// dedupes them into one `window:minimized` / `window:restored`
+/// per transition, whichever route minimised it (title-bar button,
+/// taskbar, Win+D). Emitted on the main window only — PiP must not
+/// react to the main window going away, it is what stays visible.
+fn note_main_minimized(window: &Window) {
+    if window.label() != "main" {
+        return;
+    }
+    let minimized = window.is_minimized().unwrap_or(false);
+    if MAIN_MINIMIZED.swap(minimized, Ordering::SeqCst) != minimized {
+        let _ = window.emit(
+            if minimized { "window:minimized" } else { "window:restored" },
+            minimized,
+        );
+    }
+}
 
 /// Custom frameless title-bar controls (`main.js` `window-minimize` etc.).
 #[tauri::command]
@@ -2100,6 +2125,7 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
         .manage(ProxyBase(proxy_base_url))
         .manage(SharedHeaders(headers))
@@ -2108,6 +2134,7 @@ fn main() {
         .manage(UpdateDownloadState::default())
         .manage(TrayState::default())
         .manage(PipState::default())
+        .manage(media_session::MediaSessionState::default())
         .setup(|app| {
             // Downloads root: on Windows an existing
             // `%APPDATA%\YouTube\downloads` wins, so Electron downloads
@@ -2161,6 +2188,14 @@ fn main() {
                     // Solver + visitor warm-up in the background, so the
                     // first play doesn't pay for either.
                     yt_state.spawn_warmup();
+                    // Offline playback reads download files over the
+                    // asset protocol; grant the current downloads
+                    // folder (custom folders live outside the static
+                    // scope in tauri.conf.json).
+                    yt_commands::grant_downloads_asset_scope(
+                        app.handle(),
+                        &yt_state.downloads_dir(),
+                    );
                     app.manage(yt_state);
                     if let Some(state) = app.try_state::<DiagState>() {
                         state.mark("backend_ready");
@@ -2273,12 +2308,19 @@ fn main() {
             let app = window.app_handle();
             match event {
                 WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+                    note_main_minimized(window);
                     // Main window only: PiP geometry is its own business.
                     if window.label() == "main" {
                         if let Some(tracker) = app.try_state::<window_state::WindowStateTracker>() {
                             tracker.note(window);
                         }
                     }
+                }
+                WindowEvent::Focused(_) => {
+                    // Restore can land as focus-before-resize; the
+                    // dedupe in note_main_minimized keeps it to one
+                    // window:restored either way.
+                    note_main_minimized(window);
                 }
                 WindowEvent::CloseRequested { api, .. } => {
                     // Persist placement immediately, whether the window is
@@ -2380,6 +2422,8 @@ fn main() {
             pip_request_return,
             pip_close,
             pip_panel,
+            media_session::media_session_update,
+            media_session::keep_awake_set,
             yt_commands::yt_status,
             yt_commands::yt_home,
             yt_commands::yt_home_continue,
@@ -2402,6 +2446,7 @@ fn main() {
             yt_commands::yt_login_start,
             yt_commands::yt_login_cancel,
             yt_commands::yt_logout,
+            yt_commands::yt_set_incognito,
             yt_commands::yt_stream_proxy,
             yt_commands::yt_proxy_base,
             yt_commands::yt_sponsorblock,
@@ -2412,6 +2457,10 @@ fn main() {
             yt_commands::yt_download_cancel,
             yt_commands::yt_download_reveal,
             yt_commands::yt_data_dir,
+            yt_commands::yt_downloads_folder_change,
+            yt_commands::yt_downloads_folder_reset,
+            yt_commands::yt_storage_info,
+            yt_commands::yt_clear_cache,
             yt_commands::yt_stream,
             yt_commands::yt_stream_invalidate,
             yt_commands::yt_comment_post,

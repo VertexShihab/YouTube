@@ -436,3 +436,12 @@ test("stallAction never downshifts with healthy buffer ahead", () => {
   assert.equal(player.stallAction({ ...base, bufferedAhead: 6 }), null);
   assert.equal(player.stallAction({ ...base, bufferedAhead: 0.5 }), "downshift");
 });
+
+test("sponsorFetchNeeded: live toggle-on fetches only when segments are missing", () => {
+  const segs = [{ start: 1, end: 2, category: "sponsor" }];
+  assert.equal(player.sponsorFetchNeeded(true, [], null, "v1"), true);
+  assert.equal(player.sponsorFetchNeeded(true, segs, null, "v1"), false);
+  assert.equal(player.sponsorFetchNeeded(true, [], "v1", "v1"), false); // already fetched (none exist)
+  assert.equal(player.sponsorFetchNeeded(false, [], null, "v1"), false);
+  assert.equal(player.sponsorFetchNeeded(true, [], null, null), false);
+});

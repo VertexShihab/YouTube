@@ -42,7 +42,7 @@ jobs:
         run: cargo test --workspace
 
       - name: Run renderer tests
-        run: node --test src/renderer/yt-cache.test.mjs src/renderer/yt-bridge.test.mjs src/renderer/yt-chrome.test.mjs src/renderer/yt-downloads.test.mjs src/renderer/yt-home.test.mjs src/renderer/yt-library.test.mjs src/renderer/yt-mse.test.mjs src/renderer/yt-player.test.mjs src/renderer/yt-shell.test.mjs src/renderer/yt-shorts.test.mjs src/renderer/yt-state.test.mjs src/renderer/yt-subscriptions.test.mjs src/renderer/yt-watch.test.mjs
+        run: node --test src/renderer/yt-cache.test.mjs src/renderer/yt-bridge.test.mjs src/renderer/yt-chrome.test.mjs src/renderer/yt-downloads.test.mjs src/renderer/yt-home.test.mjs src/renderer/yt-library.test.mjs src/renderer/yt-mse.test.mjs src/renderer/yt-player.test.mjs src/renderer/yt-shell.test.mjs src/renderer/yt-shorts.test.mjs src/renderer/yt-state.test.mjs src/renderer/yt-subscriptions.test.mjs src/renderer/yt-watch.test.mjs src/renderer/yt-auto-quality.test.mjs src/renderer/yt-media.test.mjs src/renderer/yt-player-prefs.test.mjs src/renderer/yt-settings.test.mjs
 
       - name: Install Tauri CLI (prebuilt)
         # Prebuilt binary from the official tauri-apps/tauri release;
@@ -66,23 +66,56 @@ jobs:
           name: YouTube ${{ github.ref_name }}
           body: |
             ## What's new in 1.3.6
-            - VP9 video quality: the WEB VP9 ladder is fetched in
-              parallel with the main stream and merged in, so
-              720p and 1080p are sharper like youtube.com, with
-              1440p and above when offered. H.264 stays as the
-              fallback at every height, and playback never
-              depends on the VP9 fetch succeeding.
-            - Measured locally: parallel fetch adds about 40 ms
-              to stream resolve (705 ms with VP9 vs 665 ms
-              without, median of 5 runs). Hover-prefetched videos
-              resolve from cache.
-            - The quality menu truth line now shows the vp9 codec
-              when a VP9 stream is actually playing.
-            - About page cleaned up: it now shows this app only
-              (version, updates, features, GitHub links), with
-              startup diagnostics collapsed.
-            - Mini player bottom bar is now transparent glass
-              with a soft gradient, stronger on hover.
+            - Auto quality is the new default: playback follows your
+              connection up to 1080p and switches as it changes. A
+              quality set in Settings is a maximum it adapts under;
+              a quality picked in the player menu stays exact.
+            - VP9 video: 720p and 1080p are sharper like
+              youtube.com, with 1440p and above when offered.
+              H.264 stays as the fallback at every height, and
+              playback never depends on VP9 succeeding. Measured
+              locally, the parallel VP9 fetch adds about 40 ms to
+              stream resolve.
+            - One player at a time: next, previous and auto-next
+              stay in the mini player or picture-in-picture instead
+              of jumping back to the watch page. Opening a video
+              page closes mini/PiP, and closing PiP returns to mini.
+            - Picture-in-picture on minimize: minimising while a
+              video plays pops it out, restoring puts it back where
+              it was. On by default, can be turned off in Settings.
+            - Media keys and the Windows volume overlay now control
+              playback and show the video title. The screen stays
+              awake while a video plays. Both on by default, both
+              can be turned off in Settings.
+            - New Settings > Player section: default playback speed,
+              default aspect ratio, subtitle style with a live
+              preview, and preferred audio language (always original
+              by default, or start on a dub when available).
+              Changes apply to the video playing now.
+            - Subtitle style fixed: size, colour, outline, backdrop
+              and position now actually change the captions, in the
+              player and in picture-in-picture.
+            - Downloads folder can be changed in Settings; existing
+              downloads move to the new folder. Settings > My data
+              shows storage sizes and can clear the cache without
+              touching sign-in, settings, history or downloads.
+            - Home feed keeps loading new videos instead of stopping
+              or repeating ones already seen.
+            - Shorts: touchpad swipes move one Short at a time,
+              without momentum skipping past videos.
+            - Scrolling no longer changes the colour of the top bar,
+              settings or watch panels. The most-replayed graph on
+              the seekbar is a subtle transparent wash.
+            - Picture-in-picture cleaned up: full-width seekbar with
+              progress fill, plain "YouTube" window title, no CC
+              button. The player menu puts Subtitle style before
+              the Skip box.
+            - Playback diagnostics in the quality menu are hidden
+              unless turned on in Settings > Playback.
+            - About page cleaned up: this app only (version, updates,
+              features, GitHub links), diagnostics collapsed. Mini
+              player bottom bar is transparent glass, stronger on
+              hover.
 
             ## Honest notes
             - Sign-in uses YouTube's unofficial web API. It may
@@ -93,8 +126,7 @@ jobs:
               H.264 and video still plays.
             - Fixes were measured in a local harness and live
               probes; they still need testing on a real PC,
-              account and network. Check the truth line in the
-              quality menu: it should read vp9 at 720p/1080p.
+              account and network.
             - The installers are unsigned, so Windows SmartScreen
               may warn on first run. Choose "More info" then
               "Run anyway" if you trust this build.

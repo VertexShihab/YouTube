@@ -102,7 +102,6 @@ html, body.pip-body {
 #pip-top .pbtn { width: 34px; height: 34px; }
 #pip-top .pbtn.on { color: var(--accent-soft); }
 /* CC state is the glyph itself, never accent (main player round 34). */
-#pip-cc.on { color: #fff; }
 
 /* ---- bottom transport ---- */
 #pip-bottom {
@@ -110,9 +109,10 @@ html, body.pip-body {
   left: 0; right: 0; bottom: 0;
   z-index: 6;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  padding: 14px 20px 6px 8px; /* right pad clears the 18px resize corner */
+  gap: 0 2px;
+  padding: 16px 12px 4px 8px;
   background: linear-gradient(0deg, rgba(0, 0, 0, 0.62), transparent);
   transition: opacity var(--slow) var(--ease);
 }
@@ -136,8 +136,10 @@ html, body.pip-body {
   outline: none;
   cursor: pointer;
 }
-#pip-seek { flex: 1 1 auto; min-width: 40px; margin: 0 6px; }
-#pip-vol { flex: 0 1 62px; width: 62px; min-width: 0; margin-right: 4px; } /* min-width:0 — a range input's intrinsic 129px otherwise pushes volume off-screen at PiP's 320px minimum width */
+#pip-seek { order: 10; flex: 1 1 100%; min-width: 40px; margin: 2px 8px 4px 4px; }
+#pip-vol { flex: 0 1 62px; width: 62px; min-width: 0; margin-right: 10px; } /* right margin clears resize corner */
+#pip-cur { margin-left: 4px; }
+#pip-dur { margin-right: auto; } /* min-width:0 — a range input's intrinsic 129px otherwise pushes volume off-screen at PiP's 320px minimum width */
 #pip-seek::-webkit-slider-thumb, #pip-vol::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
@@ -210,7 +212,7 @@ html, body.pip-body {
 #pip-toast {
   position: absolute;
   left: 50%;
-  bottom: 58px;
+  bottom: 72px;
   transform: translateX(-50%);
   z-index: 7;
   max-width: calc(100% - 32px);

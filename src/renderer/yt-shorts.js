@@ -62,7 +62,7 @@
 
 import { escapeHtml, bestThumbnail, formatViews, isIncognito } from "./yt-state.js";
 import { icon } from "./icons.js";
-import { toast, confirmModal, emptyState, errorState, wireStateActions, initialDisc } from "./yt-shell.js";
+import { toast, confirmModal, emptyState, errorState, wireStateActions, initialDisc, layerCount } from "./yt-shell.js";
 import { mountComments } from "./yt-comments.js";
 import { claimAudio, pauseSessionAudio, AUDIO_OWNER_EVENT } from "./yt-chrome.js";
 import { samplePosterMeta, setBackdrop, setTint } from "./accent.js";
@@ -432,6 +432,120 @@ export function indexForKey(key, current, count) {
   if (key === "Home") return 0;
   if (key === "End") return count - 1;
   return null;
+}
+
+/** Wheel/trackpad snap navigation: feed() one wheel event, get
+ *  +1/-1 when it should move one Short, else 0.
+ *
+ *  A mouse notch is one big delta (100+px), but a two-finger
+ *  trackpad swipe is a stream of small deltas (2-20px) ramping
+ *  up, then a momentum tail decaying for a second or more. The
+ *  old handler ignored deltas under 24px without preventDefault,
+ *  so trackpad swipes native-scrolled the snap feed (fighting
+ *  scroll-snap: stuck half-way, snapping back), and its flat
+ *  450ms cooldown ate deliberate second swipes while a hard
+ *  flick's tail could outlast it and skip a Short.
+ *
+ *  Instead: accumulate same-direction deltas in a 300ms window
+ *  (30px moves one Short: a notch, a 1-line mouse tick, or the
+ *  first ~5 events of a swipe; a slow 2px/event drag crosses in
+ *  ~240ms). After moving, lock until the gesture is over: a
+ *  160ms quiet gap, a direction reversal accumulating 30px
+ *  (momentum never reverses), or a same-direction surge — two
+ *  consecutive deltas at least 2.5x the momentum tail's floor
+ *  (and 10px+), which a decaying tail cannot produce but a new
+ *  swipe ramping up does. The floor only falls 30% per event,
+ *  so a one-event dip in the tail cannot fake a surge. */
+export function createShortsWheelNavigator() {
+  const THRESHOLD = 30; // px accumulated in WINDOW to move one Short
+  const WINDOW = 300; // ms accumulation window
+  const QUIET = 160; // ms with no wheel event: gesture is over
+  const MIN_LOCK = 180; // ms before reversal/surge may move again
+  let queue = []; // unlocked same-direction accumulation {t, d}
+  let reverse = []; // opposite-direction accumulation while locked
+  let surge = []; // candidate new-swipe deltas while locked
+  let lastAt = -Infinity;
+  let locked = false;
+  let lockAt = 0;
+  let lockDir = 0;
+  let peak = 0; // largest |delta| since the move
+  let tail = false; // delta has fallen below 55% of peak: momentum
+  let floor = Infinity; // momentum tail level, falls slowly
+  const prune = (q, t) => q.filter((e) => t - e.t <= WINDOW);
+  const sum = (q) => q.reduce((s, e) => s + e.d, 0);
+  function lock(dir, t, a) {
+    locked = true;
+    lockAt = t;
+    lockDir = dir;
+    peak = a;
+    tail = false;
+    floor = Infinity;
+    queue = [];
+    reverse = [];
+    surge = [];
+    return dir;
+  }
+  function feed({ deltaY = 0, deltaMode = 0, time = 0 } = {}) {
+    // Normalise to px: line mode (Firefox mouse) ~16px/line,
+    // page mode one Short.
+    const d = deltaMode === 1 ? deltaY * 16 : deltaMode === 2 ? deltaY * 400 : deltaY;
+    if (!d || !Number.isFinite(d)) return 0;
+    if (time - lastAt > QUIET) {
+      locked = false;
+      queue = [];
+      reverse = [];
+      surge = [];
+      tail = false;
+      floor = Infinity;
+      peak = 0;
+    }
+    lastAt = time;
+    if (!locked) {
+      if (queue.length && Math.sign(queue[0].d) !== Math.sign(d)) queue = [];
+      queue = prune(queue, time);
+      queue.push({ t: time, d });
+      if (Math.abs(sum(queue)) >= THRESHOLD) return lock(Math.sign(d), time, Math.abs(d));
+      return 0;
+    }
+    if (Math.sign(d) !== lockDir) {
+      surge = [];
+      reverse = prune(reverse, time);
+      reverse.push({ t: time, d });
+      if (Math.abs(sum(reverse)) >= THRESHOLD && time - lockAt >= MIN_LOCK) {
+        return lock(Math.sign(d), time, Math.abs(d));
+      }
+      return 0;
+    }
+    reverse = [];
+    const a = Math.abs(d);
+    if (!tail) {
+      peak = Math.max(peak, a);
+      if (a < peak * 0.55) {
+        tail = true;
+        floor = a;
+      }
+      return 0;
+    }
+    const candidate = a >= Math.max(10, floor * 2.5);
+    if (a < floor) floor = Math.max(a, floor * 0.7);
+    if (!candidate) {
+      surge = [];
+      return 0;
+    }
+    surge.push({ t: time, d });
+    if (surge.length >= 2 && time - lockAt >= MIN_LOCK) {
+      // New swipe inside the old momentum: re-arm seeded with
+      // the surge deltas so it moves as soon as it crosses.
+      queue = surge;
+      surge = [];
+      locked = false;
+      tail = false;
+      floor = Infinity;
+      if (Math.abs(sum(queue)) >= THRESHOLD) return lock(lockDir, time, a);
+    }
+    return 0;
+  }
+  return { feed };
 }
 
 /** True for loopback media-proxy URLs (127.0.0.1:<port>/media|/hls).
@@ -2343,15 +2457,16 @@ export async function mountShortsPlayer(root, deps = {}) {
   });
 
   /* ------------------------- snap navigation ------------------------ */
-  let wheelCooldownUntil = 0;
+  const wheelNav = createShortsWheelNavigator();
   const onWheel = (e) => {
+    if (e.ctrlKey) return; // trackpad pinch-zoom, not navigation
     if (e.target.closest(".yt-shorts-comments")) return;
-    if (Math.abs(e.deltaY) < 24) return;
+    // Always preventDefault, even for tiny trackpad deltas:
+    // letting them native-scroll fights the feed's scroll-snap.
     e.preventDefault();
-    const now = Date.now();
-    if (now < wheelCooldownUntil) return;
-    wheelCooldownUntil = now + 450;
-    goTo(activeIndex + (e.deltaY > 0 ? 1 : -1));
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; // sideways swipe
+    const step = wheelNav.feed({ deltaY: e.deltaY, deltaMode: e.deltaMode, time: e.timeStamp });
+    if (step) goTo(activeIndex + step);
   };
   feedEl.addEventListener("wheel", onWheel, { passive: false });
 
@@ -2389,6 +2504,14 @@ export async function mountShortsPlayer(root, deps = {}) {
   const onKey = (e) => {
     const target = e.target;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    // Esc closes the comments panel first; a shell layer (menu /
+    // modal / settings) owns Esc and keys while it is open.
+    if (e.key === "Escape" && commentsOpen && layerCount() === 0) {
+      e.preventDefault();
+      closeComments();
+      return;
+    }
+    if (layerCount() > 0 || e.defaultPrevented) return;
     const i = indexForKey(e.key, activeIndex, items.length);
     if (i !== null) {
       e.preventDefault();

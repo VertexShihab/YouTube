@@ -717,3 +717,43 @@ export function trimSubscriptionsForDisk(videos) {
 export function clearAllDiskCaches(store) {
   for (const key of DISK_KEYS) clearDiskCache(store, key);
 }
+
+/* ------------------- local cache size / clear --------------------- */
+// Settings > My data (feature 8): the renderer's share of "cache"
+// is the disk paint copies above plus the continue-watching and
+// account paint copies (yt-home / yt-app). Clearing them loses no
+// settings, history, sign-in or downloads — the next paint simply
+// comes from the network again. Sizes are UTF-8 bytes of key +
+// value, the same number the clear reports as freed.
+
+export const LOCAL_CACHE_KEYS = [
+  ...DISK_KEYS,
+  "youtube.continue-disk.v1",
+  "youtube.account-disk.v1",
+];
+
+function utf8Bytes(text) {
+  try {
+    return new TextEncoder().encode(text).length;
+  } catch {
+    return text.length;
+  }
+}
+
+/** Bytes the local disk caches occupy in `store` right now. */
+export function localCacheBytes(store) {
+  let total = 0;
+  for (const key of LOCAL_CACHE_KEYS) {
+    let value = null;
+    try { value = store?.getItem(key); } catch { value = null; }
+    if (typeof value === "string") total += utf8Bytes(key) + utf8Bytes(value);
+  }
+  return total;
+}
+
+/** Removes every local disk cache; returns the bytes freed. */
+export function clearLocalCaches(store) {
+  const freed = localCacheBytes(store);
+  for (const key of LOCAL_CACHE_KEYS) clearDiskCache(store, key);
+  return freed;
+}

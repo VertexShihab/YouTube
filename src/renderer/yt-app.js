@@ -222,10 +222,13 @@ async function doSignOut() {
   try {
     await api.logout();
   } catch { /* ignore */ }
+  suggestionCache.clear();
+  state.watchHistory = [];
   state.signedIn = false;
   state.channel = null;
   state.account = null;
   paintAccount();
+  writeAccountDisk(); // no photo/name residue for the next launch
   toast("Signed out");
   clearHomeSession();
   await route({ freshScroll: true });
@@ -302,10 +305,13 @@ function settingsDeps() {
       route({ freshScroll: true });
     },
     onSignOut: () => {
+      suggestionCache.clear();
+      state.watchHistory = [];
       state.signedIn = false;
       state.channel = null;
       state.account = null;
       paintAccount();
+      writeAccountDisk();
       clearHomeSession();
       route({ freshScroll: true });
     },
@@ -319,7 +325,7 @@ function settingsDeps() {
     onReset: () => {
       setTheme("auto");
       setSidebarCollapsed(false);
-      state.maxHeight = 1080;
+      state.maxHeight = 0; // preferred quality back to Auto
       state.sponsorBlock = true;
       window.desktop?.setAutostart?.(false).catch(() => {});
       window.desktop?.setCloseToTray?.(false).catch(() => {});
@@ -533,7 +539,7 @@ async function routeInner(opts = {}) {
   } else if (page === "profile") {
     const { mountProfile } = await loadProfile();
     if (!isCurrent()) return;
-    await mountProfile(view, { youtube: api, onSignIn: doSignIn, onSignOut: () => refreshStatus(), onSwitchChannel: () => refreshStatus(), onIncognitoToggle: () => { paintIncognito(); clearHomeSession(); } });
+    await mountProfile(view, { youtube: api, onSignIn: doSignIn, onSignOut: () => { suggestionCache.clear(); state.watchHistory = []; refreshStatus(); }, onSwitchChannel: () => refreshStatus(), onIncognitoToggle: () => { paintIncognito(); clearHomeSession(); } });
   } else if (page === "shorts") {
     const { mountShortsPlayer } = await loadShorts();
     if (!isCurrent()) return;
@@ -879,11 +885,32 @@ function wireSearch() {
 
 /* ------------------------------- keyboard --------------------------- */
 
+// Settings data import also subscribes the account; report how
+// that half landed (the local half already toasted in Settings).
+window.addEventListener("yt:data-import-account", (e) => {
+  const r = e.detail || {};
+  if (r.skipped) {
+    if (r.skipped !== "signed out" && r.skipped !== "no channel ids") {
+      toast(`Subscriptions were not added to your account (${r.skipped})`);
+    }
+    return;
+  }
+  const failed = (r.failedChannelIds || []).length;
+  toast(failed
+    ? `Subscribed on your account: ${r.subscribed}, ${failed} failed`
+    : `Subscribed on your account: ${r.subscribed}`);
+});
+
 function wireKeyboard() {
   window.addEventListener("keydown", (e) => {
     const inField =
       e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT" || e.target.isContentEditable);
     if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // One press, one action: the player chrome / save picker
+      // capture-phase handlers already acted and preventDefaulted
+      // (close menu, cancel countdown, exit mini, go back) — acting
+      // again here closed a second layer on the same press.
+      if (e.defaultPrevented) return;
       // Esc layers: menu/modal/settings first, then suggestions,
       // then the search pill, then blur the field.
       if (closeTopLayer()) {

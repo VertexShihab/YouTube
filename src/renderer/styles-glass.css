@@ -1149,13 +1149,10 @@ body:has(#player-root:not([hidden])) #bg-art .bg-layer { animation-play-state: p
    re-rasterises under the panels on every scroll frame. */
 body.is-scrolling #bg-art .bg-layer,
 body:has(#player-root:not([hidden])) #bg-art .bg-layer { will-change: auto; }
-body.is-scrolling[data-theme="light"] #sidebar,
-body.is-scrolling[data-theme="light"] #topbar,
-html[data-theme="light"] body.is-scrolling #sidebar,
-html[data-theme="light"] body.is-scrolling #topbar {
-  -webkit-backdrop-filter: blur(12px) saturate(1.4);
-  backdrop-filter: blur(12px) saturate(1.4);
-}
+/* (No light blur-halving while scrolling: removed 2026-12-27 with
+   the whole-app scroll-colour fix — a scroll-state blur change is
+   a colour change. It was already dead under the Round 90
+   transparent-chrome rules below; deleting it keeps one truth.) */
 
 /* Round 67: the blurred backdrop drift also pauses while the
    settings sheet is open. The sheet's own backdrop-filter sits
@@ -1316,28 +1313,15 @@ body.settings-open #bg-art .bg-layer { will-change: auto; }
   border-bottom: 0;
   box-shadow: none;
 }
-/* Scroll frost: blurred backdrop behind the row, fading out below it
-   so scrolled content dissolves instead of hitting a strip edge. */
-#topbar::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 -20px 0;
-  z-index: -1;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 240ms ease-out;
-  -webkit-backdrop-filter: blur(24px) saturate(1.4);
-  backdrop-filter: blur(24px) saturate(1.4);
-  -webkit-mask-image: linear-gradient(180deg, #000 56px, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 56px, transparent 100%);
-}
-[data-theme="dark"] #topbar::before {
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0));
-}
-[data-theme="light"] #topbar::before {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0));
-}
-#topbar.lifted::before { opacity: 1; }
+/* No lifted frost (2026-12-27, whole-app scroll-colour fix,
+   superseding the Round 90 frost fade-in above): the ::before
+   frost switched the top row's colour once the page scrolled
+   (dark rgba(0,0,0,.18) / light rgba(255,255,255,.35) + blur(24))
+   while the sidebar stayed transparent — a top band that did not
+   match the side. The top bar now keeps its first transparent
+   style scrolled or not, same as the sidebar; .lifted is a
+   visual no-op. Trade-off: scrolled content passes under the
+   row unfrosted, as it did before the toggle was wired. */
 /* Sidebar shares the backdrop: no panel fill, blur, divider or edge
    shadow in either theme or collapse state. */
 #sidebar,
@@ -1350,7 +1334,8 @@ body.settings-open #bg-art .bg-layer { will-change: auto; }
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-/* The scroll-time blur lightening must not bring the strip back. */
+/* Scrolling changes nothing here either: same transparent, no
+   blur, resting or moving (guard against older glass rules). */
 body.is-scrolling #sidebar,
 body.is-scrolling #topbar,
 html[data-theme="light"] body.is-scrolling #sidebar,
@@ -1363,7 +1348,6 @@ html[data-theme="light"] body.is-scrolling #topbar {
 @media (prefers-reduced-transparency: reduce) {
   [data-theme="light"] #sidebar, [data-theme="light"] #topbar { background: #f6f4f8; }
   [data-theme="dark"] #sidebar, [data-theme="dark"] #topbar { background: #0c0a0e; }
-  #topbar::before { display: none; }
 }
 
 /* ==========================================================================

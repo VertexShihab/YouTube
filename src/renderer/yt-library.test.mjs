@@ -424,3 +424,14 @@ test("profile skeleton mirrors hero/stats/menu geometry, photo has fallback hook
   assert.ok(html.includes('data-ava-hero="1"'));
   assert.ok(html.includes('referrerpolicy="no-referrer"'));
 });
+
+test("renderPlaybackSection playback diagnostics toggle defaults off", () => {
+  const off = settings.renderPlaybackSection(1080, true);
+  assert.ok(off.includes('id="yt-setting-playback-diagnostics"'));
+  assert.ok(off.includes("Playback diagnostics"));
+  assert.ok(!off.includes('id="yt-setting-playback-diagnostics" checked'));
+  const on = settings.renderPlaybackSection(1080, true, { playbackDiagnostics: true });
+  assert.ok(on.includes('id="yt-setting-playback-diagnostics" checked'));
+  assert.ok(settings.SETTINGS_INDEX.some(
+    (r) => r.page === "playback" && r.label === "Playback diagnostics"));
+});

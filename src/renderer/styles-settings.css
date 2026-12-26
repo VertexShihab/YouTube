@@ -29,7 +29,7 @@
 }
 .stg-scrim {
   position: absolute;
-  inset: 0;
+  inset: calc(-1 * var(--topbar-h, 56px)) 0 0 0;
   background: rgba(0, 0, 0, 0.45);
   opacity: 0;
   transition: opacity 160ms linear;
@@ -555,20 +555,14 @@ body.reduce-motion .stg-sheet { transform: none; }
      returns 140ms after scrolling stops. */
 .stg-column { will-change: transform; }
 .stg-section, .stg-row { contain: layout style; }
-.stg.stg-scrolling {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  /* round 97: fill identical to resting (92% dark / 94% light);
-     only the blur turns off, and at this opacity the backdrop
-     show-through is too faint to flick (user: popup colour
-     flicked on scroll even over a still background). */
-  background: color-mix(in srgb, var(--bg) 92%, transparent);
-}
-[data-theme="light"] .stg.stg-scrolling {
-  background: color-mix(in srgb, var(--bg) 94%, transparent);
-}
-.stg.stg-scrolling .stg-column,
-.stg.stg-scrolling .stg-nav-scroll > * { pointer-events: none; }
+/* No scroll-state switch (2026-12-27, whole-app scroll-colour
+   fix): round 97 made the fill identical resting/scrolling but
+   the blur still turned off while scrolling, sharpening the
+   backdrop show-through and shifting the sheet's colour until
+   140ms after the scroll stopped. The sheet now keeps its
+   resting fill AND blur(28px) while scrolling, and rows keep
+   pointer events so hover fills do not drop mid-scroll. The
+   composited column + transition-off rules below stay. */
 .stg.stg-scrolling .stg-nav-row,
 .stg.stg-scrolling .stg-search-clear,
 .stg.stg-scrolling .stg-sw .track,
@@ -981,3 +975,9 @@ body.reduce-motion .stg-sub-preview-line { transition: none; }
 body.reduce-motion .stg .btn:active { transform: none; }
 .stg.stg-scrolling .stg-row-toggle,
 .stg.stg-scrolling .stg .btn { transition: none; }
+
+/* Downloads folder + storage (features 5/8): path wraps, actions
+   sit in one wrapping row, size value keeps clear of its button. */
+.yt-dl-path { word-break: break-all; }
+.stg-row.stack .stg-ctl.yt-dl-actions { flex-direction: row; flex-wrap: wrap; gap: 8px; }
+.stg-ctl .stg-value + .btn { margin-left: 12px; }

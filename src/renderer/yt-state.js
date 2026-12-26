@@ -3,6 +3,12 @@
 // Pure functions (formatViews, formatDuration, timeAgo, escapeHtml) are
 // exported so they can be unit tested with Node.
 
+import { normalizeQualityPref, qualityPrefToStored } from "./yt-auto-quality.js";
+
+/** Fired when the preferred quality changes, so a playing engine
+ *  can re-cap and re-adapt without a reload. */
+export const QUALITY_PREF_EVENT = "yt:quality-pref";
+
 export const state = {
   signedIn: false,
   channel: null,
@@ -12,8 +18,10 @@ export const state = {
   watch: null,
   /** The video id currently loaded. */
   videoId: null,
-  /** Highest quality the user wants (0 = auto / 1080). */
-  maxHeight: 1080,
+  /** Preferred quality: 0 = Auto (default, follows the network,
+   *  ceiling 1080p), otherwise a manual cap adaptive switching
+   *  stays under. See yt-auto-quality.js. */
+  maxHeight: 0,
   /** SponsorBlock auto-skip on/off (persisted in localStorage). */
   sponsorBlock: localStorage.getItem("yt.sponsorblock") !== "off",
   /** Incognito: no history/search/resume writes while on. */
@@ -35,22 +43,39 @@ const SETTINGS_KEYS = {
 /** Restores persisted settings. */
 export function loadSettings() {
   try {
-    const h = parseInt(localStorage.getItem(SETTINGS_KEYS.maxHeight) || "", 10);
-    if (Number.isFinite(h) && h >= 144 && h <= 2160) state.maxHeight = h;
-  } catch { /* ignore */ }
+    // No stored value (fresh install / after reset) is Auto, the
+    // default; a stored manual cap is kept as the user left it.
+    state.maxHeight = normalizeQualityPref(localStorage.getItem(SETTINGS_KEYS.maxHeight));
+  } catch { state.maxHeight = 0; }
   state.sponsorBlock = localStorage.getItem(SETTINGS_KEYS.sponsorBlock) !== "off";
   state.dearrow = localStorage.getItem(SETTINGS_KEYS.dearrow) === "on";
   state.incognito = readIncognitoFlag();
 }
 
 export function setMaxHeight(h) {
-  state.maxHeight = h;
-  try { localStorage.setItem(SETTINGS_KEYS.maxHeight, String(h)); } catch { /* ignore */ }
+  state.maxHeight = normalizeQualityPref(h);
+  try { localStorage.setItem(SETTINGS_KEYS.maxHeight, qualityPrefToStored(state.maxHeight)); } catch { /* ignore */ }
+  try {
+    window.dispatchEvent(new CustomEvent(QUALITY_PREF_EVENT, {
+      detail: { maxHeight: state.maxHeight },
+    }));
+  } catch { /* node / no window */ }
 }
 
+const sponsorBlockListeners = new Set();
+export function onSponsorBlockChange(fn) {
+  sponsorBlockListeners.add(fn);
+  return () => sponsorBlockListeners.delete(fn);
+}
 export function setSponsorBlock(on) {
   state.sponsorBlock = !!on;
   try { localStorage.setItem(SETTINGS_KEYS.sponsorBlock, on ? "on" : "off"); } catch { /* ignore */ }
+  // Live apply: a playing engine listens and fetches segments when
+  // the watch payload was loaded with SponsorBlock off (empty list).
+  for (const fn of [...sponsorBlockListeners]) {
+    try { fn(state.sponsorBlock); } catch { /* listener errors stay local */ }
+  }
+  return state.sponsorBlock;
 }
 
 /** Escapes text for safe innerHTML interpolation. */
@@ -173,6 +198,10 @@ export function shouldRecord() {
 export function setIncognito(on, store = safeStore("sessionStorage")) {
   state.incognito = !!on;
   storeSet(store, INCOGNITO_KEY, on ? "on" : "off");
+  // Crash-restore state names the open route/video/title: turning
+  // incognito on must not leave the pre-toggle video restorable,
+  // and persistSession writes nothing while on (yt-app).
+  if (on) storeRemove(safeStore(), "yt.session.v1");
   if (typeof document !== "undefined") {
     document.body?.classList.toggle("incognito", !!on);
     const chip = document.getElementById("incognito-chip");
@@ -181,6 +210,15 @@ export function setIncognito(on, store = safeStore("sessionStorage")) {
   for (const fn of [...incognitoListeners]) {
     try { fn(state.incognito); } catch { /* listener errors stay local */ }
   }
+  // Server side: the backend must drop the signed-in session (and
+  // use a throwaway visitor) for browse/watch/search while on, or
+  // YouTube still records the account's history. The bridge also
+  // clears its page/watch/disk caches on the toggle.
+  try {
+    if (typeof window !== "undefined") {
+      window.youtube?.setIncognito?.(state.incognito)?.catch?.(() => {});
+    }
+  } catch { /* bridge absent (tests / browser harness) */ }
   return state.incognito;
 }
 export function onIncognitoChange(fn) {
@@ -560,18 +598,39 @@ export function listLocalSubscriptions(store = safeStore()) {
   const list = readJson(store, LOCAL_SUBSCRIPTIONS_KEY, []);
   return (Array.isArray(list) ? list : []).map(normalizeSubscription).filter(Boolean);
 }
-export function saveLocalSubscriptions(list, store = safeStore()) {
+export function saveLocalSubscriptions(list, store = safeStore(), { force = false } = {}) {
   const clean = (Array.isArray(list) ? list : []).map(normalizeSubscription).filter(Boolean).slice(0, 1000);
-  storeSet(store, LOCAL_SUBSCRIPTIONS_KEY, JSON.stringify(clean));
+  // Incognito: account lists are not copied to disk. An explicit
+  // data import passes force — that write is the user's own act.
+  if (force || !state.incognito) storeSet(store, LOCAL_SUBSCRIPTIONS_KEY, JSON.stringify(clean));
   return clean;
 }
 export function listLocalPlaylists(store = safeStore()) {
   const list = readJson(store, LOCAL_PLAYLISTS_KEY, []);
   return (Array.isArray(list) ? list : []).map(normalizeLocalPlaylist).filter(Boolean);
 }
-export function saveLocalPlaylists(list, store = safeStore()) {
-  const clean = (Array.isArray(list) ? list : []).map(normalizeLocalPlaylist).filter(Boolean).slice(0, 200);
-  storeSet(store, LOCAL_PLAYLISTS_KEY, JSON.stringify(clean));
+export function saveLocalPlaylists(list, store = safeStore(), { force = false } = {}) {
+  const existing = new Map(listLocalPlaylists(store).map((p) => [p.id, p]));
+  const clean = (Array.isArray(list) ? list : []).map(normalizeLocalPlaylist).filter(Boolean).slice(0, 200)
+    .map((p) => {
+      // Library/section pages carry playlist summaries only (no
+      // videos); saving one must not wipe the video list an export
+      // or playlist-page visit already stored for that playlist.
+      const prev = existing.get(p.id);
+      return p.videos.length || !prev?.videos.length ? p : { ...p, videos: prev.videos };
+    });
+  if (force || !state.incognito) storeSet(store, LOCAL_PLAYLISTS_KEY, JSON.stringify(clean));
+  return clean;
+}
+/** Stores one playlist's video list (playlist page / export fetch). */
+export function saveLocalPlaylistVideos(playlist, store = safeStore(), { force = false } = {}) {
+  const clean = normalizeLocalPlaylist(playlist);
+  if (!clean) return null;
+  const list = listLocalPlaylists(store);
+  const at = list.findIndex((p) => p.id === clean.id);
+  if (at >= 0) list[at] = { ...list[at], title: clean.title || list[at].title, author: clean.author || list[at].author, videos: clean.videos };
+  else list.push(clean);
+  if (force || !state.incognito) storeSet(store, LOCAL_PLAYLISTS_KEY, JSON.stringify(list.slice(0, 200)));
   return clean;
 }
 
@@ -646,9 +705,15 @@ export function buildDataExport({
         shuffle: !!q.shuffle,
       };
     })(),
-    playlists: (playlists ?? listLocalPlaylists(store))
-      .map(normalizeLocalPlaylist)
-      .filter(Boolean),
+    playlists: (() => {
+      const local = new Map(listLocalPlaylists(store).map((p) => [p.id, p]));
+      return (playlists ?? [...local.values()])
+        .map(normalizeLocalPlaylist)
+        .filter(Boolean)
+        .map((p) => (p.videos.length || !local.get(p.id)?.videos.length
+          ? p
+          : { ...p, videos: local.get(p.id).videos }));
+    })(),
   };
 }
 
@@ -663,14 +728,13 @@ export function parseDataImport(data) {
   if (Number(data.version) > DATA_VERSION) {
     throw new Error("That export was made by a newer version of the app.");
   }
-  const subscriptions = (Array.isArray(data.subscriptions) ? data.subscriptions : [])
+  const dedupeById = (list) => [...new Map(list.map((x) => [x.id, x])).values()];
+  const subscriptions = dedupeById((Array.isArray(data.subscriptions) ? data.subscriptions : [])
     .map(normalizeSubscription)
-    .filter(Boolean)
-    .slice(0, 1000);
-  const playlists = (Array.isArray(data.playlists) ? data.playlists : [])
+    .filter(Boolean)).slice(0, 1000);
+  const playlists = dedupeById((Array.isArray(data.playlists) ? data.playlists : [])
     .map(normalizeLocalPlaylist)
-    .filter(Boolean)
-    .slice(0, 200);
+    .filter(Boolean)).slice(0, 200);
   const history = data.history && typeof data.history === "object" ? data.history : {};
   const positions = normalizePositions(history.positions);
   const recentSearches = (Array.isArray(history.recentSearches) ? history.recentSearches : [])
@@ -696,21 +760,54 @@ export function parseDataImport(data) {
   return { subscriptions, playlists, history: { positions, recentSearches }, queue };
 }
 
-/** Applies a validated import to local storage + the live queue. */
-export function applyDataImport(parsed, { store = safeStore(), queue = youtubeQueue } = {}) {
+/** Applies a validated import to local storage + the live queue.
+ *  When signed in, the imported subscriptions are also subscribed
+ *  on the account itself (yt_subscriptions_import); `accountImport`
+ *  resolves {subscribed, failedChannelIds} or {skipped: reason} and
+ *  never rejects, so the local import stands either way. */
+export function applyDataImport(parsed, { store = safeStore(), queue = youtubeQueue, api = null } = {}) {
   const data = parseDataImport({ format: DATA_FORMAT, version: DATA_VERSION, ...parsed });
-  saveLocalSubscriptions(data.subscriptions, store);
-  saveLocalPlaylists(data.playlists, store);
+  saveLocalSubscriptions(data.subscriptions, store, { force: true });
+  saveLocalPlaylists(data.playlists, store, { force: true });
   storeSet(store, POSITIONS_STORAGE_KEY, JSON.stringify(data.history.positions));
   storeSet(store, RECENT_STORAGE_KEY, JSON.stringify(data.history.recentSearches));
   queue.replace(data.queue.items, { currentId: data.queue.currentId });
   queue.setRepeat(data.queue.repeat);
   queue.setShuffle(data.queue.shuffle);
+  const backend = api || (typeof window !== "undefined" ? window.youtube : null);
+  // Only real channel ids go to the account: one bad id fails its
+  // whole subscribe batch backend-side.
+  const channelIds = [...new Set(data.subscriptions.map((c) => c.id).filter((id) => /^UC[\w-]+$/.test(id)))];
+  const accountImport = (async () => {
+    if (!channelIds.length) return { skipped: "no channel ids" };
+    if (!backend?.subscriptionsImport) return { skipped: "backend unavailable" };
+    try {
+      if (backend.status) {
+        const status = await backend.status();
+        if (!status?.signedIn) return { skipped: "signed out" };
+      }
+      const result = await backend.subscriptionsImport(channelIds);
+      return {
+        subscribed: Number(result?.subscribed) || 0,
+        failedChannelIds: Array.isArray(result?.failedChannelIds) ? result.failedChannelIds : [],
+      };
+    } catch (e) {
+      return { skipped: String(e?.message || e || "import failed") };
+    }
+  })();
+  accountImport.then((result) => {
+    try {
+      if (typeof window !== "undefined" && typeof CustomEvent !== "undefined") {
+        window.dispatchEvent(new CustomEvent("yt:data-import-account", { detail: result }));
+      }
+    } catch { /* no listener surface */ }
+  });
   return {
     subscriptions: data.subscriptions.length,
     playlists: data.playlists.length,
     positions: Object.keys(data.history.positions).length,
     queue: data.queue.items.length,
+    accountImport,
   };
 }
 
@@ -723,6 +820,9 @@ export function applyDataImport(parsed, { store = safeStore(), queue = youtubeQu
 export const SESSION_KEY = "yt.session.v1";
 
 export function writeSessionState(patch, store = safeStore()) {
+  // Incognito route/video/position/title are never persisted for
+  // crash restore; also drop any pre-toggle copy still on disk.
+  if (state.incognito) { storeRemove(store, SESSION_KEY); return null; }
   const prev = readJson(store, SESSION_KEY, {}) || {};
   const next = {
     route: typeof patch?.route === "string" ? patch.route : prev.route || "#/",

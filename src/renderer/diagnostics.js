@@ -182,7 +182,15 @@ export function installDiagnostics() {
 /** Start tracking one playback attempt (an episode open, a server
  *  switch, a track reload). Returns the attempt id the player then
  *  notes events against. Fields are sanitised on entry. */
+const incognitoOn = () => {
+  try { return sessionStorage.getItem("yt.incognito") === "on"; } catch { return false; }
+};
+
 export function startPlaybackAttempt(fields = {}) {
+  // Attempts name the video watched; incognito records none. The
+  // returned id matches nothing, so note/fail calls stay no-ops
+  // (failPlayback still logs a sanitised error line).
+  if (incognitoOn()) return -1;
   const attempt = {
     id: ++attemptSeq,
     at: nowIso(),
@@ -247,6 +255,10 @@ export function markPlaybackPlaying(id) {
 /** The attempt failed (or failed after playing): outcome "error"
  *  with the code/message, mirrored into the app error buffer. */
 export function failPlayback(id, code, message, fields = {}) {
+  if (incognitoOn()) {
+    const { videoId, title, channelName, channelId, ...rest } = fields || {};
+    fields = rest;
+  }
   const attempt = findAttempt(id);
   const cleanMessage = sanitizeText(message || "Playback failed");
   if (attempt) {

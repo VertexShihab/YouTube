@@ -36,6 +36,10 @@ export const BACKUP_KEYS = [
   "yt.max-height",
   "yt.sponsorblock",
   "yt.autoplay-next",
+  "yt.dearrow",
+  "yt.proxy.v1",
+  "youtube.media-keys",
+  "youtube.keep-screen-on",
 ];
 
 const MAX_VALUE_CHARS = 262144;

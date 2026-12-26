@@ -104,6 +104,8 @@
       deletePlaylist: fail,
       subscriptionsExport: fail,
       subscriptionsImport: fail,
+      playlistsExport: fail,
+      setIncognito: function () { return Promise.resolve(); },
       channel: fail,
       action: fail,
       loginStart: fail,
@@ -125,6 +127,11 @@
       downloadCancel: fail,
       downloadReveal: fail,
       dataDir: fail,
+      downloadsFolderChange: fail,
+      downloadsFolderReset: fail,
+      storageInfo: fail,
+      localCacheBytes: function () { return Promise.resolve(0); },
+      clearCache: fail,
       invalidateCache: function () { return Promise.resolve(); },
       onDownloadProgress: function () { return function () {}; },
       onDownloadDone: function () { return function () {}; },
@@ -251,6 +258,9 @@
   // account may paint again — page cache, watch cache, disk home,
   // and the epoch yt-home stamps its session with.
   function invalidateEverything() {
+    // Comment sort tokens were minted for the previous account's
+    // watch page; never reuse them after an identity change.
+    commentSortTokens = { top: null, newest: null };
     return cacheOrNull().then(function (cache) {
       if (!cache) return;
       cache.pageCache.clear();
@@ -262,8 +272,117 @@
     });
   }
 
+  // Account-derived localStorage copies. Sign-out must not leave
+  // the previous account's photo/name, Continue Watching row, or
+  // subscription/playlist lists painting for the next user; local
+  // user data (positions, searches, queue, settings) stays.
+  var ACCOUNT_RESIDUE_KEYS = [
+    "youtube.account-disk.v1",
+    "youtube.continue-disk.v1",
+    "yt.local-subscriptions.v1",
+    "yt.local-playlists.v1",
+    "yt.session.v1",
+    // Playback QoE ring + Shorts launch memory name watched videos;
+    // channel-avatar cache and backdrop thumb come from the
+    // previous account's feed. Local positions/searches/queue and
+    // settings are the user's own and stay.
+    "yt.qoe",
+    "yt.shorts-launch.v1",
+    "youtube.channel-avatars.v1",
+    "youtube.accent.bg"
+  ];
+  function clearAccountResidue() {
+    var store = diskStore();
+    if (!store) return;
+    ACCOUNT_RESIDUE_KEYS.forEach(function (key) {
+      try { store.removeItem(key); } catch (e) { /* ignore */ }
+    });
+  }
+
   function watchKey(cache, videoId, maxHeight, sponsorblock) {
-    return cache.watchCacheKey(videoId, maxHeight, sponsorblock);
+    // Incognito watch payloads are anonymous; never serve a
+    // signed-in prefetch (or vice versa) across the toggle.
+    return cache.watchCacheKey(videoId, maxHeight, sponsorblock) +
+      (incognitoOn() ? "|inc" : "");
+  }
+
+  // Every playlist with its full video list (continuations paged,
+  // 500-video cap matching the local/export normaliser), for the
+  // data export: library() playlists are summaries with no videos.
+  // Also stashes the lists in yt.local-playlists.v1 so a later
+  // offline export still carries them. Per-playlist failures keep
+  // the summary instead of failing the whole export.
+  function fetchPlaylistsWithVideos() {
+    return invoke("yt_playlists", {}).then(function (playlists) {
+      var list = Array.isArray(playlists) ? playlists : [];
+      var out = new Array(list.length);
+      var next = 0;
+      function one(pl) {
+        var videos = [];
+        function page(token) {
+          return invoke("yt_playlist", { playlistId: pl.id, continuation: token || null })
+            .then(function (pg) {
+              (pg && Array.isArray(pg.videos) ? pg.videos : []).forEach(function (v) {
+                if (v && v.id && videos.length < 500) videos.push(v);
+              });
+              if (pg && pg.continuation && videos.length < 500) return page(pg.continuation);
+              return null;
+            });
+        }
+        return page(null).then(function () {
+          return { id: pl.id, title: pl.title || "", author: pl.author || "", videos: videos };
+        }, function () {
+          return { id: pl.id, title: pl.title || "", author: pl.author || "", videos: videos };
+        });
+      }
+      function worker() {
+        if (next >= list.length) return Promise.resolve();
+        var i = next++;
+        return one(list[i]).then(function (pl) { out[i] = pl; return worker(); });
+      }
+      var workers = [];
+      for (var w = 0; w < Math.min(4, list.length); w++) workers.push(worker());
+      return Promise.all(workers).then(function () {
+        try {
+          var store = diskStore();
+          if (store && !incognitoOn() && out.length) {
+            // Merge with the stored lists: a playlist whose fetch
+            // failed (empty videos) keeps its stored videos, and
+            // playlists not in this fetch are not dropped.
+            var prevById = {};
+            try {
+              (JSON.parse(store.getItem("yt.local-playlists.v1") || "[]") || []).forEach(function (p) {
+                if (p && p.id) prevById[p.id] = p;
+              });
+            } catch (e) { /* unreadable stash: overwrite below */ }
+            var seen = {};
+            var merged = out.map(function (pl) {
+              seen[pl.id] = true;
+              var prev = prevById[pl.id];
+              return pl.videos.length || !prev || !Array.isArray(prev.videos) || !prev.videos.length
+                ? pl : { id: pl.id, title: pl.title, author: pl.author, videos: prev.videos };
+            });
+            Object.keys(prevById).forEach(function (id) {
+              if (!seen[id]) merged.push(prevById[id]);
+            });
+            store.setItem("yt.local-playlists.v1", JSON.stringify(merged.map(function (pl) {
+              return {
+                id: pl.id, title: pl.title, author: pl.author,
+                videos: pl.videos.map(function (v) {
+                  return {
+                    id: v.id, title: v.title || "",
+                    channelName: v.channelName || "", channelId: v.channelId || "",
+                    thumb: (v.thumbnails && v.thumbnails[0] && v.thumbnails[0].url) || v.thumb || "",
+                    durationSecs: v.durationSecs || 0, isShort: !!v.isShort
+                  };
+                })
+              };
+            })));
+          }
+        } catch (e) { /* stash is best-effort */ }
+        return out;
+      });
+    });
   }
 
   function watchFetch(videoId, maxHeight, sponsorblock) {
@@ -355,6 +474,9 @@
     // refreshed account profile, same shape as account().
     switchChannel: function (pageId) {
       return invoke("yt_switch_channel", { pageId: pageId || null }).then(function (info) {
+        // Local subscription/playlist/continue copies belong to the
+        // channel that was acting; the new channel refetches its own.
+        clearAccountResidue();
         return invalidateEverything().then(function () {
           // Seed the fresh profile so the notch paints without a refetch.
           return cacheOrNull().then(function (cache) {
@@ -685,8 +807,22 @@
       return window.youtube.playlistDelete(playlistId);
     },
     // {exportedAt, channels:[{channelId,title,handle,url}]}
+    // The Settings data export awaits this first and then reads
+    // playlist summaries from library(); refreshing the stored
+    // playlist video lists here is what puts the actual videos
+    // into that export. Best-effort: a playlist failure never
+    // fails the subscriptions export.
     subscriptionsExport: function () {
-      return invoke("yt_subscriptions_export", {});
+      return invoke("yt_subscriptions_export", {}).then(function (result) {
+        return fetchPlaylistsWithVideos().then(
+          function () { return result; },
+          function () { return result; }
+        );
+      });
+    },
+    // [{id,title,author,videos:[Video]}] — every playlist paged out.
+    playlistsExport: function () {
+      return fetchPlaylistsWithVideos();
     },
     // Accepts ids, channel objects, or an export document.
     subscriptionsImport: function (input) {
@@ -728,6 +864,10 @@
     },
     loginStart: function () {
       return invoke("yt_login_start", {}).then(function (status) {
+        // A completed sign-in may be a different account: its local
+        // subscription/playlist/continue copies must not paint from
+        // the previous one. A cancelled sign-in keeps local copies.
+        if (status && status.signedIn) clearAccountResidue();
         return invalidateEverything().then(function () { return status; });
       });
     },
@@ -737,12 +877,23 @@
     logout: function () {
       return invoke("yt_logout", {}).then(
         function (result) {
+          clearAccountResidue();
           return invalidateEverything().then(function () { return result; });
         },
         function (err) {
+          clearAccountResidue();
           return invalidateEverything().then(function () { throw err; });
         }
       );
+    },
+    // Incognito toggle -> backend: browse/watch/search/shorts go
+    // anonymous (no session cookie, throwaway visitor) so YouTube
+    // records no account history, and every cached page/watch/disk
+    // copy from the other mode is dropped.
+    setIncognito: function (on) {
+      return invoke("yt_set_incognito", { on: !!on }).then(function (result) {
+        return invalidateEverything().then(function () { return result; });
+      });
     },
     // Registers a StreamChoice on the loopback proxy:
     // resolves { videoUrl, audioUrl, hlsUrl, base }
@@ -820,6 +971,57 @@
     dataDir: function () {
       return invoke("yt_data_dir", {});
     },
+    // Feature 5: native folder picker + move + persist, all in the
+    // backend. Resolves {changed, cancelled?, downloadsDir,
+    // isCustomDownloadsDir, movedFiles, leftFiles}.
+    downloadsFolderChange: function () {
+      return invoke("yt_downloads_folder_change", {}).then(function (result) {
+        invalidatePrefixes(["downloads"]);
+        return result;
+      });
+    },
+    downloadsFolderReset: function () {
+      return invoke("yt_downloads_folder_reset", {}).then(function (result) {
+        invalidatePrefixes(["downloads"]);
+        return result;
+      });
+    },
+    // Feature 8: storage sizes (backend folders; the renderer adds
+    // its local disk-cache bytes from localCacheBytes below).
+    storageInfo: function () {
+      return invoke("yt_storage_info", {});
+    },
+    localCacheBytes: function () {
+      return cacheOrNull().then(function (cache) {
+        return cache && cache.localCacheBytes ? cache.localCacheBytes(diskStore()) : 0;
+      });
+    },
+    // Feature 8: clear cache — renderer page/watch/meta caches and
+    // disk paint copies here, prepared-player + stream caches in
+    // the backend. Sign-in, settings, history and downloads stay.
+    // The epoch bump drops yt-home's in-memory session so the next
+    // paint really refetches instead of repainting cleared data.
+    clearCache: function () {
+      return cacheOrNull().then(function (cache) {
+        var localClearedBytes = 0;
+        if (cache) {
+          cache.pageCache.clear();
+          cache.watchCache.clear();
+          if (cache.videoMeta) cache.videoMeta.clear();
+          cache.bumpCacheEpoch();
+          if (cache.clearLocalCaches) localClearedBytes = cache.clearLocalCaches(diskStore());
+          else if (cache.clearAllDiskCaches) cache.clearAllDiskCaches(diskStore());
+        }
+        return invoke("yt_clear_cache", {}).then(function (result) {
+          var backendClearedBytes = (result && result.clearedBytes) || 0;
+          return {
+            localClearedBytes: localClearedBytes,
+            backendClearedBytes: backendClearedBytes,
+            clearedBytes: localClearedBytes + backendClearedBytes
+          };
+        });
+      });
+    },
     // Drops cached page reads (all, or one key prefix). The router
     // calls this on explicit reload / back-online so those really
     // refetch; watch prefetch entries are left alone.
@@ -832,4 +1034,11 @@
     onDownloadDone: function (fn) { return onEvent("yt-download-done", fn); },
     onDownloadError: function (fn) { return onEvent("yt-download-error", fn); }
   };
+
+  // A reload inside the same window keeps sessionStorage incognito;
+  // the backend starts signed-in, so re-sync before any browse call
+  // can record account history.
+  if (incognitoOn()) {
+    window.youtube.setIncognito(true).catch(function () { /* older backend */ });
+  }
 })();

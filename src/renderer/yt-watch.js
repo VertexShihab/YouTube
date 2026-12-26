@@ -24,7 +24,7 @@ import { escapeHtml, formatDuration, formatViews, bestThumbnail, state, youtubeQ
 import { icon } from "./icons.js";
 import { qualityOptions, normalizeChapters, chapterAt } from "./yt-player.js";
 import { mountComments } from "./yt-comments.js";
-import { savePosition, toast as shellToast, initialDisc, prewarmStream } from "./yt-shell.js";
+import { savePosition, toast as shellToast, initialDisc, prewarmStream, registerLayer } from "./yt-shell.js";
 import { openSession, closeSession, enterMini, hasSession, currentVideoId, bindMediaSession, playerVideo, queueStep } from "./yt-chrome.js";
 import { openDownloadModal } from "./yt-downloads.js";
 import {
@@ -207,7 +207,7 @@ export function renderUpNextHead(autoplay) {
 }
 
 function autoplayPref() {
-  try { return localStorage.getItem("yt.autoplay-next") !== "off"; } catch { return true; }
+  try { return !["off", "0"].includes(localStorage.getItem("yt.autoplay-next")); } catch { return true; }
 }
 
 /** The Up next / queue id autoplay would play after `videoId`, or null. */
@@ -1192,8 +1192,56 @@ export async function mountWatch(root, videoId, deps = {}) {
   });
 
   const navigate = (id, _session, opts = {}) => {
+    // Internal switch while mini is the surface: load into the
+    // mini card, no watch page behind it. Card clicks / watch
+    // opens carry no surface intent and go to the watch page.
+    if (opts.surface === "mini") {
+      loadIntoMini(id, opts).catch(() => {
+        location.hash = `#/watch/${id}`;
+      });
+      return;
+    }
     const t = opts.startAt ? `?t=${Math.floor(opts.startAt)}` : deps.listId ? `?list=${encodeURIComponent(deps.listId)}` : "";
     location.hash = `#/watch/${id}${t}`;
+  };
+  const loadIntoMini = async (id, opts = {}) => {
+    const watchData = await api.watch(id, state.maxHeight, state.sponsorBlock);
+    const d = watchData.details || {};
+    const relatedNext = (Array.isArray(watchData.related) ? watchData.related : [])
+      .filter((v, i, a) => v?.id && v.id !== id && a.findIndex((x) => x.id === v.id) === i);
+    const prevQueue = _session?.queue || [];
+    const miniSession = {
+      videoId: id,
+      details: d,
+      thumb: bestThumbnail(d.thumbnails, 1280),
+      streams: Array.isArray(watchData.streams) ? watchData.streams : [],
+      subtitles: Array.isArray(watchData.subtitles) ? watchData.subtitles : [],
+      sponsorSegments: Array.isArray(watchData.sponsorSegments) ? watchData.sponsorSegments : [],
+      audioTracks: Array.isArray(watchData.audioTracks) ? watchData.audioTracks : [],
+      storyboard: watchData.storyboard || watchData.storyboardSpec || null,
+      chapters: normalizeChapters(watchData.chapters || d.chapters, d.durationSecs || 0),
+      heatmap: watchData.heatmap || watchData.mostReplayed || null,
+      queue: prevQueue.some((v) => v.id === id)
+        ? prevQueue
+        : [{ id, title: d.title || "" }, ...relatedNext],
+      autoplayNext: autoplayPref(),
+      startAt: opts.startAt || 0,
+      resumePlay: opts.resumePlay !== false,
+      youtube: api,
+      onNavigate: navigate,
+      onExpand: (vid, o = {}) => {
+        const t = o.startAt > 0 ? `?t=${Math.floor(o.startAt)}` : "";
+        location.hash = `#/watch/${vid}${t}`;
+      },
+      onBack: () => history.back(),
+      onMiniChange: () => {},
+      onEnded: () => {},
+    };
+    if (!incognitoNow() && state.watchHistory[state.watchHistory.length - 1] !== id) {
+      state.watchHistory.push(id);
+    }
+    await openSession(miniSession, document.body, { keepMini: true });
+    bindMediaSession(d, miniSession.thumb);
   };
 
   const session = {
@@ -1669,17 +1717,19 @@ function openSavePicker(root, saveBtn, { api, videoId, onSaved }) {
   picker.setAttribute("aria-label", "Save to playlist");
   picker.innerHTML = `<div class="yt-save-note">Loading playlists…</div>`;
   saveBtn.parentElement.appendChild(picker);
+  let unregister = () => {};
   const close = () => {
+    unregister();
     picker.remove();
     document.removeEventListener("pointerdown", onOutside, true);
-    document.removeEventListener("keydown", onKey, true);
   };
   const onOutside = (e) => {
     if (!picker.contains(e.target) && e.target !== saveBtn && !saveBtn.contains(e.target)) close();
   };
-  const onKey = (e) => { if (e.code === "Escape") { e.preventDefault(); close(); } };
+  // Registered as a shell layer: Esc/Ctrl+W close the picker (not
+  // the player behind it — chrome yields while a layer is open).
+  unregister = registerLayer(close);
   document.addEventListener("pointerdown", onOutside, true);
-  document.addEventListener("keydown", onKey, true);
 
   let playlists = normalizePlaylists([], videoId);
   const paint = (note = "") => {

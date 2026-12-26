@@ -90,6 +90,102 @@ test("indexForKey snaps and clamps", () => {
   assert.equal(shorts.indexForKey("ArrowDown", 0, 0), null);
 });
 
+// Simulated wheel traces: [deltaY...] at 16ms intervals unless
+// noted. Returns the moves feed() emitted, e.g. ["+1@64"].
+const wheelMoves = (events) => {
+  const nav = shorts.createShortsWheelNavigator();
+  const moves = [];
+  for (const e of events) {
+    const step = nav.feed(e);
+    if (step) moves.push(`${step > 0 ? "+" : "-"}1@${e.time}`);
+  }
+  return moves;
+};
+const wheelSeq = (deltas, dt = 16, t0 = 0, deltaMode = 0) =>
+  deltas.map((deltaY, i) => ({ deltaY, deltaMode, time: t0 + i * dt }));
+// One two-finger swipe: small deltas ramping to 55px, then a
+// ~700ms momentum tail decaying to 0.5px.
+const SWIPE = [2, 4, 7, 12, 18, 28, 42, 55, 48, 40, 33, 27, 22, 18, 15, 12, 10, 8, 6, 5, 4, 3, 2.5, 2, 1.5, 1, 0.8, 0.5];
+
+test("wheel: mouse notch moves one Short, repeat notches each move", () => {
+  assert.deepEqual(wheelMoves([0, 300, 600].map((time) => ({ deltaY: 120, time }))),
+    ["+1@0", "+1@300", "+1@600"]);
+  // 1-line mouse setting (33px ticks) still moves per tick.
+  assert.deepEqual(wheelMoves([0, 200].map((time) => ({ deltaY: 33, time }))),
+    ["+1@0", "+1@200"]);
+  // High-resolution mouse: one notch arrives as a burst, one move.
+  assert.deepEqual(
+    wheelMoves([...wheelSeq([24, 24, 24, 24, 24]), ...wheelSeq([24, 24, 24, 24, 24], 16, 464)]),
+    ["+1@16", "+1@480"]);
+  // Line/page deltaModes normalise to px.
+  assert.deepEqual(wheelMoves([{ deltaY: 3, deltaMode: 1, time: 0 }]), ["+1@0"]);
+  assert.deepEqual(wheelMoves([{ deltaY: 1, deltaMode: 2, time: 0 }]), ["+1@0"]);
+  assert.deepEqual(wheelMoves([{ deltaY: -3, deltaMode: 1, time: 0 }]), ["-1@0"]);
+});
+
+test("wheel: trackpad swipe accumulates small deltas, momentum tail never skips", () => {
+  // Crosses 30px at the 5th event (2+4+7+12+18=43); the whole
+  // decaying tail after it emits nothing.
+  assert.deepEqual(wheelMoves(wheelSeq(SWIPE)), ["+1@64"]);
+  assert.deepEqual(wheelMoves(wheelSeq(SWIPE.map((d) => -d))), ["-1@64"]);
+  // Hard flick: peak 140px, tail above 24px for ~430ms.
+  const flick = [4, 8, 16, 30, 52, 80, 110, 140, 132, 124, 116, 108, 100, 93, 86, 79, 73, 67, 61, 56, 51, 46, 42, 38, 34, 31, 28, 25, 22, 19, 16, 14, 11, 9, 7, 5, 4, 3, 2, 1];
+  assert.deepEqual(wheelMoves(wheelSeq(flick)), ["+1@48"]);
+  // Noisy plateau tail and a one-event dip in the tail: no skip.
+  assert.deepEqual(wheelMoves(wheelSeq(
+    [2, 5, 10, 18, 30, 44, 40, 36, 38, 34, 36, 32, 28, 30, 26, 22, 24, 20, 17, 15, 13, 11, 9, 7, 5, 4, 3, 2, 1])),
+    ["+1@48"]);
+  assert.deepEqual(wheelMoves(wheelSeq(
+    [2, 4, 7, 12, 18, 28, 42, 55, 48, 40, 33, 27, 22, 20, 19, 6, 18, 17, 15, 12, 10, 8, 6, 5, 4, 3, 2, 1])),
+    ["+1@64"]);
+});
+
+test("wheel: slow/gentle trackpad drags still move (no stuck)", () => {
+  // Gentle swipe peaking at 12px/event: old 24px gate never fired.
+  assert.deepEqual(wheelMoves(wheelSeq([1, 2, 4, 6, 9, 12, 11, 9, 7, 5, 4, 3, 2, 1.5, 1])),
+    ["+1@80"]);
+  // Slow two-finger drag, 3px/event: crosses 30px at 144ms.
+  assert.deepEqual(wheelMoves(wheelSeq([...Array(30).fill(3), 5, 4, 3, 2, 1])), ["+1@144"]);
+  // Very slow drag, 2px/event.
+  assert.deepEqual(wheelMoves(wheelSeq(Array(40).fill(2))), ["+1@224"]);
+  // Accidental nudge and sparse trickle: no move, and the nudge
+  // does not carry into a later swipe.
+  assert.deepEqual(wheelMoves(wheelSeq([4, 6, 3])), []);
+  assert.deepEqual(wheelMoves(wheelSeq(Array(10).fill(2), 200)), []);
+  assert.deepEqual(wheelMoves([...wheelSeq([4, 6, 3]), ...wheelSeq(SWIPE, 16, 600)]), ["+1@664"]);
+  // Wiggle: direction change resets accumulation.
+  assert.deepEqual(wheelMoves(wheelSeq([5, 7, 8, -6, -9, -12, -14])), ["-1@96"]);
+});
+
+test("wheel: second swipe inside momentum moves again, one per swipe", () => {
+  const afterSwipe = SWIPE.length * 16; // tail down to ~0.5px, no quiet gap
+  assert.deepEqual(
+    wheelMoves([...wheelSeq(SWIPE), ...wheelSeq([3, 7, 14, 26, 40, 38, 30, 22, 16, 11, 8, 5, 3, 2, 1], 16, afterSwipe)]),
+    ["+1@64", "+1@496"]);
+  // Gentle second swipe (peak 12px) inside the tail.
+  assert.deepEqual(
+    wheelMoves([...wheelSeq(SWIPE), ...wheelSeq([2, 4, 7, 10, 12, 12, 11, 9, 7, 5, 3, 2, 1], 16, afterSwipe)]),
+    ["+1@64", "+1@528"]);
+  // Second swipe while the tail is still ~12px/event.
+  assert.deepEqual(
+    wheelMoves([...wheelSeq(SWIPE.slice(0, 16)),
+      ...wheelSeq([14, 22, 36, 52, 48, 38, 28, 20, 14, 10, 7, 5, 3, 2, 1], 16, 256)]),
+    ["+1@64", "+1@304"]);
+  // Reversal inside the tail: momentum never reverses, so this
+  // is a deliberate swipe back.
+  assert.deepEqual(
+    wheelMoves([...wheelSeq(SWIPE), ...wheelSeq([-2, -5, -10, -18, -28, -24, -18, -12, -8, -5, -3, -1], 16, afterSwipe)]),
+    ["+1@64", "-1@496"]);
+  // Fast browsing: three swipes, no quiet gap between them.
+  const browse = [...SWIPE.slice(0, 20), 6, 14, 28, 44, 40, 32, 24, 17, 12, 9, 6, 5, 4, 3,
+    5, 12, 25, 42, 38, 30, 22, 15, 10, 7, 5, 3, 2, 1];
+  assert.deepEqual(wheelMoves(wheelSeq(browse)), ["+1@64", "+1@352", "+1@576"]);
+  // Two swipes separated by a quiet gap.
+  assert.deepEqual(
+    wheelMoves([...wheelSeq(SWIPE), ...wheelSeq(SWIPE, 16, afterSwipe + 250)]),
+    ["+1@64", "+1@762"]);
+});
+
 test("renderShortSlide has rail counts, channel, subscribe, chip, progress", () => {
   const html = shorts.renderShortSlide({
     id: "s1",

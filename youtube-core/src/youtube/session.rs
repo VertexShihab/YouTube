@@ -382,9 +382,11 @@ impl Session {
         Some(session)
     }
 
-    /// Delete the saved session.
+    /// Delete the saved session, including a leftover temp file
+    /// from an interrupted save (it holds the same cookies).
     pub fn remove(dir: &Path) {
         let _ = std::fs::remove_file(dir.join(FILE));
+        let _ = std::fs::remove_file(dir.join(format!("{FILE}.tmp")));
     }
 
     /// Whether two sessions are the same login (same `SAPISID`), even if Google
@@ -486,8 +488,11 @@ mod tests {
         assert!(s.save(&dir));
         let loaded = Session::load(&dir).unwrap();
         assert_eq!((loaded.cookie(), loaded.session_index, loaded.channel()), ("SID=a; SAPISID=k", 1, Some("brand")));
+        // A leftover temp file from an interrupted save goes too.
+        std::fs::write(dir.join(format!("{FILE}.tmp")), b"cookies").unwrap();
         Session::remove(&dir);
         assert!(Session::load(&dir).is_none());
+        assert!(!dir.join(format!("{FILE}.tmp")).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

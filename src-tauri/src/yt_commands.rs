@@ -15,7 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use youtube_core::youtube::clients::{VISIONOS, WEB};
 use youtube_core::youtube::innertube::InnertubeClient;
@@ -47,8 +48,26 @@ pub struct YtState {
     pub proxy: Arc<MediaProxy>,
     /// Directory of the saved session: `<app_data>/youtube`.
     pub session_dir: PathBuf,
-    /// Directory of offline downloads: `<app_data>/youtube-downloads`.
-    pub downloads_dir: PathBuf,
+    /// The app-data directory itself (storage sizes, cache, config).
+    pub app_data_dir: PathBuf,
+    /// Default offline-downloads directory:
+    /// `<app_data>/youtube-downloads`.
+    pub default_downloads_dir: PathBuf,
+    /// Directory of offline downloads. The user can move it in
+    /// Settings (feature 5); the choice persists in
+    /// `<app_data>/downloads-folder.json` and applies live, so this
+    /// sits behind a lock instead of being fixed at startup.
+    pub downloads_dir_current: Mutex<PathBuf>,
+    /// The saved custom folder when it could not be used at startup
+    /// (drive unplugged, permissions): downloads fall back to the
+    /// default for this run, the saved choice is kept for next time,
+    /// and Settings says so instead of silently forgetting it.
+    pub unavailable_downloads_dir: Mutex<Option<PathBuf>>,
+    /// True while a downloads-folder change is moving files.
+    /// `yt_download_start` checks it under the same lock that
+    /// claims it, so a download cannot start into the old folder
+    /// mid-move (or two changes run at once).
+    pub downloads_folder_changing: Mutex<bool>,
     /// Set by `yt_login_cancel` to stop a running sign-in window.
     pub login_cancel: Mutex<Option<Arc<AtomicBool>>>,
     /// Bumped whenever the session changes (sign in / sign out), to drop stale caches.
@@ -87,7 +106,9 @@ impl YtState {
         client.load_visitor_store(&session_dir);
         let solver = Arc::new(Solver::new(app_data));
         let proxy = Arc::new(MediaProxy::start().map_err(|e| format!("media proxy: {e}"))?);
-        let downloads_dir = app_data.join("youtube-downloads");
+        let default_downloads_dir = app_data.join("youtube-downloads");
+        let (downloads_dir, unavailable_downloads_dir) =
+            resolve_downloads_dir(app_data, &default_downloads_dir);
         Ok(YtState {
             client,
             http,
@@ -96,7 +117,11 @@ impl YtState {
             session: Mutex::new(session),
             proxy,
             session_dir,
-            downloads_dir,
+            app_data_dir: app_data.to_path_buf(),
+            default_downloads_dir,
+            downloads_dir_current: Mutex::new(downloads_dir),
+            unavailable_downloads_dir: Mutex::new(unavailable_downloads_dir),
+            downloads_folder_changing: Mutex::new(false),
             login_cancel: Mutex::new(None),
             session_epoch: Arc::new(AtomicBool::new(false)),
             download_cancels: Arc::new(Mutex::new(HashMap::new())),
@@ -106,6 +131,38 @@ impl YtState {
     /// A copy of the current session, if signed in.
     pub fn session(&self) -> Option<Session> {
         self.session.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// The session for content browsing (home/search/watch/shorts/
+    /// channel/playlist/comments/preview/stream). In incognito this
+    /// is `None`: those calls go anonymous with a throwaway visitor
+    /// (see `InnertubeClient::set_incognito`), so YouTube records no
+    /// watch/search history on the account. Account surfaces
+    /// (library, subscriptions, actions, downloads) keep the real
+    /// session — opening them is an explicit account action.
+    pub fn browse_session(&self) -> Option<Session> {
+        if self.client.incognito() {
+            None
+        } else {
+            self.session()
+        }
+    }
+
+    /// The folder offline downloads currently live in.
+    pub fn downloads_dir(&self) -> PathBuf {
+        self.downloads_dir_current
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| self.default_downloads_dir.clone())
+    }
+
+    /// True while a download is in flight (folder changes wait).
+    fn download_running(&self) -> bool {
+        self.download_cancels.lock().map(|g| !g.is_empty()).unwrap_or(false)
+    }
+
+    fn unavailable_downloads_dir(&self) -> Option<PathBuf> {
+        self.unavailable_downloads_dir.lock().ok().and_then(|g| g.clone())
     }
 
     /// Replaces and saves the session (or clears it when `None`).
@@ -158,6 +215,7 @@ impl YtState {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(1200)).await;
             let mint_visitors = async {
+                let session = if client.incognito() { None } else { session };
                 if client.visionos_visitor_data().is_empty() {
                     // Any VISIONOS answer carries the visitor it minted in
                     // responseContext; the call stores and persists it.
@@ -303,13 +361,27 @@ pub fn yt_login_cancel(state: State<'_, YtState>) {
 #[tauri::command]
 pub fn yt_logout(state: State<'_, YtState>) -> YtStatus {
     state.set_session(None);
+    // A login profile left by a crashed sign-in still holds Google
+    // cookies; sign-out forgets it too (login already does).
+    youtube_core::youtube::login::forget_profile(&state.session_dir.join("login-profile"));
     YtStatus { signed_in: false, channel: None }
+}
+
+/// Incognito on/off. While on, content calls go anonymous (no
+/// session cookie, throwaway visitor) so no account history is
+/// recorded server-side; resolved stream URLs from the other mode
+/// are dropped either way.
+#[tauri::command]
+pub fn yt_set_incognito(state: State<'_, YtState>, on: bool) -> bool {
+    state.client.set_incognito(on);
+    youtube_core::youtube::player::stream_cache().clear();
+    state.client.incognito()
 }
 
 /// The home feed.
 #[tauri::command]
 pub async fn yt_home(state: State<'_, YtState>) -> Result<HomePage, String> {
-    let session = state.session();
+    let session = state.browse_session();
     youtube_core::youtube::home::home(&state.client, session.as_ref()).await.map_err(err_string)
 }
 
@@ -317,7 +389,7 @@ pub async fn yt_home(state: State<'_, YtState>) -> Result<HomePage, String> {
 /// `HomePage`: shelves in feed order, next continuation, chips when present.
 #[tauri::command]
 pub async fn yt_home_continue(state: State<'_, YtState>, token: String) -> Result<HomePage, String> {
-    let session = state.session();
+    let session = state.browse_session();
     youtube_core::youtube::home::home_continue(&state.client, &token, session.as_ref()).await.map_err(err_string)
 }
 
@@ -351,7 +423,7 @@ pub async fn yt_history(state: State<'_, YtState>) -> Result<Vec<Video>, String>
 /// else lowest progressive, else HLS).
 #[tauri::command]
 pub async fn yt_preview(state: State<'_, YtState>, video_id: String) -> Result<StreamChoice, String> {
-    let session = state.session();
+    let session = state.browse_session();
     youtube_core::youtube::player::preview_stream(&state.client, &state.stream_http, &state.solver, &video_id, session.as_ref())
         .await
         .map_err(err_string)
@@ -362,7 +434,7 @@ pub async fn yt_preview(state: State<'_, YtState>, video_id: String) -> Result<S
 /// is the plain relevance search.
 #[tauri::command]
 pub async fn yt_search(state: State<'_, YtState>, query: String, continuation: Option<String>, filters: Option<SearchFilters>) -> Result<SearchPage, String> {
-    let session = state.session();
+    let session = state.browse_session();
     youtube_core::youtube::search::search_filtered(&state.client, &query, continuation.as_deref(), filters.as_ref(), session.as_ref()).await.map_err(err_string)
 }
 
@@ -379,7 +451,7 @@ pub async fn yt_suggest(state: State<'_, YtState>, query: String) -> Result<Vec<
 /// bypasses the stream cache (403 recovery).
 #[tauri::command]
 pub async fn yt_watch(state: State<'_, YtState>, video_id: String, max_height: Option<u32>, sponsorblock: Option<bool>, audio_track_id: Option<String>, refresh: Option<bool>) -> Result<WatchPage, String> {
-    let session = state.session();
+    let session = state.browse_session();
     let options = youtube_core::youtube::watch::WatchOptions {
         audio_track_id: audio_track_id.filter(|id| !id.is_empty()),
         refresh_stream: refresh.unwrap_or(false),
@@ -396,7 +468,7 @@ pub async fn yt_watch(state: State<'_, YtState>, video_id: String, max_height: O
 /// `audioTrackId`/`audioLanguage`.
 #[tauri::command]
 pub async fn yt_stream(state: State<'_, YtState>, video_id: String, max_height: Option<u32>, audio_track_id: Option<String>, refresh: Option<bool>) -> Result<StreamResolution, String> {
-    let session = state.session();
+    let session = state.browse_session();
     let info = youtube_core::youtube::player::resolve_stream_with_audio(
         &state.client,
         &state.stream_http,
@@ -429,14 +501,14 @@ pub fn yt_stream_invalidate(video_id: String) {
 /// A page of comments by continuation token.
 #[tauri::command]
 pub async fn yt_comments(state: State<'_, YtState>, continuation: String) -> Result<CommentsPage, String> {
-    let session = state.session();
+    let session = state.browse_session();
     youtube_core::youtube::comments::comments(&state.client, &continuation, session.as_ref()).await.map_err(err_string)
 }
 
 /// A comment's replies by continuation token.
 #[tauri::command]
 pub async fn yt_replies(state: State<'_, YtState>, continuation: String) -> Result<CommentsPage, String> {
-    let session = state.session();
+    let session = state.browse_session();
     youtube_core::youtube::comments::replies(&state.client, &continuation, session.as_ref()).await.map_err(err_string)
 }
 
@@ -578,7 +650,7 @@ pub async fn yt_shorts_feed(
     seed_video_id: Option<String>,
     continuation: Option<String>,
 ) -> Result<ShortsFeed, String> {
-    let session = state.session();
+    let session = state.browse_session();
     youtube_core::youtube::shorts::shorts_feed(
         &state.client,
         session.as_ref(),
@@ -593,7 +665,7 @@ pub async fn yt_shorts_feed(
 /// subscribe state, search chip, comments token).
 #[tauri::command]
 pub async fn yt_shorts_item(state: State<'_, YtState>, video_id: String) -> Result<ShortItem, String> {
-    let session = state.session();
+    let session = state.browse_session();
     youtube_core::youtube::shorts::shorts_item(&state.client, session.as_ref(), &video_id).await.map_err(err_string)
 }
 
@@ -626,14 +698,14 @@ pub async fn yt_history_remove(state: State<'_, YtState>, feedback_token: String
 /// A playlist's items.
 #[tauri::command]
 pub async fn yt_playlist(state: State<'_, YtState>, playlist_id: String, continuation: Option<String>) -> Result<PlaylistPage, String> {
-    let session = state.session();
+    let session = state.browse_session();
     youtube_core::youtube::library::playlist(&state.client, &playlist_id, continuation.as_deref(), session.as_ref()).await.map_err(err_string)
 }
 
 /// A channel page.
 #[tauri::command]
 pub async fn yt_channel(state: State<'_, YtState>, channel_id: String, tab: Option<String>, continuation: Option<String>) -> Result<ChannelPage, String> {
-    let session = state.session();
+    let session = state.browse_session();
     youtube_core::youtube::channel::channel(&state.client, &channel_id, tab.as_deref(), continuation.as_deref(), session.as_ref()).await.map_err(err_string)
 }
 
@@ -712,11 +784,21 @@ pub async fn yt_download_start(app: AppHandle, state: State<'_, YtState>, video_
     let http = state.stream_http.clone();
     let client = Arc::clone(&state.client);
     let solver = Arc::clone(&state.solver);
-    let dir = state.downloads_dir.clone();
     let cancel = Arc::new(AtomicBool::new(false));
-    if let Ok(mut g) = state.download_cancels.lock() {
-        g.insert(video_id.clone(), Arc::clone(&cancel));
-    }
+    // Claim the folder for this download under the folder-change
+    // lock: either the change sees this download running, or this
+    // download sees the change in progress and waits.
+    let dir = {
+        let changing_guard = state.downloads_folder_changing.lock();
+        if changing_guard.as_ref().map(|g| **g).unwrap_or(false) {
+            return Err("The downloads folder is changing. Wait for it to finish, then download.".to_owned());
+        }
+        let dir = state.downloads_dir();
+        if let Ok(mut g) = state.download_cancels.lock() {
+            g.insert(video_id.clone(), Arc::clone(&cancel));
+        }
+        dir
+    };
     let cancels = Arc::clone(&state.download_cancels);
     let id = video_id.clone();
     let return_id = video_id.clone();
@@ -786,13 +868,13 @@ pub fn best_thumb_url(thumbs: &[youtube_core::youtube::models::Thumbnail]) -> St
 /// Lists offline downloads.
 #[tauri::command]
 pub fn yt_download_list(state: State<'_, YtState>) -> Vec<DownloadItem> {
-    youtube_core::youtube::downloads::list_downloads(&state.downloads_dir)
+    youtube_core::youtube::downloads::list_downloads(&state.downloads_dir())
 }
 
 /// Removes an offline download.
 #[tauri::command]
 pub fn yt_download_remove(state: State<'_, YtState>, id: String) -> Result<(), String> {
-    youtube_core::youtube::downloads::remove_download(&state.downloads_dir, &id).map_err(err_string)
+    youtube_core::youtube::downloads::remove_download(&state.downloads_dir(), &id).map_err(err_string)
 }
 
 /// Cancels an in-flight offline download (round 7). The core loop
@@ -816,17 +898,441 @@ pub fn yt_download_cancel(state: State<'_, YtState>, id: String) -> bool {
 /// (round 7), via the opener plugin like `dl_reveal`.
 #[tauri::command]
 pub fn yt_download_reveal(app: AppHandle, state: State<'_, YtState>) -> Result<(), String> {
-    let dir = &state.downloads_dir;
-    std::fs::create_dir_all(dir).map_err(|e| format!("downloads folder: {e}"))?;
+    let dir = state.downloads_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("downloads folder: {e}"))?;
     app.opener()
         .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
         .map_err(|e| format!("open downloads folder: {e}"))
 }
 
-/// The app's data directory for YouTube files (used by the settings screen).
+/* ------------- downloads folder, storage size, cache ------------- */
+// Feature 5 (change the downloads folder) + feature 8 (storage
+// sizes and clear cache in Settings > My data).
+//
+// The folder choice persists in `<app_data>/downloads-folder.json`
+// (`{"path": "..."}`; no file = the default
+// `<app_data>/youtube-downloads`). Changing it moves the existing
+// download files to the new folder — only files in the download
+// naming scheme (`<video-id>.video.mp4` and friends), never
+// anything else the user keeps there — and grants the asset
+// protocol read access to the new folder (direct children only,
+// downloads are flat) so offline playback keeps working outside
+// app-data. The static scope in tauri.conf.json only covers the
+// default folder.
+//
+// "Cache" is the prepared-player cache (`<app_data>/ejs`, rebuilt
+// on the next play) plus the in-memory stream cache here, and the
+// renderer's page/disk caches on its side. Sign-in, settings,
+// history and downloads are never touched by a cache clear.
+
+const DOWNLOADS_FOLDER_FILE: &str = "downloads-folder.json";
+
+fn downloads_folder_config(app_data: &Path) -> PathBuf {
+    app_data.join(DOWNLOADS_FOLDER_FILE)
+}
+
+/// The saved custom downloads folder, if one was chosen.
+fn load_saved_downloads_dir(app_data: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(downloads_folder_config(app_data)).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let path = value.get("path")?.as_str()?.trim();
+    if path.is_empty() {
+        return None;
+    }
+    let dir = PathBuf::from(path);
+    dir.is_absolute().then_some(dir)
+}
+
+/// Persists the folder choice (`None` = back to the default).
+fn save_downloads_dir(app_data: &Path, dir: Option<&Path>) -> Result<(), String> {
+    let config = downloads_folder_config(app_data);
+    match dir {
+        Some(dir) => {
+            std::fs::create_dir_all(app_data).map_err(|e| format!("app data folder: {e}"))?;
+            let text = serde_json::json!({ "path": dir.to_string_lossy() }).to_string();
+            // Write-then-rename, so a crash mid-write cannot leave a
+            // half-written choice behind.
+            let tmp = config.with_extension("json.tmp");
+            std::fs::write(&tmp, text).map_err(|e| format!("save downloads folder: {e}"))?;
+            std::fs::rename(&tmp, &config).map_err(|e| format!("save downloads folder: {e}"))
+        }
+        None => match std::fs::remove_file(&config) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("save downloads folder: {e}")),
+        },
+    }
+}
+
+/// Startup resolution: the saved folder when it is usable, else the
+/// default — with the saved one reported as unavailable (kept on
+/// disk for a later launch, e.g. when the drive is plugged back in).
+fn resolve_downloads_dir(app_data: &Path, default_dir: &Path) -> (PathBuf, Option<PathBuf>) {
+    match load_saved_downloads_dir(app_data) {
+        Some(saved) if !same_path(&saved, default_dir) => {
+            match validate_downloads_dir(&saved, app_data, &app_data.join("youtube")) {
+                Ok(dir) => (dir, None),
+                Err(_) => (default_dir.to_path_buf(), Some(saved)),
+            }
+        }
+        _ => (default_dir.to_path_buf(), None),
+    }
+}
+
+/// Path comparison for folder identity: trailing separators
+/// ignored, case-insensitive on Windows.
+fn same_path(a: &Path, b: &Path) -> bool {
+    fn norm(p: &Path) -> String {
+        let s = p.to_string_lossy().trim_end_matches(['/', '\\']).to_owned();
+        if cfg!(windows) { s.to_lowercase() } else { s }
+    }
+    norm(a) == norm(b)
+}
+
+fn path_inside(child: &Path, parent: &Path) -> bool {
+    let child = child.to_string_lossy().trim_end_matches(['/', '\\']).to_owned();
+    let parent = parent.to_string_lossy().trim_end_matches(['/', '\\']).to_owned();
+    let (child, parent) = if cfg!(windows) {
+        (child.to_lowercase(), parent.to_lowercase())
+    } else {
+        (child, parent)
+    };
+    child.len() > parent.len()
+        && child.starts_with(&parent)
+        && matches!(child.as_bytes().get(parent.len()), Some(b'/') | Some(b'\\'))
+}
+
+/// Checks a candidate downloads folder and creates it: absolute,
+/// not a drive root, not the app-data/session folders themselves,
+/// and actually writable (probed, not assumed).
+fn validate_downloads_dir(candidate: &Path, app_data: &Path, session_dir: &Path) -> Result<PathBuf, String> {
+    if !candidate.is_absolute() {
+        return Err("Choose an absolute folder path.".to_owned());
+    }
+    if candidate.parent().is_none() {
+        return Err("Choose a folder, not a whole drive.".to_owned());
+    }
+    if same_path(candidate, app_data) || same_path(candidate, session_dir) || path_inside(candidate, session_dir) {
+        return Err("That is the app's own data folder. Choose another folder for downloads.".to_owned());
+    }
+    // A parent of the app data (home folder and the like) would
+    // grant the webview asset access to everything directly inside
+    // it; downloads belong in a folder of their own.
+    if path_inside(app_data, candidate) {
+        return Err("Choose a folder of its own for downloads, not a parent of the app data.".to_owned());
+    }
+    std::fs::create_dir_all(candidate)
+        .map_err(|e| format!("That folder cannot be used for downloads: {e}"))?;
+    if !candidate.is_dir() {
+        return Err("That is not a folder.".to_owned());
+    }
+    let probe = candidate.join(".youtube-downloads-write-test");
+    std::fs::write(&probe, b"ok")
+        .map_err(|e| format!("That folder is not writable: {e}"))?;
+    let _ = std::fs::remove_file(&probe);
+    Ok(candidate.to_path_buf())
+}
+
+/// One of this app's download files (`<video-id>.<suffix>`), as
+/// written by `youtube_core::youtube::downloads`. The id-shaped
+/// stem keeps a folder change from sweeping up unrelated files
+/// that happen to share a suffix.
+fn is_download_file(name: &str) -> bool {
+    const SUFFIXES: [&str; 6] = [
+        ".video.mp4", ".audio.m4a", ".thumb.jpg", ".video.part", ".audio.part", ".json",
+    ];
+    for suffix in SUFFIXES {
+        if let Some(stem) = name.strip_suffix(suffix) {
+            return (6..=32).contains(&stem.len())
+                && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        }
+    }
+    false
+}
+
+/// Moves the download files from one folder to another. Files that
+/// already exist at the destination, or fail to move, stay where
+/// they are and are counted as left behind — nothing is overwritten
+/// or deleted. Returns (moved, left).
+fn move_download_files(from: &Path, to: &Path) -> (u64, u64) {
+    let (mut moved, mut left) = (0u64, 0u64);
+    let Ok(entries) = std::fs::read_dir(from) else { return (0, 0) };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_download_file(&name) {
+            continue;
+        }
+        let src = entry.path();
+        if !src.is_file() {
+            continue;
+        }
+        let dst = to.join(&name);
+        if dst.exists() {
+            left += 1;
+            continue;
+        }
+        // Rename is instant on one volume; across volumes it fails
+        // and the copy+remove fallback does the work.
+        let done = std::fs::rename(&src, &dst).is_ok()
+            || (std::fs::copy(&src, &dst).is_ok() && std::fs::remove_file(&src).is_ok());
+        if done {
+            moved += 1;
+        } else {
+            let _ = std::fs::remove_file(&dst);
+            left += 1;
+        }
+    }
+    (moved, left)
+}
+
+/// Total size of a directory tree. Symlinks are not followed, so a
+/// linked folder cannot inflate (or loop) the count.
+fn dir_size(path: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+/// Bytes of download files in a folder (top level only — downloads
+/// are flat, and a custom folder may hold other things).
+fn downloads_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .flatten()
+        .filter(|e| is_download_file(&e.file_name().to_string_lossy()))
+        .filter_map(|e| e.metadata().ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// The prepared-player cache directory (`Solver`'s home).
+fn cache_dir(app_data: &Path) -> PathBuf {
+    app_data.join("ejs")
+}
+
+/// Deletes the on-disk cache; returns how many bytes it held.
+/// The solver recreates it on the next play.
+fn clear_backend_cache(app_data: &Path) -> u64 {
+    let dir = cache_dir(app_data);
+    let bytes = dir_size(&dir);
+    if dir.exists() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    bytes
+}
+
+/// Lets the webview read download files from `dir` over the asset
+/// protocol (offline playback). Direct children only: downloads
+/// are flat files, subfolders stay private. Runtime grants are not
+/// persisted, so this runs at startup and on every folder change.
+pub fn grant_downloads_asset_scope(app: &AppHandle, dir: &Path) {
+    let _ = std::fs::create_dir_all(dir);
+    if let Err(e) = app.asset_protocol_scope().allow_directory(dir, false) {
+        eprintln!("[youtube] downloads asset scope for {}: {e}", dir.display());
+    }
+}
+
+fn data_dir_value(state: &YtState) -> serde_json::Value {
+    let dir = state.downloads_dir();
+    serde_json::json!({
+        "sessionDir": state.session_dir.to_string_lossy(),
+        "appDataDir": state.app_data_dir.to_string_lossy(),
+        "downloadsDir": dir.to_string_lossy(),
+        "defaultDownloadsDir": state.default_downloads_dir.to_string_lossy(),
+        "isCustomDownloadsDir": !same_path(&dir, &state.default_downloads_dir),
+        "unavailableDownloadsDir": state.unavailable_downloads_dir().as_ref().map(|p| p.to_string_lossy().into_owned()),
+    })
+}
+
+/// The app's data directories for YouTube files (Settings screen).
 #[tauri::command]
 pub fn yt_data_dir(state: State<'_, YtState>) -> serde_json::Value {
-    serde_json::json!({ "sessionDir": state.session_dir.to_string_lossy(), "downloadsDir": state.downloads_dir.to_string_lossy() })
+    data_dir_value(&state)
+}
+
+/// Storage sizes for Settings > My data. `cacheBytes` is the
+/// backend cache only; the renderer adds its local disk caches.
+#[tauri::command]
+pub async fn yt_storage_info(state: State<'_, YtState>) -> serde_json::Value {
+    // Directory walks can be slow on a big downloads folder; keep
+    // them off the async runtime's workers.
+    let app_data = state.app_data_dir.clone();
+    let dir = state.downloads_dir();
+    let default_dir = state.default_downloads_dir.clone();
+    let session_dir = state.session_dir.clone();
+    let unavailable = state.unavailable_downloads_dir();
+    tauri::async_runtime::spawn_blocking(move || {
+        let count = youtube_core::youtube::downloads::list_downloads(&dir).len();
+        serde_json::json!({
+            "downloadsDir": dir.to_string_lossy(),
+            "defaultDownloadsDir": default_dir.to_string_lossy(),
+            "isCustomDownloadsDir": !same_path(&dir, &default_dir),
+            "unavailableDownloadsDir": unavailable.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            "downloadsBytes": downloads_bytes(&dir),
+            "downloadsCount": count,
+            "cacheBytes": dir_size(&cache_dir(&app_data)),
+            "appDataDir": app_data.to_string_lossy(),
+            "appDataBytes": dir_size(&app_data),
+            "sessionDir": session_dir.to_string_lossy(),
+        })
+    })
+    .await
+    .unwrap_or_else(|_| serde_json::json!({}))
+}
+
+/// Clears the backend cache: prepared-player files on disk and the
+/// in-memory stream cache. Returns the bytes freed on disk. The
+/// renderer clears its own page/disk caches alongside this.
+#[tauri::command]
+pub async fn yt_clear_cache(state: State<'_, YtState>) -> serde_json::Value {
+    youtube_core::youtube::player::stream_cache().clear();
+    // The prepared-player files are about to go; the solver must
+    // not keep pointing at them from its in-memory slots.
+    state.solver.forget_prepared();
+    let app_data = state.app_data_dir.clone();
+    let cleared = tauri::async_runtime::spawn_blocking(move || clear_backend_cache(&app_data))
+        .await
+        .unwrap_or(0);
+    serde_json::json!({ "clearedBytes": cleared })
+}
+
+/// Applies a downloads-folder change: moves the download files,
+/// persists the choice, grants asset access, swaps the live folder.
+/// `target: None` resets to the default folder.
+async fn apply_downloads_dir(
+    app: &AppHandle,
+    state: &YtState,
+    target: Option<PathBuf>,
+) -> Result<serde_json::Value, String> {
+    // Claim the change under the same lock `yt_download_start`
+    // checks, so no download can start into the old folder while
+    // files move, and two changes cannot run at once.
+    {
+        let mut changing = state
+            .downloads_folder_changing
+            .lock()
+            .map_err(|_| "downloads folder state unavailable".to_owned())?;
+        if *changing {
+            return Err("The downloads folder is already changing.".to_owned());
+        }
+        if state.download_running() {
+            return Err("A download is running. Wait for it to finish, then change the folder.".to_owned());
+        }
+        *changing = true;
+    }
+    let result = apply_downloads_dir_inner(app, state, target).await;
+    if let Ok(mut changing) = state.downloads_folder_changing.lock() {
+        *changing = false;
+    }
+    result
+}
+
+async fn apply_downloads_dir_inner(
+    app: &AppHandle,
+    state: &YtState,
+    target: Option<PathBuf>,
+) -> Result<serde_json::Value, String> {
+    let current = state.downloads_dir();
+    let next = match &target {
+        Some(dir) => validate_downloads_dir(dir, &state.app_data_dir, &state.session_dir)?,
+        None => {
+            std::fs::create_dir_all(&state.default_downloads_dir)
+                .map_err(|e| format!("downloads folder: {e}"))?;
+            state.default_downloads_dir.clone()
+        }
+    };
+    if same_path(&next, &current) {
+        let mut value = data_dir_value(state);
+        value["changed"] = serde_json::json!(false);
+        value["movedFiles"] = serde_json::json!(0);
+        value["leftFiles"] = serde_json::json!(0);
+        return Ok(value);
+    }
+    // Moving can copy gigabytes across drives; off the async workers.
+    let (from, to) = (current.clone(), next.clone());
+    let (moved, left) = tauri::async_runtime::spawn_blocking(move || move_download_files(&from, &to))
+        .await
+        .map_err(|e| format!("moving downloads: {e}"))?;
+    if let Err(e) = save_downloads_dir(
+        &state.app_data_dir,
+        if same_path(&next, &state.default_downloads_dir) { None } else { Some(next.as_path()) },
+    ) {
+        // The choice could not be persisted: put the files back so
+        // the folder the app still points at keeps its downloads.
+        let (back_from, back_to) = (next.clone(), current.clone());
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            move_download_files(&back_from, &back_to)
+        })
+        .await;
+        return Err(e);
+    }
+    if let Ok(mut g) = state.downloads_dir_current.lock() {
+        *g = next.clone();
+    }
+    // A folder that works now supersedes any unavailable choice
+    // from startup; Settings must not keep warning about it.
+    if let Ok(mut g) = state.unavailable_downloads_dir.lock() {
+        *g = None;
+    }
+    grant_downloads_asset_scope(app, &next);
+    let mut value = data_dir_value(state);
+    value["changed"] = serde_json::json!(true);
+    value["movedFiles"] = serde_json::json!(moved);
+    value["leftFiles"] = serde_json::json!(left);
+    Ok(value)
+}
+
+/// Feature 5: pick a new downloads folder with the native dialog
+/// (Rust side, so the renderer needs no dialog permission), move
+/// the downloads there and persist the choice. Cancelling the
+/// dialog returns `changed: false` with the current folder.
+#[tauri::command]
+pub async fn yt_downloads_folder_change(
+    app: AppHandle,
+    state: State<'_, YtState>,
+) -> Result<serde_json::Value, String> {
+    if state.download_running() {
+        return Err("A download is running. Wait for it to finish, then change the folder.".to_owned());
+    }
+    let current = state.downloads_dir();
+    let mut builder = app.dialog().file().set_title("Choose the downloads folder");
+    if current.is_dir() {
+        builder = builder.set_directory(&current);
+    }
+    let Some(picked) = builder.blocking_pick_folder() else {
+        let mut value = data_dir_value(&state);
+        value["changed"] = serde_json::json!(false);
+        value["cancelled"] = serde_json::json!(true);
+        return Ok(value);
+    };
+    let dir = picked
+        .into_path()
+        .map_err(|_| "That folder cannot be used for downloads.".to_owned())?;
+    apply_downloads_dir(&app, &state, Some(dir)).await
+}
+
+/// Back to the default downloads folder, moving the files back.
+#[tauri::command]
+pub async fn yt_downloads_folder_reset(
+    app: AppHandle,
+    state: State<'_, YtState>,
+) -> Result<serde_json::Value, String> {
+    apply_downloads_dir(&app, &state, None).await
 }
 
 /// Runs the `--yt-login` child mode when the binary was started for sign-in.
@@ -839,5 +1345,117 @@ pub fn maybe_run_login_child() -> bool {
         true
     } else {
         false
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "yt-storage-test-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn folder_choice_persists_and_resolves() {
+        let app_data = temp_dir("persist-app");
+        let custom = temp_dir("persist-custom");
+        let default = app_data.join("youtube-downloads");
+        // No choice saved: default.
+        let (dir, unavailable) = resolve_downloads_dir(&app_data, &default);
+        assert_eq!(dir, default);
+        assert!(unavailable.is_none());
+        // Saved choice resolves on the next launch.
+        save_downloads_dir(&app_data, Some(&custom)).unwrap();
+        assert_eq!(load_saved_downloads_dir(&app_data).as_deref(), Some(custom.as_path()));
+        let (dir, unavailable) = resolve_downloads_dir(&app_data, &default);
+        assert_eq!(dir, custom);
+        assert!(unavailable.is_none());
+        // Reset removes the choice.
+        save_downloads_dir(&app_data, None).unwrap();
+        assert!(load_saved_downloads_dir(&app_data).is_none());
+        let _ = std::fs::remove_dir_all(&app_data);
+        let _ = std::fs::remove_dir_all(&custom);
+    }
+
+    #[test]
+    fn unavailable_saved_folder_falls_back_but_is_kept() {
+        let app_data = temp_dir("unavail-app");
+        let default = app_data.join("youtube-downloads");
+        // A saved folder inside the session dir is rejected by
+        // validation, standing in for an unplugged drive.
+        let bad = app_data.join("youtube").join("downloads");
+        save_downloads_dir(&app_data, Some(&bad)).unwrap();
+        let (dir, unavailable) = resolve_downloads_dir(&app_data, &default);
+        assert_eq!(dir, default);
+        assert_eq!(unavailable.as_deref(), Some(bad.as_path()));
+        // The choice stays on disk for a later launch.
+        assert_eq!(load_saved_downloads_dir(&app_data).as_deref(), Some(bad.as_path()));
+        let _ = std::fs::remove_dir_all(&app_data);
+    }
+
+    #[test]
+    fn move_only_download_files_and_never_overwrite() {
+        let from = temp_dir("move-from");
+        let to = temp_dir("move-to");
+        std::fs::write(from.join("dQw4w9WgXcQ.video.mp4"), b"video-bytes").unwrap();
+        std::fs::write(from.join("dQw4w9WgXcQ.audio.m4a"), b"audio").unwrap();
+        std::fs::write(from.join("dQw4w9WgXcQ.json"), b"{}").unwrap();
+        std::fs::write(from.join("holiday.mp4"), b"mine").unwrap();
+        std::fs::write(from.join("notes.json"), b"mine too").unwrap();
+        // A same-named file already at the destination stays put.
+        std::fs::write(to.join("dQw4w9WgXcQ.audio.m4a"), b"existing").unwrap();
+        let (moved, left) = move_download_files(&from, &to);
+        assert_eq!((moved, left), (2, 1));
+        assert_eq!(std::fs::read(to.join("dQw4w9WgXcQ.video.mp4")).unwrap(), b"video-bytes");
+        assert_eq!(std::fs::read(to.join("dQw4w9WgXcQ.audio.m4a")).unwrap(), b"existing");
+        assert!(from.join("dQw4w9WgXcQ.audio.m4a").exists());
+        assert!(from.join("holiday.mp4").exists());
+        assert!(from.join("notes.json").exists());
+        assert_eq!(downloads_bytes(&to), 11 + 8 + 2);
+        let _ = std::fs::remove_dir_all(&from);
+        let _ = std::fs::remove_dir_all(&to);
+    }
+
+    #[test]
+    fn dir_size_and_cache_clear_numbers() {
+        let app_data = temp_dir("cache-app");
+        let ejs = cache_dir(&app_data).join("v1");
+        std::fs::create_dir_all(&ejs).unwrap();
+        std::fs::write(ejs.join("player.js"), vec![0u8; 1000]).unwrap();
+        std::fs::write(cache_dir(&app_data).join("player.qbc"), vec![0u8; 234]).unwrap();
+        std::fs::write(app_data.join("keep.txt"), b"keep").unwrap();
+        assert_eq!(dir_size(&cache_dir(&app_data)), 1234);
+        assert_eq!(clear_backend_cache(&app_data), 1234);
+        assert!(!cache_dir(&app_data).exists());
+        assert_eq!(dir_size(&cache_dir(&app_data)), 0);
+        assert_eq!(clear_backend_cache(&app_data), 0);
+        assert!(app_data.join("keep.txt").exists());
+        let _ = std::fs::remove_dir_all(&app_data);
+    }
+
+    #[test]
+    fn validate_rejects_root_app_data_and_session() {
+        let app_data = temp_dir("validate-app");
+        let session = app_data.join("youtube");
+        assert!(validate_downloads_dir(Path::new("/"), &app_data, &session).is_err());
+        assert!(validate_downloads_dir(&app_data, &app_data, &session).is_err());
+        assert!(validate_downloads_dir(&session.join("x"), &app_data, &session).is_err());
+        assert!(validate_downloads_dir(Path::new("relative/path"), &app_data, &session).is_err());
+        let parent = app_data.parent().unwrap().to_path_buf();
+        assert!(validate_downloads_dir(&parent, &app_data, &session).is_err());
+        let good = app_data.join("elsewhere");
+        assert_eq!(validate_downloads_dir(&good, &app_data, &session).unwrap(), good);
+        assert!(good.is_dir());
+        let _ = std::fs::remove_dir_all(&app_data);
     }
 }
