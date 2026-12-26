@@ -1168,7 +1168,7 @@ pub fn yt_data_dir(state: State<'_, YtState>) -> serde_json::Value {
 /// Storage sizes for Settings > My data. `cacheBytes` is the
 /// backend cache only; the renderer adds its local disk caches.
 #[tauri::command]
-pub async fn yt_storage_info(state: State<'_, YtState>) -> serde_json::Value {
+pub async fn yt_storage_info(state: State<'_, YtState>) -> Result<serde_json::Value, String> {
     // Directory walks can be slow on a big downloads folder; keep
     // them off the async runtime's workers.
     let app_data = state.app_data_dir.clone();
@@ -1192,14 +1192,14 @@ pub async fn yt_storage_info(state: State<'_, YtState>) -> serde_json::Value {
         })
     })
     .await
-    .unwrap_or_else(|_| serde_json::json!({}))
+    .map_err(|e| e.to_string())
 }
 
 /// Clears the backend cache: prepared-player files on disk and the
 /// in-memory stream cache. Returns the bytes freed on disk. The
 /// renderer clears its own page/disk caches alongside this.
 #[tauri::command]
-pub async fn yt_clear_cache(state: State<'_, YtState>) -> serde_json::Value {
+pub async fn yt_clear_cache(state: State<'_, YtState>) -> Result<serde_json::Value, String> {
     youtube_core::youtube::player::stream_cache().clear();
     // The prepared-player files are about to go; the solver must
     // not keep pointing at them from its in-memory slots.
@@ -1208,7 +1208,7 @@ pub async fn yt_clear_cache(state: State<'_, YtState>) -> serde_json::Value {
     let cleared = tauri::async_runtime::spawn_blocking(move || clear_backend_cache(&app_data))
         .await
         .unwrap_or(0);
-    serde_json::json!({ "clearedBytes": cleared })
+    Ok(serde_json::json!({ "clearedBytes": cleared }))
 }
 
 /// Applies a downloads-folder change: moves the download files,
