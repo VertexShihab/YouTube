@@ -6,6 +6,7 @@
 import { escapeHtml, isIncognito, setIncognito, youtubeQueue } from "./yt-state.js";
 import {
   initialDisc,
+  profilePhotoUrl,
   emptyState,
   errorState,
   wireStateActions,
@@ -15,6 +16,7 @@ import {
   confirmModal,
 } from "./yt-shell.js";
 import { icon } from "./icons.js";
+import { pageCache, watchCache, videoMeta, bumpCacheEpoch, clearLocalCaches } from "./yt-cache.js";
 
 const MENU = [
   { hash: "#/history", iconName: "clock", label: "History", hint: "Videos you watched", countKey: "history" },
@@ -33,6 +35,20 @@ const STATS = [
   { hash: "#/library?tab=liked", label: "Liked", countKey: "liked" },
 ];
 
+/* The picture as uploaded (animated GIF / JPG / PNG): a plain
+   <img> — no canvas first-frame, no background-image, no poster
+   swap — with Google's animation/format-stripping params removed
+   (profilePhotoUrl). The served URL rides along as the one
+   fallback if the cleaned URL fails. */
+function profilePhotoImg(photo, cls, name, extra = "") {
+  const src = profilePhotoUrl(photo);
+  return (
+    `<img class="${cls}" src="${escapeHtml(src)}" alt="" decoding="async" referrerpolicy="no-referrer"` +
+    (src !== photo ? ` data-ava-fallback="${escapeHtml(photo)}"` : "") +
+    ` data-ava-name="${escapeHtml(name)}"${extra} />`
+  );
+}
+
 /** Profile markup. account: yt_account info; counts optional. */
 export function renderProfilePage(account, counts = {}, opts = {}) {
   const s = account || {};
@@ -48,7 +64,7 @@ export function renderProfilePage(account, counts = {}, opts = {}) {
             (ch, i) =>
               `<button type="button" class="menu-item" data-switch-channel="${i}" ${ch.selected ? "disabled" : ""}>` +
               (ch.photo
-                ? `<img class="yt-chan-ava" src="${escapeHtml(ch.photo)}" alt="" decoding="async" referrerpolicy="no-referrer" data-ava-name="${escapeHtml(ch.name || "?")}" />`
+                ? profilePhotoImg(ch.photo, "yt-chan-ava", ch.name || "?")
                 : initialDisc(ch.name)) +
               `<span class="mi-body"><span class="mi-label">${escapeHtml(ch.name)}</span>` +
               `<span class="mi-hint">${escapeHtml(ch.selected ? "Current channel" : ch.handle || (ch.hasChannel ? "" : "No channel"))}</span></span>` +
@@ -58,15 +74,16 @@ export function renderProfilePage(account, counts = {}, opts = {}) {
           .join("") +
         `</div></div>`
       : "";
-  const stats = STATS.filter((st) => Number.isFinite(counts[st.countKey]))
+  const cleanCount = (v) => (Number.isFinite(v) ? Math.max(0, Math.floor(v)) : null);
+  const stats = STATS.filter((st) => cleanCount(counts[st.countKey]) !== null)
     .map(
       (st) =>
-        `<a class="yt-profile-stat" href="${st.hash}"><span class="yt-profile-stat-num">${counts[st.countKey]}</span>` +
+        `<a class="yt-profile-stat" href="${st.hash}"><span class="yt-profile-stat-num">${cleanCount(counts[st.countKey])}</span>` +
         `<span class="yt-profile-stat-label">${escapeHtml(st.label)}</span></a>`
     )
     .join("");
   const rows = MENU.map((item) => {
-    const count = item.countKey && Number.isFinite(counts[item.countKey]) ? counts[item.countKey] : null;
+    const count = item.countKey ? cleanCount(counts[item.countKey]) : null;
     return (
       `<a class="menu-item" href="${item.hash}">` +
       `<span class="mi-ico">${icon(item.iconName, 18)}</span>` +
@@ -80,7 +97,7 @@ export function renderProfilePage(account, counts = {}, opts = {}) {
     `<div class="yt-page yt-profile">` +
     `<div class="yt-profile-hero">` +
     (s.photo
-      ? `<img class="yt-profile-photo" src="${escapeHtml(s.photo)}" alt="" decoding="async" referrerpolicy="no-referrer" data-ava-name="${escapeHtml(name)}" data-ava-hero="1" />`
+      ? profilePhotoImg(s.photo, "yt-profile-photo", name, ` data-ava-hero="1"`)
       : initialDisc(name, "yt-initial yt-initial-hero")) +
     `<div class="yt-profile-info"><h1 class="yt-page-title yt-profile-name">${escapeHtml(name)}</h1>` +
     `<div class="yt-watch-meta">${escapeHtml(sub)}</div>` +
@@ -148,25 +165,41 @@ export function skeletonProfilePage() {
   );
 }
 
-/** A served photo URL can still 404: swap for the initial disc
- *  instead of a blank circle. Inline onerror is CSP-blocked. */
+/** A photo URL can still 404: first retry the URL exactly as
+ *  served (data-ava-fallback, when the format-preserving URL was
+ *  the one that failed), then swap for the initial disc instead
+ *  of a blank circle. Inline onerror is CSP-blocked. */
 export function wireProfileAvatarFallback(root) {
   root?.querySelectorAll?.("img[data-ava-name]:not([data-ava-wired])").forEach((img) => {
     img.dataset.avaWired = "1";
-    const swap = () => {
+    const onError = () => {
+      const fallback = img.dataset.avaFallback;
+      if (fallback && img.getAttribute("src") !== fallback) {
+        delete img.dataset.avaFallback;
+        img.src = fallback;
+        return;
+      }
       const holder = document.createElement("span");
       holder.innerHTML = img.dataset.avaHero
         ? initialDisc(img.dataset.avaName || "?", "yt-initial yt-initial-hero")
         : initialDisc(img.dataset.avaName || "?");
       img.replaceWith(holder.firstElementChild);
     };
-    if (img.complete && img.naturalWidth === 0 && img.src) swap();
-    else img.addEventListener("error", swap, { once: true });
+    img.addEventListener("error", onError);
+    if (img.complete && img.naturalWidth === 0 && img.src) onError();
   });
 }
 
+let mountSeq = 0;
+
 /** Mounts the profile page. deps: {youtube, onSignIn, onSignOut} */
 export async function mountProfile(root, deps = {}) {
+  const seq = ++mountSeq;
+  const current = () => {
+    if (seq !== mountSeq || (root.isConnected === false)) return false;
+    const hash = globalThis.location?.hash || "";
+    return !hash.startsWith("#/") || hash.startsWith("#/profile");
+  };
   const api = deps.youtube || window.youtube;
   // Incognito/queue/sign-out/switch re-mount in place: keep the
   // painted profile until the fresh one lands, no skeleton flash.
@@ -176,10 +209,12 @@ export async function mountProfile(root, deps = {}) {
   try {
     status = await api.status();
   } catch (e) {
+    if (!current()) return;
     root.innerHTML = `<div class="yt-page">${errorState({ message: e?.message || "", offline: isOfflineError(e) })}</div>`;
     wireStateActions(root, { onRetry: () => mountProfile(root, deps) });
     return;
   }
+  if (!current()) return;
   if (!status.signedIn) {
     root.innerHTML = `<div class="yt-page">${emptyState({
       iconName: "user",
@@ -209,44 +244,70 @@ export async function mountProfile(root, deps = {}) {
     };
   }
   const account = accountResult.status === "fulfilled" ? accountResult.value : null;
+  if (!current()) return;
   root.innerHTML = renderProfilePage(account?.signedIn ? account : status, counts, { incognito: isIncognito(), queueCount: youtubeQueue.length });
   if (keepPainted && root.firstElementChild) root.firstElementChild.dataset.pageEntered = "1";
   paintPage(root);
   wireProfileAvatarFallback(root);
+  // One account operation at a time: a second channel click,
+  // sign-out or incognito toggle mid-switch races the backend
+  // session and the remount.
+  let busy = false;
+  const setBusy = (on) => {
+    busy = on;
+    root.querySelectorAll("[data-switch-channel], #yt-profile-signout, #yt-profile-incognito, #yt-profile-queue-clear")
+      .forEach((el) => { if (!el.dataset.keepDisabled) el.disabled = on; });
+  };
+  root.querySelectorAll("[data-switch-channel][disabled]").forEach((el) => { el.dataset.keepDisabled = "1"; });
   root.querySelectorAll("[data-switch-channel]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const ch = (account?.channels || [])[Number(btn.dataset.switchChannel)];
-      if (!ch || ch.selected) return;
-      btn.disabled = true;
+      if (!ch || ch.selected || busy) return;
+      setBusy(true);
       try {
         await api.switchChannel(ch.pageId ?? null);
         toast(`Switched to ${ch.name}`);
         deps.onSwitchChannel?.();
         mountProfile(root, deps);
       } catch (e) {
-        btn.disabled = false;
+        setBusy(false);
         toast(e?.message || "Could not switch channel");
       }
     });
   });
   root.querySelector("#yt-profile-incognito")?.addEventListener("click", () => {
+    if (busy) return;
     const on = setIncognito(!isIncognito());
+    if (on) {
+      // Clear synchronously: the backend call is async, and the
+      // remount below must not paint pre-incognito copies.
+      try {
+        pageCache.clear();
+        watchCache.clear();
+        videoMeta.clear();
+        bumpCacheEpoch();
+        clearLocalCaches(localStorage);
+      } catch { /* storage blocked */ }
+    }
     toast(on ? "Incognito on — nothing will be recorded" : "Incognito off");
     deps.onIncognitoToggle?.(on);
     mountProfile(root, deps);
   });
   root.querySelector("#yt-profile-queue-clear")?.addEventListener("click", () => {
+    if (busy) return;
     youtubeQueue.clear();
     toast("Queue cleared");
     mountProfile(root, deps);
   });
   root.querySelector("#yt-profile-signout")?.addEventListener("click", async () => {
+    if (busy) return;
+    setBusy(true);
     const ok = await confirmModal({
       title: "Sign out?",
       body: "Your feed, subscriptions and history will need sign-in again. Downloads stay on this computer.",
       confirmLabel: "Sign out",
     });
-    if (!ok) return;
+    if (!ok) { setBusy(false); return; }
     try {
       await api.logout();
     } catch { /* ignore */ }

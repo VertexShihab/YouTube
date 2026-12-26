@@ -420,3 +420,36 @@ test("local cache size counts disk paint copies and clear frees exactly that", a
   assert.equal(map.get("youtube.watch-positions"), "{}");
   assert.equal(cache.clearLocalCaches(store), 0);
 });
+
+test("writeDiskCache null/oversized removes the stale paint copy", async () => {
+  const cache = await import("./yt-cache.js");
+  const map = new Map([[cache.LIBRARY_DISK_KEY, "old-history-paint"]]);
+  const store = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, v),
+    removeItem: (k) => map.delete(k),
+  };
+  // Library became empty: trim returns null, old copy must go.
+  assert.equal(cache.writeDiskCache(store, cache.LIBRARY_DISK_KEY, cache.trimLibraryForDisk({})), false);
+  assert.ok(!map.has(cache.LIBRARY_DISK_KEY), "deleted history no longer paints");
+  map.set(cache.HOME_DISK_KEY, "old");
+  assert.equal(cache.writeDiskCache(store, cache.HOME_DISK_KEY, { big: "x".repeat(400000) }), false);
+  assert.ok(!map.has(cache.HOME_DISK_KEY), "oversized new copy clears stale old copy");
+});
+
+test("clearLocalCaches reports only bytes actually freed", async () => {
+  const cache = await import("./yt-cache.js");
+  const map = new Map([
+    [cache.HOME_DISK_KEY, "x".repeat(100)],
+    ["youtube.channel-avatars.v1", "y".repeat(50)],
+    ["yt.bandwidth", "123"],
+  ]);
+  const store = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, v),
+    removeItem: (k) => { if (k === cache.HOME_DISK_KEY) throw new Error("blocked"); map.delete(k); },
+  };
+  const freed = cache.clearLocalCaches(store);
+  assert.equal(freed, "youtube.channel-avatars.v1".length + 50 + "yt.bandwidth".length + 3);
+  assert.ok(map.has(cache.HOME_DISK_KEY), "blocked key honestly remains");
+});

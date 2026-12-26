@@ -435,3 +435,85 @@ test("renderPlaybackSection playback diagnostics toggle defaults off", () => {
   assert.ok(settings.SETTINGS_INDEX.some(
     (r) => r.page === "playback" && r.label === "Playback diagnostics"));
 });
+
+// --- feed audit 2026-12-27 regressions ---
+test("playlist page: dedupe, Play all keeps list id from the route", () => {
+  const v = (id) => ({ id, title: "V " + id, channelName: "C", durationSecs: 60, thumbnails: [] });
+  const html = library.renderPlaylistPage(
+    { playlist: { title: "List", videoCount: 3 }, videos: [v("a"), v("b"), v("a")], continuation: "t" },
+    "PL9"
+  );
+  assert.equal((html.match(/yt-playlist-row/g) || []).length, 2);
+  assert.ok(html.includes('href="#/watch/a?list=PL9"'), "list id survives a playlist object without id");
+  assert.ok(html.includes('<span class="yt-playlist-num">2</span>'));
+  assert.ok(!html.includes('<span class="yt-playlist-num">3</span>'));
+});
+
+test("library/history/shorts renders drop duplicate ids", () => {
+  const v = (id) => ({ id, title: "V " + id, thumbnails: [] });
+  const tab = library.renderLibraryTab({ liked: [v("a"), v("a"), v("b")] }, "liked");
+  assert.equal((tab.match(/data-video-id=/g) || []).length, 2);
+  const groups = library.renderHistoryGroups([
+    { title: "Today", videos: [v("a"), v("b")] },
+    { title: "Yesterday", videos: [v("a"), v("c")] },
+  ]);
+  assert.equal((groups.match(/data-history-id=/g) || []).length, 3);
+  const shorts = library.renderShortsPage([v("s1"), v("s1")]);
+  assert.equal((shorts.match(/data-video-id=/g) || []).length, 1);
+  const boxes = library.renderPlaylistBoxes([{ id: "PL1", title: "P" }, { id: "PL1", title: "P" }]);
+  assert.equal((boxes.match(/data-playlist-id=/g) || []).length, 1);
+});
+
+test("channel page: dedupe, broken-avatar fallback hooks, subscribed state, skeleton", () => {
+  const v = (id) => ({ id, title: "V " + id, thumbnails: [] });
+  const page = {
+    channel: { id: "UC9", title: "Chan Nine", handle: "@nine", description: "About",
+      thumbnails: [{ url: "https://yt3.ggpht.com/x=s176-c", width: 176, height: 176 }] },
+    videos: [v("a"), v("a"), v("b")], shorts: [], playlists: [], continuation: "t",
+  };
+  const html = channel.renderChannelPage(page, "videos");
+  assert.equal((html.match(/data-video-id=/g) || []).length, 2);
+  assert.ok(html.includes('data-avatar-name="Chan Nine"'));
+  assert.ok(html.includes('data-avatar-disc-class="yt-initial yt-initial-xl"'));
+  const subbed = channel.renderChannelHeader(page.channel, { subscribed: true });
+  assert.ok(subbed.includes(">Subscribed</button>"));
+  assert.ok(subbed.includes('data-subscribed="1"'));
+  const sk = channel.skeletonChannelPage();
+  assert.ok(sk.includes("yt-channel-header"));
+  assert.ok(sk.includes("aspect-ratio:16/9"));
+  assert.ok(sk.includes('aria-busy="true"'));
+});
+
+test("wireInfinite chain-loads past an all-duplicate page while sentinel is near", async () => {
+  const pages = {
+    T1: { videos: [{ id: "a" }, { id: "b" }], continuation: "T2" }, // all dup vs seen
+    T2: { videos: [{ id: "c" }], continuation: null },
+  };
+  const pager = library.createPager({
+    continuation: "T1", seenIds: ["a", "b"],
+    fetchPage: async (t) => pages[t], itemsOf: (p) => p.videos,
+  });
+  const el = () => ({
+    isConnected: true, textContent: "", disabled: false,
+    addEventListener() {}, remove() { this.isConnected = false; },
+    getBoundingClientRect: () => ({ top: 100, bottom: 140 }),
+  });
+  const sentinel = el(), status = el(), more = el();
+  const root = {
+    querySelector: (sel) => sel.includes("sentinel") ? sentinel
+      : sel.includes("status") ? status : more,
+    closest: () => ({ getBoundingClientRect: () => ({ top: 0, bottom: 900 }) }),
+  };
+  let observerCb = null;
+  globalThis.IntersectionObserver = class {
+    constructor(cb) { observerCb = cb; }
+    observe() {} disconnect() {}
+  };
+  const appended = [];
+  library.wireInfinite(root, pager, (items) => appended.push(...items.map((v) => v.id)));
+  observerCb([{ isIntersecting: true }]);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(appended, ["c"], "chained T1 (all dup) -> T2 without a second crossing");
+  assert.equal(pager.hasMore, false);
+  delete globalThis.IntersectionObserver;
+});

@@ -3,12 +3,13 @@
 // The backend search takes no filter params, so the filter chips
 // narrow what is already loaded instead of pretending to re-query.
 
-import { escapeHtml, formatDuration, formatViews, bestThumbnail } from "./yt-state.js";
-import { registerCardVideo, wireCardMenus, applyDeArrow, thumbImg, isLiveVideo, channelAvatar } from "./yt-home.js";
+import { escapeHtml, formatDuration, bestThumbnail } from "./yt-state.js";
+import { registerCardVideo, wireCardMenus, applyDeArrow, thumbImg, isLiveVideo, channelAvatar, viewsLabel, dedupeById, feedRouteCurrent } from "./yt-home.js";
 import { icon } from "./icons.js";
 import {
   initialDisc,
   avatarSizedVariant,
+  profilePhotoUrl,
   emptyState,
   errorState,
   wireStateActions,
@@ -16,14 +17,18 @@ import {
   paintPage,
 } from "./yt-shell.js";
 
-/** A channel result row. */
+/** A channel result row. The primary avatar src keeps the
+ *  picture as uploaded (animated GIF stays animated —
+ *  profilePhotoUrl); the sized variant retries once, then the
+ *  served URL, then the initial disc (wireThumbFallbacks). */
 export function renderChannelCard(channel, opts = {}) {
   const c = channel || {};
   const thumb = bestThumbnail(c.thumbnails, 200);
+  const src = thumb ? profilePhotoUrl(thumb) : "";
   const retry = thumb ? avatarSizedVariant(thumb, 176) : "";
   return (
     `<a class="yt-channel-card" href="#/channel/${escapeHtml(c.id)}" data-channel-id="${escapeHtml(c.id)}" data-result-kind="channels">` +
-    `<div class="yt-avatar">` + (thumb ? `<img class="yt-chan-ava yt-avatar-img" src="${escapeHtml(thumb)}"${retry && retry !== thumb ? ` data-avatar-retry="${escapeHtml(retry)}"` : ""} data-avatar-name="${escapeHtml(c.title || "")}" alt="" loading="${opts.eager ? "eager" : "lazy"}" decoding="async" referrerpolicy="no-referrer" />` : initialDisc(c.title, "yt-initial yt-initial-lg")) + `</div>` +
+    `<div class="yt-avatar">` + (thumb ? `<img class="yt-chan-ava yt-avatar-img" src="${escapeHtml(src)}"${retry && retry !== src ? ` data-avatar-retry="${escapeHtml(retry)}"` : ""}${src !== thumb ? ` data-ava-fallback="${escapeHtml(thumb)}"` : ""} data-avatar-name="${escapeHtml(c.title || "")}" data-avatar-disc-class="yt-initial yt-initial-lg" alt="" loading="${opts.eager ? "eager" : "lazy"}" decoding="async" referrerpolicy="no-referrer" />` : initialDisc(c.title, "yt-initial yt-initial-lg")) + `</div>` +
     `<div class="yt-channel-info">` +
     `<div class="yt-card-title">${escapeHtml(c.title || "")}</div>` +
     `<div class="yt-card-meta">${escapeHtml(c.handle || "")}${c.subscribers ? ` · ${escapeHtml(c.subscribers)}` : ""}</div>` +
@@ -56,8 +61,7 @@ export function renderVideoRow(video, opts = {}) {
   const thumb = bestThumbnail(v.thumbnails, 480) || v.thumb || "";
   const live = isLiveVideo(v);
   const dur = live ? "LIVE" : v.durationSecs ? formatDuration(v.durationSecs) : "";
-  const views = formatViews(v.viewCount);
-  const meta = [views ? `${views} views` : "", v.publishedTime || ""].filter(Boolean).join(" · ");
+  const meta = [viewsLabel(v), v.publishedTime || ""].filter(Boolean).join(" · ");
   return (
     `<a class="yt-row-item" href="#/watch/${escapeHtml(v.id)}" data-video-id="${escapeHtml(v.id)}" data-result-kind="videos">` +
     `<div class="yt-card-thumb">` +
@@ -157,11 +161,11 @@ export function searchFilterSummary(filters) {
 
 /** Approx age in days from "3 days ago" style text, else null. */
 export function publishedAgeDays(text) {
-  const m = String(text || "").match(/(\d+)\s*(minute|hour|day|week|month|year)/i);
+  const m = String(text || "").match(/(\d+)\s*(second|minute|hour|day|week|month|year)/i);
   if (!m) return /streamed|premiered/i.test(String(text || "")) ? null : null;
   const n = Number(m[1]);
   const unit = m[2].toLowerCase();
-  return n * { minute: 1 / 1440, hour: 1 / 24, day: 1, week: 7, month: 30, year: 365 }[unit];
+  return n * { second: 1 / 86400, minute: 1 / 1440, hour: 1 / 24, day: 1, week: 7, month: 30, year: 365 }[unit];
 }
 
 const DATE_LIMIT_DAYS = { hour: 1 / 24, today: 1, week: 7, month: 31, year: 366 };
@@ -170,13 +174,13 @@ const DATE_LIMIT_DAYS = { hour: 1 / 24, today: 1, week: 7, month: 31, year: 366 
 export function applySearchFilters(page, rawFilters) {
   const f = normalizeSearchFilters(rawFilters);
   const p = page || {};
-  let videos = Array.isArray(p.videos) ? [...p.videos] : [];
-  let channels = Array.isArray(p.channels) ? [...p.channels] : [];
-  let playlists = Array.isArray(p.playlists) ? [...p.playlists] : [];
+  let videos = dedupeById(p.videos);
+  let channels = dedupeById(p.channels);
+  let playlists = dedupeById(p.playlists);
   if (f.type === "video" || f.type === "live") { channels = []; playlists = []; }
   if (f.type === "channel") { videos = []; playlists = []; }
   if (f.type === "playlist") { videos = []; channels = []; }
-  if (f.type === "live") videos = videos.filter((v) => v?.isLive);
+  if (f.type === "live") videos = videos.filter((v) => isLiveVideo(v));
   if (f.duration) {
     videos = videos.filter((v) => {
       const d = Number(v?.durationSecs) || 0;
@@ -352,6 +356,11 @@ export async function mountSearch(root, query, deps = {}) {
   let filters = normalizeSearchFilters(deps.filters);
   let draft = { ...filters };
   let sheetOpen = false;
+  // A slow load must not paint over a newer route/filter render:
+  // generation covers filter re-renders, the hash check covers
+  // navigating away (yt-app only hands home an isCurrent token).
+  let renderGen = 0;
+  const stillCurrent = (gen) => gen === renderGen && feedRouteCurrent("search", query);
 
   async function load(continuation = null) {
     return api.search(query, continuation, { filters });
@@ -389,6 +398,7 @@ export async function mountSearch(root, query, deps = {}) {
   }
 
   async function render() {
+    const gen = ++renderGen;
     const cached = cachedSearchPage(query, filters);
     if (cached) paint(cached); // instant, no skeleton, no blank swap
     else root.innerHTML = skeletonSearchPage(query);
@@ -399,12 +409,13 @@ export async function mountSearch(root, query, deps = {}) {
       page = pending ? await pending : await load();
       if (!page) page = await load();
     } catch (e) {
-      if (cached) return; // stale results beat an error page
+      if (!stillCurrent(gen) || cached) return; // stale results beat an error page
       root.innerHTML = `<div class="yt-page">${errorState({ message: e?.message || "", offline: isOfflineError(e) })}</div>`;
       wireStateActions(root, { onRetry: () => render() });
       return;
     }
     rememberSearchPage(query, filters, page);
+    if (!stillCurrent(gen)) return;
     if (cached && searchPageSignature(cached) === searchPageSignature(page)) return;
     paint(page, { transplant: !!cached });
   }
@@ -416,13 +427,35 @@ export async function mountSearch(root, query, deps = {}) {
         el.style.display = activeFilter === "all" || el.dataset.resultKind === activeFilter ? "" : "none";
       });
     };
-    root.querySelectorAll("[data-search-filter]").forEach((chip) => {
-      chip.addEventListener("click", () => {
-        activeFilter = chip.dataset.searchFilter;
-        root.querySelectorAll("[data-search-filter]").forEach((c) => c.classList.toggle("active", c === chip));
-        applyQuick();
+    const wireQuickChips = () => {
+      root.querySelectorAll("[data-search-filter]").forEach((chip) => {
+        if (chip.dataset.wired) return;
+        chip.dataset.wired = "1";
+        chip.addEventListener("click", () => {
+          activeFilter = chip.dataset.searchFilter;
+          root.querySelectorAll("[data-search-filter]").forEach((c) => c.classList.toggle("active", c === chip));
+          applyQuick();
+        });
       });
-    });
+    };
+    wireQuickChips();
+    // Kinds that only arrive on a later page (first page videos
+    // only, page 2 adds channels/playlists) still get their chip.
+    const syncQuickChips = () => {
+      const bar = root.querySelector(".yt-chips[role=tablist]");
+      if (!bar) return;
+      for (const f of SEARCH_FILTERS) {
+        if (f.key === "all" || bar.querySelector(`[data-search-filter="${f.key}"]`)) continue;
+        if (!root.querySelector(`[data-result-kind="${f.key}"]`)) continue;
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "yt-chip";
+        chip.dataset.searchFilter = f.key;
+        chip.textContent = f.label;
+        bar.appendChild(chip);
+      }
+      wireQuickChips();
+    };
 
     const sheet = root.querySelector("#yt-search-filter-sheet");
     root.querySelector("#yt-search-filter-toggle")?.addEventListener("click", () => {
@@ -459,24 +492,47 @@ export async function mountSearch(root, query, deps = {}) {
     root.querySelector("#yt-search-filter-reset")?.addEventListener("click", clear);
 
     let continuation = page.continuation || null;
+    const seen = {
+      videos: new Set((page.videos || []).map((v) => v.id)),
+      channels: new Set((page.channels || []).map((c) => c.id)),
+      playlists: new Set((page.playlists || []).map((pl) => pl.id)),
+    };
     const moreBtn = root.querySelector("#yt-search-more");
     moreBtn?.addEventListener("click", async () => {
       if (!continuation) return;
+      const used = continuation;
       moreBtn.disabled = true;
       moreBtn.textContent = "Loading…";
       try {
-        const next = applySearchFilters(await load(continuation), filters);
+        const raw = await load(used);
+        if (!feedRouteCurrent("search", query) || !moreBtn.isConnected) return;
+        const next = applySearchFilters(raw, filters);
+        const fresh = (kind, list) =>
+          (list || []).filter((x) => x?.id && !seen[kind].has(x.id) && seen[kind].add(x.id));
+        const channels = fresh("channels", next.channels);
+        const videos = fresh("videos", next.videos);
+        const playlists = fresh("playlists", next.playlists);
         const list = root.querySelector(".yt-search-results");
         list?.insertAdjacentHTML(
           "beforeend",
-          (next.channels || []).map(renderChannelCard).join("") +
-            (next.videos || []).map((v) => renderVideoRow(v)).join("") +
-            (next.playlists || []).map((pl) => renderPlaylistCard(pl)).join("")
+          channels.map(renderChannelCard).join("") +
+            videos.map((v) => renderVideoRow(v)).join("") +
+            playlists.map((pl) => renderPlaylistCard(pl)).join("")
         );
+        if (channels.length || videos.length || playlists.length) {
+          root.querySelector(".quiet-empty")?.remove();
+        }
         paintPage(root);
+        wireCardMenus(root, { api, onSave: deps.onSave });
         applyDeArrow(root);
+        syncQuickChips();
         applyQuick();
-        continuation = next.continuation || null;
+        // A repeated token would re-fetch this same page forever
+        // (audit: 41 rows / 18 unique after 3 clicks); an empty
+        // raw page ends the feed too.
+        const rawCount = (raw?.videos || []).length + (raw?.channels || []).length + (raw?.playlists || []).length;
+        continuation = next.continuation && next.continuation !== used && rawCount
+          ? next.continuation : null;
         if (!continuation) moreBtn.remove();
         else {
           moreBtn.disabled = false;

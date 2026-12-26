@@ -85,6 +85,7 @@ export const SETTINGS_INDEX = [
   { page: "playback", label: "Downloads folder", hint: "offline files path change move folder" },
   { page: "account", label: "Sign in with Google", hint: "account channel" },
   { page: "account", label: "Sign out", hint: "account" },
+  { page: "account", label: "Channel", hint: "switch channel account brand" },
   { page: "data", label: "Export backup", hint: "settings preferences json save" },
   { page: "data", label: "Import backup", hint: "settings preferences json restore" },
   { page: "data", label: "Export diagnostics log", hint: "log errors playback report" },
@@ -129,17 +130,32 @@ const section = (title, inner, note = "") =>
 
 /** Human storage size: B / KB / MB / GB / TB, one decimal past KB. */
 export function formatBytes(bytes) {
-  const n = Number(bytes) || 0;
+  const n = Math.max(0, Number(bytes) || 0);
   if (n < 1024) return `${Math.round(n)} B`;
   const units = ["KB", "MB", "GB", "TB"];
   let value = n / 1024;
   let unit = units[0];
-  for (let i = 1; i < units.length && value >= 1024; i++) {
+  for (let i = 1; i < units.length && value >= 1023.95; i++) {
     value /= 1024;
     unit = units[i];
   }
   const text = value >= 100 ? String(Math.round(value)) : value.toFixed(1).replace(/\.0$/, "");
   return `${text} ${unit}`;
+}
+
+/** The one toast for a library (subscriptions/history) import:
+ *  the local counts and how the account half landed, together.
+ *  Two separate toasts raced before — the account result replaced
+ *  the local one before it could be read. Pure. */
+export function libraryImportToast(counts, accountResult) {
+  const base = `Imported ${counts?.subscriptions || 0} subscriptions, ${counts?.playlists || 0} playlists`;
+  const r = accountResult || {};
+  if (r.skipped) {
+    if (r.skipped === "signed out" || r.skipped === "no channel ids") return base;
+    return `${base} — subscriptions were not added to your account (${r.skipped})`;
+  }
+  const failed = Array.isArray(r.failedChannelIds) ? r.failedChannelIds.length : 0;
+  return `${base} — subscribed on your account: ${r.subscribed || 0}${failed ? `, ${failed} failed` : ""}`;
 }
 
 /* ------------------------------ sections ---------------------------- */
@@ -153,18 +169,23 @@ export function renderAccountSection(status, account) {
     const name = a.name || s.channel || "";
     const sub = [a.handle || "", a.email || ""].filter(Boolean).join(" · ");
     const channels = Array.isArray(a.channels) ? a.channels : [];
+    const anySelected = channels.some((ch) => ch.selected);
     const picker =
       channels.length > 1
         ? `<div class="stg-divider"></div>` +
           row(
             "Channel",
             "Act as this channel for your feed, subscriptions and history.",
-            `<select id="yt-setting-channel" class="yt-stg-select">` +
+            `<select id="yt-setting-channel" class="yt-stg-select" aria-label="Channel">` +
+              // No selected channel from the backend: a placeholder,
+              // or the first channel shows as chosen and picking it
+              // fires no change event, so it can never be switched to.
+              (anySelected ? "" : `<option value="" selected disabled>Choose channel</option>`) +
               channels
-                .map(
-                  (ch, i) =>
-                    `<option value="${i}"${ch.selected ? " selected" : ""}>${escapeHtml(ch.handle ? `${ch.name} (${ch.handle})` : ch.hasChannel ? ch.name : `${ch.name} (no channel)`)}</option>`
-                )
+                .map((ch, i) => {
+                  const chName = ch.name || ch.handle || "Channel";
+                  return `<option value="${i}"${ch.selected ? " selected" : ""}>${escapeHtml(ch.handle && ch.name ? `${ch.name} (${ch.handle})` : ch.hasChannel || ch.handle ? chName : `${chName} (no channel)`)}</option>`;
+                })
                 .join("") +
               `</select>`
           )
@@ -193,7 +214,13 @@ export function renderAccountSection(status, account) {
  *  (autoplay-next, ambient glow, thumbnail preview). */
 export function renderPlaybackSection(maxHeight, sponsorBlock, extra = {}) {
   const pref = normalizeQualityPref(maxHeight);
-  const opts = QUALITY_CHOICES.map(
+  // A stored cap outside the list (hand-edited / imported backup)
+  // still renders selected; without its own option the select would
+  // show Auto while playback capped at the stored height.
+  const choices = QUALITY_CHOICES.some((q) => q.value === pref)
+    ? QUALITY_CHOICES
+    : [...QUALITY_CHOICES, { value: pref, label: `${pref}p` }].sort((a, b) => b.value - a.value);
+  const opts = choices.map(
     (q) => `<option value="${q.value}"${q.value === pref ? " selected" : ""}>${escapeHtml(q.label)}</option>`
   ).join("");
   return section(
@@ -201,7 +228,7 @@ export function renderPlaybackSection(maxHeight, sponsorBlock, extra = {}) {
     row(
       "Preferred quality",
       "Auto follows your network and switches quality as it changes, up to 1080p. A set quality is a maximum: playback adapts under it and never goes above it. You can still change quality on the watch page.",
-      `<select id="yt-setting-quality" class="yt-stg-select">${opts}</select>`
+      `<select id="yt-setting-quality" class="yt-stg-select" aria-label="Preferred quality">${opts}</select>`
     ) +
       `<div class="stg-divider"></div>` +
       toggleRow(
@@ -228,8 +255,8 @@ export function renderPlaybackSection(maxHeight, sponsorBlock, extra = {}) {
       toggleRow(
         "yt-setting-ambient",
         "Ambient glow",
-        "A soft colour glow behind the player that follows the video.",
-        extra.ambient !== false
+        "A soft colour glow behind the player that follows the video. Off by default.",
+        extra.ambient === true
       ) +
       `<div class="stg-divider"></div>` +
       toggleRow(
@@ -300,9 +327,11 @@ export function renderDownloadsSection(dataDir) {
 
 /** The storage section (feature 8): downloads / cache / app-data
  *  sizes and clear cache. `storage` is null while sizes load. */
-export function renderStorageSection(storage) {
+export function renderStorageSection(storage, failed = false) {
   const value = (bytes) =>
-    storage ? `<span class="stg-value">${escapeHtml(formatBytes(bytes))}</span>` : `<span class="stg-value">Calculating…</span>`;
+    storage
+      ? `<span class="stg-value">${escapeHtml(formatBytes(bytes))}</span>`
+      : `<span class="stg-value">${failed ? "Unavailable" : "Calculating…"}</span>`;
   const cacheBytes = storage ? (Number(storage.cacheBytes) || 0) + (Number(storage.localCacheBytes) || 0) : 0;
   const count = storage ? Number(storage.downloadsCount) || 0 : 0;
   return section(
@@ -345,7 +374,7 @@ export function renderAboutSection(report, appVersion, extra = {}) {
     `<section class="stg-section"><div class="stg-section-head"><h3>About</h3></div>` +
     `<div class="stg-card">` +
     `<div class="stg-row stg-about-brand"><img class="stg-about-mark" src="logo-dark.png" alt="" />` +
-    `<span class="pf-sw-text"><b>YouTube</b><em>Version ${escapeHtml(appVersion || "")}</em></span></div>` +
+    `<span class="pf-sw-text"><b>YouTube</b><em>${appVersion ? `Version ${escapeHtml(appVersion)}` : "Desktop client"}</em></span></div>` +
     `<div class="stg-divider"></div>` +
     row(
       "A desktop YouTube client for Windows",
@@ -408,7 +437,7 @@ export function renderProxySection(proxy) {
       `<div class="stg-row yt-proxy-row"><span class="pf-sw-text"><b>Proxy server</b><em>Host, port and type. Saved on this computer and applied by the app backend.</em></span>` +
       `<span class="stg-ctl yt-proxy-ctl">` +
       `<select id="yt-proxy-type" class="yt-stg-select" aria-label="Proxy type">${typeOpts}</select>` +
-      `<input id="yt-proxy-host" class="yt-stg-input" type="text" placeholder="127.0.0.1" value="${escapeHtml(p.host || "")}" aria-label="Proxy host" />` +
+      `<input id="yt-proxy-host" class="yt-stg-input" type="text" placeholder="127.0.0.1" value="${escapeHtml(p.host || "")}" aria-label="Proxy host" autocomplete="off" spellcheck="false" />` +
       `<input id="yt-proxy-port" class="yt-stg-input yt-proxy-port" type="number" min="1" max="65535" placeholder="8080" value="${p.port ? escapeHtml(String(p.port)) : ""}" aria-label="Proxy port" />` +
       `<button type="button" class="btn" id="yt-proxy-save">Save</button>` +
       `</span></div>` +
@@ -416,10 +445,51 @@ export function renderProxySection(proxy) {
   );
 }
 
-function renderAppearancePage() {
+/**
+ * Parses the proxy fields into the stored shape, or an error the
+ * user can act on. A pasted "http://host:port/path" is understood
+ * (scheme/path dropped, the port taken when the port field is
+ * empty) instead of being stored as a host that can never resolve.
+ * Validation happens before anything is persisted: an enabled
+ * proxy with no usable host/port is never written to storage.
+ */
+export function parseProxyInput({ enabled, type, host, port } = {}) {
+  let h = String(host || "").trim();
+  h = h.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  h = h.split("/")[0];
+  if (h.includes("@")) h = h.slice(h.lastIndexOf("@") + 1);
+  let p = Number(port) || null;
+  if (h.startsWith("[")) {
+    const close = h.indexOf("]");
+    if (close > 0) {
+      const rest = h.slice(close + 1);
+      if (!p && /^:\d+$/.test(rest)) p = Number(rest.slice(1));
+      h = h.slice(1, close);
+    }
+  } else if ((h.match(/:/g) || []).length === 1) {
+    const [onlyHost, onlyPort] = h.split(":");
+    if (/^\d+$/.test(onlyPort)) {
+      if (!p) p = Number(onlyPort);
+      h = onlyHost;
+    }
+  }
+  h = h.trim();
+  const proxy = {
+    enabled: !!enabled,
+    type: PROXY_TYPES.includes(type) ? type : "http",
+    host: h,
+    port: Number.isInteger(p) && p >= 1 && p <= 65535 ? p : null,
+  };
+  if (proxy.enabled && (!proxy.host || /\s/.test(proxy.host) || !proxy.port)) {
+    return { error: "Enter a proxy host and a port between 1 and 65535, or turn the proxy off" };
+  }
+  return { proxy };
+}
+
+export function renderAppearancePage() {
   const theme = getTheme();
   const seg = (value, label) =>
-    `<button type="button" class="pf-seg-btn${theme === value ? " on" : ""}" data-theme-choice="${value}">${label}</button>`;
+    `<button type="button" class="pf-seg-btn${theme === value ? " on" : ""}" data-theme-choice="${value}" aria-pressed="${theme === value}">${label}</button>`;
   const applied = getAppliedPresetId();
   const presetCards = THEME_PRESETS.map((p) => {
     const on = applied === p.id;
@@ -427,7 +497,10 @@ function renderAppearancePage() {
     const accent = p.accent || "#8191dc";
     const lightBg = p.light?.["--bg"] || "#f6f4f8";
     return (
-      `<div class="thm-card${on ? " on" : ""}" data-preset="${p.id}" role="button" tabindex="0" aria-label="Apply ${escapeHtml(p.name)}">` +
+      // No role/tabindex on the card: the Apply button inside is
+      // the keyboard control (a focusable card wrapping a button
+      // is nested interactive). Card click still applies by mouse.
+      `<div class="thm-card${on ? " on" : ""}" data-preset="${p.id}">` +
       `<div class="thm-preview" style="background:${bg}"><span class="thm-preview-bar"></span>` +
       `<span class="thm-preview-line wide"></span><span class="thm-preview-line"></span>` +
       `<span class="thm-preview-pill" style="background:${accent}"></span>` +
@@ -436,23 +509,23 @@ function renderAppearancePage() {
       `<div class="thm-foot"><span class="thm-swatches">${(p.swatches || [])
         .map((s) => `<span class="thm-swatch" style="background:${s}"></span>`)
         .join("")}</span>` +
-      `<button type="button" class="btn small thm-apply" data-preset-apply="${p.id}"${on ? " disabled" : ""}>${on ? "Applied" : "Apply"}</button></div></div>`
+      `<button type="button" class="btn small thm-apply" data-preset-apply="${p.id}" aria-label="Apply ${escapeHtml(p.name)}"${on ? " disabled" : ""}>${on ? "Applied" : "Apply"}</button></div></div>`
     );
   }).join("");
   const mode = getAccentMode();
   const custom = getCustomAccent();
   const accentChip = (value, label, dot) =>
-    `<button type="button" class="ac-chip${mode === value ? " on" : ""}" data-accent-mode="${value}">` +
+    `<button type="button" class="ac-chip${mode === value ? " on" : ""}" data-accent-mode="${value}" aria-pressed="${mode === value}">` +
     (dot ? `<span class="ac-dot" style="background:${dot}"></span>` : "") +
     `${label}</button>`;
   const currentFont = getFont();
   const fontCards = FONTS.map((f) => {
     const on = currentFont === f.id;
     return (
-      `<div class="thm-card${on ? " on" : ""}" data-font="${f.id}" role="button" tabindex="0" aria-label="Use ${escapeHtml(f.name)}">` +
+      `<div class="thm-card${on ? " on" : ""}" data-font="${f.id}">` +
       `<div class="fnt-preview" style="font-family:${escapeHtml(fontFamily(f.id))}"><span class="fnt-aa">Aa</span><span class="fnt-sample">Watch later</span></div>` +
       `<div class="thm-meta"><b>${escapeHtml(f.name)}</b><em>${escapeHtml(f.desc)}</em></div>` +
-      `<div class="thm-foot"><span></span><button type="button" class="btn small thm-apply" data-font-apply="${f.id}"${on ? " disabled" : ""}>${on ? "Applied" : "Apply"}</button></div></div>`
+      `<div class="thm-foot"><span></span><button type="button" class="btn small thm-apply" data-font-apply="${f.id}" aria-label="Use ${escapeHtml(f.name)}"${on ? " disabled" : ""}>${on ? "Applied" : "Apply"}</button></div></div>`
     );
   }).join("");
 
@@ -496,7 +569,7 @@ function renderGeneralPage(deps) {
   );
 }
 
-const SHORTCUTS = [
+export const SHORTCUTS = [
   ["Ctrl+1 … Ctrl+7", "Home, Shorts, Subscriptions, Library, History, Downloads, Profile"],
   ["Ctrl+K", "Search"],
   ["Ctrl+,", "Settings"],
@@ -506,26 +579,40 @@ const SHORTCUTS = [
   ["Ctrl+W", "Close the top layer (menu, settings, dialog)"],
   ["Esc", "Close the top layer, then search"],
   ["F11", "Whole-window fullscreen"],
+];
+
+/** Player keys, verified against yt-chrome.js onKey. */
+export const PLAYER_SHORTCUTS = [
+  ["Space / K", "Play or pause"],
+  ["J / L or Left / Right", "Back or forward 10 seconds"],
+  ["Up / Down", "Volume up or down"],
+  ["M", "Mute or unmute"],
+  ["C", "Captions on or off"],
+  ["F", "Player fullscreen"],
+  ["I", "Picture-in-picture"],
+  ["A / Shift+A", "Cycle aspect ratio"],
+  ["+ / -", "Playback speed up or down"],
+  ["N / P", "Next or previous in queue"],
   ["G / H", "Subtitle delay -100 ms / +100 ms (Shift for 500 ms)"],
 ];
 
-function renderShortcutsPage() {
-  return (
-    `<section class="stg-section"><div class="stg-section-head"><h3>Keyboard shortcuts</h3></div>` +
+export function renderShortcutsPage() {
+  const grid = (title, list) =>
+    `<section class="stg-section"><div class="stg-section-head"><h3>${escapeHtml(title)}</h3></div>` +
     `<div class="stg-card stg-card-grid">` +
-    SHORTCUTS.map(
+    list.map(
       ([keys, label]) =>
         `<div class="stg-row"><span class="pf-sw-text"><b>${escapeHtml(label)}</b></span><span class="stg-ctl"><kbd class="stg-kbd">${escapeHtml(keys)}</kbd></span></div>`
     ).join("") +
-    `</div></section>`
-  );
+    `</div></section>`;
+  return grid("Keyboard shortcuts", SHORTCUTS) + grid("Player", PLAYER_SHORTCUTS);
 }
 
 /** The My data section: storage + clear cache, backup
  *  export/import, diagnostics export. */
-export function renderMyDataSection(counts = { errors: 0, attempts: 0 }, storage = null) {
+export function renderMyDataSection(counts = { errors: 0, attempts: 0 }, storage = null, storageFailed = false) {
   return (
-    renderStorageSection(storage) +
+    renderStorageSection(storage, storageFailed) +
     section(
       "Backup",
       row(
@@ -570,13 +657,33 @@ export function renderMyDataSection(counts = { errors: 0, attempts: 0 }, storage
 /* ------------------------------- sheet ------------------------------ */
 
 let openSheetClose = null;
+let openSheetShow = null;
+let openingPromise = null;
 
 export function isSettingsOpen() {
-  return !!openSheetClose;
+  return !!openSheetClose || !!openingPromise;
 }
 
 export function closeSettings() {
+  // While the sheet is still loading (status/account fetches) a
+  // second gear click / Ctrl+, is a double-click, not a close:
+  // the sheet opens once and can be closed once it is visible.
+  if (openingPromise) return;
   openSheetClose?.();
+}
+
+/** Keeps the html class boot.js paints in step with the body class
+ *  applyReduceMotion owns, so toggling off really turns it off. */
+function syncReduceMotionClass() {
+  const on = getPref(PREF_KEYS.reduceMotion);
+  document.body?.classList.toggle("reduce-motion", on);
+  document.documentElement?.classList.toggle("reduce-motion", on);
+}
+
+/** A backend error as a sentence, never a raw TypeError. */
+function friendlyError(err, fallback) {
+  const msg = err?.message || "";
+  return msg && !/is not a function|undefined/.test(msg) ? msg : fallback;
 }
 
 /**
@@ -585,18 +692,32 @@ export function closeSettings() {
  * onSignOut(), setMaxHeight(h), setSponsorBlock(on),
  * onSidebarToggle(collapsed), onReset() }
  */
-export async function openSettings(deps = {}, startPage = "appearance") {
+export async function openSettings(deps = {}, startPage = null) {
   if (openSheetClose) {
-    closeSettings();
-    return;
+    // Already open: go to the asked page instead of closing under
+    // the caller (the gear / Ctrl+, toggle is the app's job).
+    if (startPage) openSheetShow?.(startPage);
+    return openSheetClose;
   }
+  if (openingPromise) return openingPromise;
+  openingPromise = openSettingsInner(deps, startPage || "appearance");
+  try {
+    return await openingPromise;
+  } finally {
+    openingPromise = null;
+  }
+}
+
+async function openSettingsInner(deps, startPage) {
   const api = deps.youtube || window.youtube;
   const state = deps.state || {};
   let status = { signedIn: false };
   let dataDir = {};
   let appVersion = "";
   let storage = null;
+  let storageFailed = false;
   let storageLoading = false;
+  const returnFocus = document.activeElement;
   try { status = await api.status(); } catch { /* ignore */ }
   let account = state.account || null;
   if (status.signedIn && api.account) {
@@ -640,18 +761,60 @@ export async function openSettings(deps = {}, startPage = "appearance") {
   let currentPage = PAGES.some((p) => p.key === startPage) ? startPage : "appearance";
 
   let unregister = () => {};
+  let closeTimer = null;
   const close = () => {
     unregister();
     overlay.classList.remove("open");
     document.body.classList.remove("settings-open");
     document.getElementById("settings-btn")?.classList.remove("stg-open");
-    setTimeout(() => overlay.remove(), 170);
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => overlay.remove(), 170);
     if (openSheetClose === close) openSheetClose = null;
+    if (openSheetShow === showPage) openSheetShow = null;
+    // Focus goes back where it came from (the gear, usually);
+    // <body> means nothing had focus, so the gear takes it.
+    const back =
+      returnFocus?.isConnected && returnFocus !== document.body
+        ? returnFocus
+        : document.getElementById("settings-btn");
+    back?.focus?.({ preventScroll: true });
+  };
+  // Sign-in/out deps re-route the page under the sheet, and routing
+  // closes every layer — including this sheet. The account page is
+  // meant to stay up showing the new state, so re-attach instead
+  // of rendering into a detached overlay.
+  const ensureOpen = () => {
+    if (overlay.isConnected && openSheetClose === close) return;
+    clearTimeout(closeTimer);
+    if (!overlay.isConnected) document.body.append(overlay);
+    document.body.classList.add("settings-open");
+    overlay.classList.add("open");
+    document.getElementById("settings-btn")?.classList.add("stg-open");
+    unregister = registerLayer(close);
+    openSheetClose = close;
+    openSheetShow = showPage;
   };
   unregister = registerLayer(close);
   openSheetClose = close;
   overlay.querySelector(".stg-scrim").addEventListener("mousedown", close);
   overlay.querySelector("[data-settings-close]").addEventListener("click", close);
+  // aria-modal means Tab stays in the sheet.
+  overlay.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    const focusables = [...overlay.querySelectorAll(
+      'button:not([disabled]), input:not([disabled]):not([type="file"]), select:not([disabled]), a[href]'
+    )].filter((el) => el.offsetParent !== null || el === document.activeElement);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !overlay.contains(document.activeElement))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
 
   const pageHtml = (key) => {
     switch (key) {
@@ -677,7 +840,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       case "account":
         return renderAccountSection(status, account);
       case "data":
-        return renderMyDataSection(diagnosticsCounts(), storage);
+        return renderMyDataSection(diagnosticsCounts(), storage, storageFailed);
       case "shortcuts":
         return renderShortcutsPage();
       case "about":
@@ -694,16 +857,65 @@ export async function openSettings(deps = {}, startPage = "appearance") {
     overlay.querySelectorAll("[data-settings-page]").forEach((btn) =>
       btn.classList.toggle("on", btn.dataset.settingsPage === key)
     );
+    // Re-rendering the column drops keyboard focus to <body>;
+    // remember which control had it and put it back on its twin.
+    const active = document.activeElement;
+    let focusKey = null;
+    if (active && column.contains(active)) {
+      focusKey = active.id
+        ? `#${active.id}`
+        : active.dataset.themeChoice
+          ? `[data-theme-choice="${active.dataset.themeChoice}"]`
+          : active.dataset.accentMode
+            ? `[data-accent-mode="${active.dataset.accentMode}"]`
+            : active.dataset.presetApply
+              ? `[data-preset-apply="${active.dataset.presetApply}"]`
+              : active.dataset.fontApply
+                ? `[data-font-apply="${active.dataset.fontApply}"]`
+                : null;
+    }
     column.innerHTML =
       `<div class="stg-page-head"><span class="stg-page-ico">${icon(page?.iconName || "gear", 20)}</span>` +
       `<span class="stg-page-text"><h2>${escapeHtml(page?.label || "")}</h2><p>${escapeHtml(page?.hint || "")}</p></span></div>` +
       pageHtml(key);
     body.scrollTop = opts.keepScroll ? (opts.scrollTop ?? body.scrollTop) : 0;
     wirePage();
+    if (focusKey) {
+      const twin = column.querySelector(focusKey);
+      if (twin && !twin.disabled) twin.focus({ preventScroll: true });
+      else overlay.querySelector(".stg-sheet")?.focus({ preventScroll: true });
+    }
+    if (opts.highlight) highlightRow(opts.highlight);
+  };
+  openSheetShow = showPage;
+
+  // Search jump: land on the row, not just its page.
+  const highlightRow = (label) => {
+    const wanted = {
+      Theme: "Appearance",
+      "Accent colour": "Accent",
+      "Sign in with Google": "Not signed in",
+      "Subtitle style": "Subtitle size",
+      Proxy: "Use a proxy",
+    }[label] || label;
+    const candidates = column.querySelectorAll(".stg-row, .stg-section-head, .stg-link-row");
+    const hit = [...candidates].find((el) => {
+      const title = el.querySelector("b, h3")?.textContent?.trim() || "";
+      return title === wanted || title.startsWith(wanted);
+    });
+    if (!hit) return;
+    const bodyRect = body.getBoundingClientRect();
+    const rect = hit.getBoundingClientRect();
+    body.scrollTop += rect.top - bodyRect.top - body.clientHeight / 2 + rect.height / 2;
+    hit.classList.add("stg-flash");
+    setTimeout(() => hit.classList.remove("stg-flash"), 1700);
   };
 
   const loadStorage = async () => {
-    if (storage || storageLoading) return;
+    // A failed load stays failed until clear-cache / a folder
+    // change resets it: retrying on every re-render looped
+    // load -> fail -> re-render -> load forever.
+    if (storage || storageLoading || storageFailed) return;
     storageLoading = true;
     try {
       const [info, localCacheBytes] = await Promise.all([
@@ -711,9 +923,12 @@ export async function openSettings(deps = {}, startPage = "appearance") {
         api.localCacheBytes ? api.localCacheBytes().catch(() => 0) : Promise.resolve(0),
       ]);
       if (info) storage = { ...info, localCacheBytes: Number(localCacheBytes) || 0 };
-    } catch { /* sizes stay "Calculating…" rather than guessing */ }
+      else storageFailed = true;
+    } catch {
+      storageFailed = true;
+    }
     storageLoading = false;
-    if (storage && currentPage === "data" && overlay.isConnected) {
+    if (currentPage === "data" && overlay.isConnected) {
       showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     }
   };
@@ -722,6 +937,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
     // Appearance
     column.querySelectorAll("[data-theme-choice]").forEach((btn) =>
       btn.addEventListener("click", () => {
+        if (btn.classList.contains("on")) return;
         setTheme(btn.dataset.themeChoice);
         showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
       })
@@ -729,23 +945,21 @@ export async function openSettings(deps = {}, startPage = "appearance") {
     column.querySelector("#yt-setting-motion")?.addEventListener("change", (e) => {
       setPref(PREF_KEYS.reduceMotion, e.target.checked);
       applyReduceMotion();
+      syncReduceMotionClass();
     });
     column.querySelectorAll("[data-preset]").forEach((card) => {
-      const apply = () => {
+      card.addEventListener("click", () => {
+        if (card.classList.contains("on")) return;
         applyThemePreset(card.dataset.preset);
         toast(`${THEME_PRESETS.find((p) => p.id === card.dataset.preset)?.name || "Preset"} applied`);
         showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
-      };
-      card.addEventListener("click", apply);
-      card.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          apply();
-        }
       });
     });
     column.querySelectorAll("[data-accent-mode]").forEach((chip) =>
       chip.addEventListener("click", () => {
+        // Clicking the active chip must not clear an applied
+        // preset whose accent happens to be that chip's colour.
+        if (chip.classList.contains("on")) return;
         clearThemePreset();
         setAccentMode(chip.dataset.accentMode, chip.dataset.accentMode === "custom" ? getCustomAccent() : undefined);
         showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
@@ -754,19 +968,21 @@ export async function openSettings(deps = {}, startPage = "appearance") {
     column.querySelector("#yt-accent-custom")?.addEventListener("input", (e) => {
       clearThemePreset();
       setAccentMode("custom", e.target.value);
+      // The chip row answers during the pick, not only after it.
+      column.querySelectorAll("[data-accent-mode]").forEach((chip) => {
+        const on = chip.dataset.accentMode === "custom";
+        chip.classList.toggle("on", on);
+        chip.setAttribute("aria-pressed", String(on));
+      });
     });
-    column.querySelector("#yt-accent-custom")?.addEventListener("change", () => showPage(currentPage));
-    column.querySelectorAll("[data-font]").forEach((card) => {
-      const apply = () => {
+    column.querySelector("#yt-accent-custom")?.addEventListener("change", () =>
+      showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop })
+    );
+    column.querySelectorAll(".thm-card[data-font]").forEach((card) => {
+      card.addEventListener("click", () => {
+        if (card.classList.contains("on")) return;
         setFont(card.dataset.font);
         showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
-      };
-      card.addEventListener("click", apply);
-      card.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          apply();
-        }
       });
     });
 
@@ -777,7 +993,8 @@ export async function openSettings(deps = {}, startPage = "appearance") {
     column.querySelector("#yt-setting-autostart")?.addEventListener("change", async (e) => {
       const on = e.target.checked;
       try {
-        await window.desktop?.setAutostart?.(on);
+        if (!window.desktop?.setAutostart) throw new Error("unavailable");
+        await window.desktop.setAutostart(on);
         setPref(PREF_KEYS.autostart, on);
         toast(on ? "YouTube will start with Windows" : "Start with Windows off");
       } catch {
@@ -788,7 +1005,8 @@ export async function openSettings(deps = {}, startPage = "appearance") {
     column.querySelector("#yt-setting-tray")?.addEventListener("change", async (e) => {
       const on = e.target.checked;
       try {
-        await window.desktop?.setCloseToTray?.(on);
+        if (!window.desktop?.setCloseToTray) throw new Error("unavailable");
+        await window.desktop.setCloseToTray(on);
         setPref(PREF_KEYS.closeToTray, on);
         toast(on ? "Closing will keep YouTube in the tray" : "Close to tray off");
       } catch {
@@ -804,16 +1022,28 @@ export async function openSettings(deps = {}, startPage = "appearance") {
         danger: true,
       });
       if (!ok) return;
+      const hadProxy = getProxySetting().enabled;
       resetSettings();
       deps.onReset?.();
       try { setFont(DEFAULT_FONT); } catch { /* ignore */ }
       clearThemePreset();
       setAccentMode("poster");
       setDeArrow(false);
+      deps.onDeArrowToggle?.(false);
       setIncognito(false);
+      deps.onIncognitoToggle?.(false);
       applyReduceMotion();
+      syncReduceMotionClass();
+      // The player on screen and the quality cap hear about it
+      // now, not at the next launch.
+      deps.setMaxHeight?.(0);
+      deps.setSponsorBlock?.(true);
       window.dispatchEvent(new CustomEvent(MEDIA_PREFS_EVENT));
-      toast("Settings reset");
+      window.dispatchEvent(new CustomEvent("yt:player-prefs"));
+      if (hadProxy) {
+        try { await api.setProxy?.({ enabled: false, type: "http", host: "", port: null }); } catch { /* restart drops it */ }
+      }
+      toast(hadProxy ? "Settings reset — restart YouTube to drop the proxy" : "Settings reset");
       showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     });
 
@@ -836,17 +1066,25 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       toast(on ? "Incognito on — nothing will be recorded" : "Incognito off");
       deps.onIncognitoToggle?.(on);
     });
-    column.querySelector("#yt-proxy-save")?.addEventListener("click", async () => {
-      const proxy = setProxySetting({
+    const saveProxy = async () => {
+      const parsed = parseProxyInput({
         enabled: !!column.querySelector("#yt-proxy-enabled")?.checked,
         type: column.querySelector("#yt-proxy-type")?.value,
         host: column.querySelector("#yt-proxy-host")?.value,
-        port: Number(column.querySelector("#yt-proxy-port")?.value) || null,
+        port: column.querySelector("#yt-proxy-port")?.value,
       });
-      if (proxy.enabled && (!proxy.host || !proxy.port)) {
-        toast("Enter a proxy host and port, or turn the proxy off");
-        return;
+      if (parsed.error) {
+        // Nothing is persisted until the fields are usable.
+        toast(parsed.error);
+        column.querySelector("#yt-proxy-host")?.focus();
+        return false;
       }
+      const proxy = setProxySetting(parsed.proxy);
+      // Show the understood host/port back (scheme/path dropped).
+      const hostInput = column.querySelector("#yt-proxy-host");
+      const portInput = column.querySelector("#yt-proxy-port");
+      if (hostInput) hostInput.value = proxy.host;
+      if (portInput) portInput.value = proxy.port ? String(proxy.port) : "";
       let restartRequired = true; // backend clients are built at launch
       try {
         const res = await api.setProxy?.(proxy);
@@ -860,7 +1098,20 @@ export async function openSettings(deps = {}, startPage = "appearance") {
         (proxy.enabled ? `Proxy saved (${proxy.type}://${proxy.host}:${proxy.port})` : "Proxy off") +
           (restartRequired ? " — restart YouTube to apply it" : "")
       );
-    });
+      return true;
+    };
+    column.querySelector("#yt-proxy-save")?.addEventListener("click", saveProxy);
+    // The toggle is a control, not a draft flag: flipping it saves
+    // (turning on with empty fields asks for them instead).
+    column.querySelector("#yt-proxy-enabled")?.addEventListener("change", saveProxy);
+    for (const id of ["#yt-proxy-host", "#yt-proxy-port"]) {
+      column.querySelector(id)?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          saveProxy();
+        }
+      });
+    }
     column.querySelector("#yt-check-update")?.addEventListener("click", (e) => {
       manualCheckForUpdates(e.currentTarget);
     });
@@ -894,6 +1145,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       if (!result || result.cancelled || !result.changed) return;
       dataDir = { ...dataDir, ...result };
       storage = null;
+      storageFailed = false;
       const moved = Number(result.movedFiles) || 0;
       const left = Number(result.leftFiles) || 0;
       toast(
@@ -906,14 +1158,18 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       const btn = e.currentTarget;
       btn.disabled = true;
       try {
+        if (!api.downloadsFolderChange) throw new Error("Changing the downloads folder is not available in this build");
         applyFolderResult(await api.downloadsFolderChange());
       } catch (err) {
-        toast(err?.message || "Could not change the downloads folder");
+        toast(friendlyError(err, "Could not change the downloads folder"));
       }
       btn.disabled = false;
     });
     column.querySelector("#yt-dl-folder-open")?.addEventListener("click", async () => {
-      try { await api.downloadReveal(); } catch { toast("Could not open the downloads folder"); }
+      try {
+        if (!api.downloadReveal) throw new Error("unavailable");
+        await api.downloadReveal();
+      } catch { toast("Could not open the downloads folder"); }
     });
     column.querySelector("#yt-dl-folder-reset")?.addEventListener("click", async () => {
       const ok = await confirmModal({
@@ -923,9 +1179,10 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       });
       if (!ok) return;
       try {
+        if (!api.downloadsFolderReset) throw new Error("Changing the downloads folder is not available in this build");
         applyFolderResult(await api.downloadsFolderReset());
       } catch (err) {
-        toast(err?.message || "Could not change the downloads folder");
+        toast(friendlyError(err, "Could not change the downloads folder"));
       }
     });
     if (column.querySelector("#yt-clear-cache") && !storage) loadStorage();
@@ -934,19 +1191,62 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       btn.disabled = true;
       btn.textContent = "Clearing…";
       try {
+        if (!api.clearCache) throw new Error("Clearing the cache is not available in this build");
         const result = await api.clearCache();
         const freed = Number(result?.clearedBytes) || 0;
         storage = null;
+        storageFailed = false;
         toast(freed ? `Cache cleared — ${formatBytes(freed)} freed` : "Cache cleared");
         showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
       } catch (err) {
-        toast(err?.message || "Could not clear the cache");
+        toast(friendlyError(err, "Could not clear the cache"));
         btn.disabled = false;
         btn.textContent = "Clear cache";
       }
     });
 
     // My data
+    // An imported backup applies now, not at the next launch:
+    // every key the file carried is pushed through the same live
+    // paths its own control uses. Keys the file did not carry
+    // keep their current values.
+    const applyImportedSettings = async (settings) => {
+      const has = (key) => Object.prototype.hasOwnProperty.call(settings, key);
+      if (has("youtube.theme") && ["auto", "dark", "light"].includes(settings["youtube.theme"])) {
+        setTheme(settings["youtube.theme"]);
+      }
+      if (has("youtube.font")) setFont(settings["youtube.font"]);
+      if (has("youtube.accent-mode") || has("youtube.accent-custom") || has("youtube.theme-preset")) {
+        setAccentMode(getAccentMode(), getCustomAccent());
+        const presetId = settings["youtube.theme-preset"];
+        if (presetId && getAppliedPresetId() === presetId) applyThemePreset(presetId);
+        else if (!presetId) clearThemePreset();
+      }
+      if (has("youtube.sidebar-state")) {
+        deps.onSidebarToggle?.(settings["youtube.sidebar-state"] === "collapsed");
+      }
+      if (has("yt.max-height")) deps.setMaxHeight?.(normalizeQualityPref(settings["yt.max-height"]));
+      if (has("yt.sponsorblock")) deps.setSponsorBlock?.(settings["yt.sponsorblock"] !== "off");
+      if (has("yt.dearrow")) {
+        setDeArrow(settings["yt.dearrow"] === "on");
+        deps.onDeArrowToggle?.(settings["yt.dearrow"] === "on");
+      }
+      if (has(PREF_KEYS.reduceMotion)) {
+        applyReduceMotion();
+        syncReduceMotionClass();
+      }
+      if (has(PREF_KEYS.autostart)) {
+        try { await window.desktop?.setAutostart?.(getPref(PREF_KEYS.autostart)); } catch { /* boot re-applies */ }
+      }
+      if (has(PREF_KEYS.closeToTray)) {
+        try { await window.desktop?.setCloseToTray?.(getPref(PREF_KEYS.closeToTray)); } catch { /* boot re-applies */ }
+      }
+      if (has("yt.proxy.v1")) {
+        try { await api.setProxy?.(getProxySetting()); } catch { /* restart applies */ }
+      }
+      window.dispatchEvent(new CustomEvent(MEDIA_PREFS_EVENT));
+      window.dispatchEvent(new CustomEvent("yt:player-prefs"));
+    };
     column.querySelector("#yt-data-export")?.addEventListener("click", () => {
       try {
         exportBackup();
@@ -965,7 +1265,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       try {
         parsed = parseBackup(JSON.parse(await file.text()));
       } catch (e) {
-        toast(e?.message || "That file is not a YouTube backup.");
+        toast(e instanceof SyntaxError ? "That file is not a YouTube backup." : e?.message || "That file is not a YouTube backup.");
         return;
       }
       const ok = await confirmModal({
@@ -975,9 +1275,12 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       });
       if (!ok) return;
       const count = applyBackup(parsed);
-      window.dispatchEvent(new CustomEvent(MEDIA_PREFS_EVENT));
+      await applyImportedSettings(parsed.settings);
       deps.onBackupImported?.();
-      toast(`Backup imported (${count} settings). Restart the app to apply everything.`);
+      toast(
+        `Backup imported (${count} settings)` +
+          (getProxySetting().enabled && parsed.settings["yt.proxy.v1"] ? " — restart YouTube to apply the proxy" : "")
+      );
       showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     });
     column.querySelector("#yt-data-diagnostics")?.addEventListener("click", async (e) => {
@@ -1055,7 +1358,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       try {
         parsed = parseDataImport(JSON.parse(await file.text()));
       } catch (err) {
-        toast(err?.message || "That file is not a YouTube data export.");
+        toast(err instanceof SyntaxError ? "That file is not a YouTube data export." : err?.message || "That file is not a YouTube data export.");
         return;
       }
       const ok = await confirmModal({
@@ -1066,7 +1369,14 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       if (!ok) return;
       const counts = applyDataImport(parsed);
       deps.onDataImported?.(counts);
-      toast(`Imported ${counts.subscriptions} subscriptions, ${counts.playlists} playlists`);
+      // One toast, after the account half lands: toasting the
+      // local counts now and the account result on its event
+      // overwrote the first message before it could be read.
+      if (status.signedIn && counts.subscriptions) {
+        toast("Importing subscriptions to your account…");
+      }
+      const accountResult = await counts.accountImport.catch(() => null);
+      toast(libraryImportToast(counts, accountResult));
     });
 
     // Account
@@ -1075,14 +1385,17 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       btn.disabled = true;
       btn.textContent = "Opening Google sign-in…";
       try {
+        if (!api.loginStart) throw new Error("Sign-in is not available in this build");
         await api.loginStart();
         status = await api.status();
         account = status.signedIn && api.account ? await api.account().catch(() => null) : null;
         if (state) state.account = account;
         await deps.onSignIn?.(status);
+        ensureOpen();
         toast(status.signedIn ? "Signed in" : "Sign-in was not completed");
       } catch (err) {
-        toast(err?.message || "Sign-in failed");
+        ensureOpen();
+        toast(friendlyError(err, "Sign-in failed"));
       }
       showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     });
@@ -1091,12 +1404,13 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       if (!ch || ch.selected) return;
       e.currentTarget.disabled = true;
       try {
+        if (!api.switchChannel) throw new Error("Channel switching is not available in this build");
         account = await api.switchChannel(ch.pageId ?? null);
         if (state) state.account = account;
-        toast(`Switched to ${ch.name}`);
+        toast(`Switched to ${ch.name || ch.handle || "channel"}`);
         deps.onSwitchChannel?.(account);
       } catch (err) {
-        toast(err?.message || "Could not switch channel");
+        toast(friendlyError(err, "Could not switch channel"));
       }
       showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     });
@@ -1108,13 +1422,19 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       });
       if (!ok) return;
       try {
+        if (!api.logout) throw new Error("Sign-out is not available in this build");
         status = await api.logout();
-      } catch {
-        status = { signedIn: false };
+      } catch (err) {
+        // A failed logout is not a sign-out: stay signed in here
+        // rather than claiming the session is gone.
+        toast(friendlyError(err, "Could not sign out"));
+        showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
+        return;
       }
       account = null;
       if (state) state.account = null;
       deps.onSignOut?.();
+      ensureOpen();
       toast("Signed out");
       showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     });
@@ -1124,16 +1444,35 @@ export async function openSettings(deps = {}, startPage = "appearance") {
     btn.addEventListener("click", () => showPage(btn.dataset.settingsPage))
   );
 
-  // Settings search: filters the index, rows jump to their page.
+  // Settings search: filters the index, rows jump to their page
+  // and land on the row itself (highlightRow).
   const searchInput = overlay.querySelector(".stg-search-input");
   const searchClear = overlay.querySelector(".stg-search-clear");
+  let searchReturnScroll = null;
+  const clearSearch = () => {
+    searchInput.value = "";
+    searchClear.hidden = true;
+    const scrollTop = searchReturnScroll ?? body.scrollTop;
+    searchReturnScroll = null;
+    showPage(currentPage, { keepScroll: true, scrollTop });
+  };
+  searchInput.addEventListener("keydown", (e) => {
+    // Esc clears the search first; only an empty search lets the
+    // shell close the sheet.
+    if (e.key === "Escape" && searchInput.value) {
+      e.preventDefault();
+      e.stopPropagation();
+      clearSearch();
+    }
+  });
   searchInput.addEventListener("input", () => {
     const q = searchInput.value.trim();
     searchClear.hidden = !q;
     if (!q) {
-      showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
+      clearSearch();
       return;
     }
+    if (searchReturnScroll === null) searchReturnScroll = body.scrollTop;
     const results = matchSettings(SETTINGS_INDEX, q);
     crumb.textContent = "Search";
     overlay.querySelectorAll("[data-settings-page]").forEach((btn) => btn.classList.remove("on"));
@@ -1144,7 +1483,7 @@ export async function openSettings(deps = {}, startPage = "appearance") {
             .map(
               (r, i) =>
                 `${i ? `<div class="stg-divider"></div>` : ""}` +
-                `<button type="button" class="stg-link-row" data-search-jump="${r.page}">` +
+                `<button type="button" class="stg-link-row" data-search-jump="${r.page}" data-search-label="${escapeHtml(r.label)}">` +
                 `<span class="pf-sw-text"><b>${escapeHtml(r.label)}</b><em>${escapeHtml(PAGES.find((p) => p.key === r.page)?.label || r.page)}</em></span>` +
                 `<span class="stg-link-chev">${icon("chevronRight", 15)}</span></button>`
             )
@@ -1154,14 +1493,13 @@ export async function openSettings(deps = {}, startPage = "appearance") {
       btn.addEventListener("click", () => {
         searchInput.value = "";
         searchClear.hidden = true;
-        showPage(btn.dataset.searchJump);
+        searchReturnScroll = null;
+        showPage(btn.dataset.searchJump, { highlight: btn.dataset.searchLabel });
       })
     );
   });
   searchClear.addEventListener("click", () => {
-    searchInput.value = "";
-    searchClear.hidden = true;
-    showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
+    clearSearch();
     searchInput.focus();
   });
 

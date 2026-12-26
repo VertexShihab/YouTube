@@ -33,8 +33,50 @@ fn payloads_by_id(resp: &Value) -> std::collections::HashMap<String, Value> {
     map
 }
 
+/// Index of `engagementToolbarStateEntityPayload` entries by the
+/// mutation `entityKey` — a comment view model's `toolbarStateKey`
+/// names its entry here. This is where the viewer's own like state
+/// lives (`likeState`), separate from the comment payload itself.
+fn toolbar_states_by_key(resp: &Value) -> std::collections::HashMap<String, Value> {
+    let mut map = std::collections::HashMap::new();
+    let mutations = resp.pointer("/frameworkUpdates/entityBatchUpdate/mutations").and_then(Value::as_array).cloned().unwrap_or_default();
+    for m in mutations {
+        if let Some(p) = m.pointer("/payload/engagementToolbarStateEntityPayload") {
+            if let Some(key) = m.get("entityKey").and_then(Value::as_str) {
+                map.insert(key.to_owned(), p.clone());
+            }
+        }
+    }
+    map
+}
+
+/// Whether a toolbar-state / comment payload says the viewer liked
+/// the comment. The current shape is
+/// `engagementToolbarStateEntityPayload.likeState`
+/// (`TOOLBAR_LIKE_STATE_LIKED` / `..._DISLIKED` / `..._INDIFFERENT`);
+/// bool and `likeStatus` spellings from other clients are read too.
+/// `DISLIKED`/`NOTLIKED`/`UNLIKED` never count as liked.
+fn payload_is_liked(payload: &Value, toolbar_state: Option<&Value>) -> bool {
+    let toolbar = &payload["toolbar"];
+    for node in [toolbar_state, Some(payload), Some(toolbar)].into_iter().flatten() {
+        if let Some(b) = node.get("isLiked").and_then(Value::as_bool) {
+            return b;
+        }
+        for key in ["likeState", "likeStatus"] {
+            if let Some(s) = node.get(key).and_then(Value::as_str) {
+                let s = s.to_ascii_uppercase();
+                return s == "LIKE" || s == "LIKED" || s.ends_with("_LIKED");
+            }
+        }
+    }
+    false
+}
+
 /// Builds a [`Comment`] from a `commentEntityPayload`.
-pub fn comment_from_payload(payload: &Value, reply_count: Option<u64>, reply_token: Option<String>) -> Comment {
+/// `toolbar_state` is the comment's
+/// `engagementToolbarStateEntityPayload` (viewer's like state),
+/// when the response carried one.
+pub fn comment_from_payload(payload: &Value, toolbar_state: Option<&Value>, reply_count: Option<u64>, reply_token: Option<String>) -> Comment {
     let props = &payload["properties"];
     let author = &payload["author"];
     let toolbar = &payload["toolbar"];
@@ -44,11 +86,15 @@ pub fn comment_from_payload(payload: &Value, reply_count: Option<u64>, reply_tok
         .filter(|u| !u.is_empty())
         .map(|u| vec![Thumbnail { url: crate::youtube::parse::absolute_url(u), width: 88, height: 88 }])
         .unwrap_or_default();
+    let is_liked = payload_is_liked(payload, toolbar_state);
+    // The count matching the viewer's state first: a liked comment
+    // shows `likeCountLiked`, not the not-liked count.
+    let (first, second) = if is_liked { ("likeCountLiked", "likeCountNotliked") } else { ("likeCountNotliked", "likeCountLiked") };
     let like_count = toolbar
-        .get("likeCountNotliked")
+        .get(first)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .or_else(|| toolbar.get("likeCountLiked").and_then(Value::as_str))
+        .or_else(|| toolbar.get(second).and_then(Value::as_str))
         .unwrap_or("")
         .to_owned();
     let reply_count_text = toolbar.get("replyCount").and_then(Value::as_str);
@@ -59,6 +105,7 @@ pub fn comment_from_payload(payload: &Value, reply_count: Option<u64>, reply_tok
         author_thumbnails: avatar,
         text: props.pointer("/content/content").and_then(Value::as_str).unwrap_or_default().to_owned(),
         like_count,
+        is_liked,
         published_time: props.get("publishedTime").and_then(Value::as_str).unwrap_or_default().to_owned(),
         is_pinned: false,
         is_owner: author.get("isCreator").and_then(Value::as_bool).unwrap_or(false),
@@ -70,7 +117,10 @@ pub fn comment_from_payload(payload: &Value, reply_count: Option<u64>, reply_tok
 
 /// Builds a [`Comment`] from an older `commentRenderer`.
 fn comment_from_renderer(r: &Value) -> Comment {
-    let thumbnails = crate::youtube::parse::thumbnails(&r["authorThumbnail"]);
+    let mut thumbnails = crate::youtube::parse::thumbnails(&r["authorThumbnail"]);
+    if thumbnails.is_empty() {
+        thumbnails = crate::youtube::parse::avatar_node_thumbnails(&r["authorThumbnail"]);
+    }
     Comment {
         id: r.get("commentId").and_then(Value::as_str).unwrap_or_default().to_owned(),
         author: crate::youtube::parse::runs_text(&r["authorText"]),
@@ -78,6 +128,13 @@ fn comment_from_renderer(r: &Value) -> Comment {
         author_thumbnails: thumbnails,
         text: crate::youtube::parse::runs_text(&r["contentText"]),
         like_count: r.get("voteCount").map(crate::youtube::parse::runs_text).unwrap_or_default(),
+        // Legacy shape: the like toggle's `isToggled`, or a plain
+        // `isLiked` / `voteStatus: "LIKE"` on some clients.
+        is_liked: r.get("isLiked").and_then(Value::as_bool).unwrap_or_else(|| {
+            r.pointer("/actionButtons/commentActionButtonsRenderer/likeButton/toggleButtonRenderer/isToggled")
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| r.get("voteStatus").and_then(Value::as_str) == Some("LIKE"))
+        }),
         published_time: crate::youtube::parse::runs_text(&r["publishedTimeText"]),
         is_pinned: r.get("pinnedCommentBadge").is_some(),
         is_owner: r.get("authorIsChannelOwner").and_then(Value::as_bool).unwrap_or(false),
@@ -132,6 +189,12 @@ fn thread_items(resp: &Value) -> Vec<Value> {
 /// Parses a comments response (initial or continuation).
 pub fn parse_comments(resp: &Value) -> CommentsPage {
     let payloads = payloads_by_id(resp);
+    let toolbar_states = toolbar_states_by_key(resp);
+    let state_for = |vm: &Value| {
+        vm.get("toolbarStateKey")
+            .and_then(Value::as_str)
+            .and_then(|key| toolbar_states.get(key))
+    };
     let items = thread_items(resp);
     let mut page = CommentsPage::default();
     for item in &items {
@@ -168,7 +231,7 @@ pub fn parse_comments(resp: &Value) -> CommentsPage {
         let Some(vm) = thread.pointer("/commentViewModel/commentViewModel") else { continue };
         let id = vm.get("commentId").and_then(Value::as_str).unwrap_or_default();
         let Some(payload) = payloads.get(id) else { continue };
-        let mut c = comment_from_payload(payload, None, reply_token(thread));
+        let mut c = comment_from_payload(payload, state_for(vm), None, reply_token(thread));
         c.is_pinned = thread.get("isPinned").and_then(Value::as_bool).unwrap_or(false);
         // Inline replies already in the thread.
         if let Some(contents) = thread.pointer("/replies/commentRepliesRenderer/contents").and_then(Value::as_array) {
@@ -176,7 +239,7 @@ pub fn parse_comments(resp: &Value) -> CommentsPage {
                 if let Some(rvm) = rc.pointer("/commentViewModel/commentViewModel") {
                     if let Some(rid) = rvm.get("commentId").and_then(Value::as_str) {
                         if let Some(rp) = payloads.get(rid) {
-                            c.replies.push(comment_from_payload(rp, None, None));
+                            c.replies.push(comment_from_payload(rp, state_for(rvm), None, None));
                         }
                     }
                 }
@@ -235,7 +298,7 @@ pub fn create_comment_request(create_comment_params: &str, text: &str) -> (&'sta
 pub fn parse_created_comment(resp: &Value) -> Option<Comment> {
     let payloads = payloads_by_id(resp);
     if let Some(payload) = payloads.values().next() {
-        let comment = comment_from_payload(payload, Some(0), None);
+        let comment = comment_from_payload(payload, None, Some(0), None);
         if !comment.id.is_empty() || !comment.text.is_empty() {
             return Some(comment);
         }
@@ -325,13 +388,13 @@ mod tests {
             "onResponseReceivedEndpoints": [{"reloadContinuationItemsCommand": {"continuationItems": [
                 {"commentsHeaderRenderer": {"countText": {"runs": [{"text": "1,234 Comments"}]}}},
                 {"commentThreadRenderer": {
-                    "commentViewModel": {"commentViewModel": {"commentId": "c1", "commentKey": "k1"}},
+                    "commentViewModel": {"commentViewModel": {"commentId": "c1", "commentKey": "k1", "toolbarStateKey": "ts1"}},
                     "replies": {"commentRepliesRenderer": {"contents": [
                         {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "REPLY_TOKEN_1"}}}}
                     ]}}
                 }},
                 {"commentThreadRenderer": {
-                    "commentViewModel": {"commentViewModel": {"commentId": "c2", "commentKey": "k2"}},
+                    "commentViewModel": {"commentViewModel": {"commentId": "c2", "commentKey": "k2", "toolbarStateKey": "ts2"}},
                     "isPinned": true
                 }},
                 {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "NEXT_COMMENTS"}}}}
@@ -340,13 +403,15 @@ mod tests {
                 {"payload": {"commentEntityPayload": {
                     "properties": {"commentId": "c1", "content": {"content": "First comment"}, "publishedTime": "7 years ago (edited)"},
                     "author": {"channelId": "UC1", "displayName": "@one", "avatarThumbnailUrl": "https://yt3/a=s88", "isCreator": false},
-                    "toolbar": {"likeCountNotliked": "112K", "replyCount": "798"}
+                    "toolbar": {"likeCountNotliked": "112K", "likeCountLiked": "113K", "replyCount": "798"}
                 }}},
+                {"entityKey": "ts1", "payload": {"engagementToolbarStateEntityPayload": {"likeState": "TOOLBAR_LIKE_STATE_LIKED", "heartState": "TOOLBAR_HEART_STATE_UNHEARTED"}}},
                 {"payload": {"commentEntityPayload": {
                     "properties": {"commentId": "c2", "content": {"content": "Pinned comment"}, "publishedTime": "1 day ago"},
                     "author": {"channelId": "UC2", "displayName": "@two", "avatarThumbnailUrl": "https://yt3/b=s88", "isCreator": true},
-                    "toolbar": {"likeCountLiked": "5"}
-                }}}
+                    "toolbar": {"likeCountNotliked": "5", "likeCountLiked": "6"}
+                }}},
+                {"entityKey": "ts2", "payload": {"engagementToolbarStateEntityPayload": {"likeState": "TOOLBAR_LIKE_STATE_DISLIKED"}}}
             ]}}
         })
     }
@@ -362,7 +427,11 @@ mod tests {
         assert_eq!(c.author_channel_id, "UC1");
         assert_eq!(c.author_thumbnails[0].url, "https://yt3/a=s88");
         assert_eq!(c.text, "First comment");
-        assert_eq!(c.like_count, "112K");
+        // Viewer liked it (toolbar state ts1): is_liked set and the
+        // liked count shown, not the not-liked one.
+        assert!(c.is_liked);
+        assert_eq!(c.like_count, "113K");
+        assert_eq!(serde_json::to_value(c).unwrap()["isLiked"], true);
         assert_eq!(c.published_time, "7 years ago (edited)");
         assert!(!c.is_owner);
         assert!(!c.is_pinned);
@@ -371,6 +440,8 @@ mod tests {
         let p = &page.comments[1];
         assert!(p.is_pinned);
         assert!(p.is_owner);
+        // Disliked is not liked, and shows the not-liked count.
+        assert!(!p.is_liked);
         assert_eq!(p.like_count, "5");
         assert_eq!(page.continuation.as_deref(), Some("NEXT_COMMENTS"));
     }
@@ -380,7 +451,7 @@ mod tests {
         let resp = json!({
             "onResponseReceivedEndpoints": [{"appendContinuationItemsAction": {"continuationItems": [
                 {"commentThreadRenderer": {"commentViewModel": {"commentViewModel": {"commentId": "r1"}}}},
-                {"commentThreadRenderer": {"comment": {"commentRenderer": {"commentId": "old1", "authorText": {"simpleText": "Old"}, "contentText": {"runs": [{"text": "Legacy comment"}]}, "voteCount": {"simpleText": "3"}, "publishedTimeText": {"simpleText": "2 years ago"}}}}}
+                {"commentThreadRenderer": {"comment": {"commentRenderer": {"commentId": "old1", "authorText": {"simpleText": "Old"}, "contentText": {"runs": [{"text": "Legacy comment"}]}, "voteCount": {"simpleText": "3"}, "publishedTimeText": {"simpleText": "2 years ago"}, "actionButtons": {"commentActionButtonsRenderer": {"likeButton": {"toggleButtonRenderer": {"isToggled": true}}}}}}}}
             ]}}],
             "frameworkUpdates": {"entityBatchUpdate": {"mutations": [
                 {"payload": {"commentEntityPayload": {"properties": {"commentId": "r1", "content": {"content": "Reply"}}, "author": {"displayName": "@r"}, "toolbar": {}}}}
@@ -391,6 +462,8 @@ mod tests {
         assert_eq!(page.comments[0].text, "Reply");
         assert_eq!(page.comments[1].text, "Legacy comment");
         assert_eq!(page.comments[1].author, "Old");
+        assert!(page.comments[1].is_liked);
+        assert!(!page.comments[0].is_liked);
     }
 
     #[test]

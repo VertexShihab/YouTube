@@ -117,4 +117,30 @@ test("channel avatars carry the fallback name for broken URLs", () => {
   assert.ok(card.includes('data-ava-name="Afnan The Horror World"'));
   const noThumb = subs.renderChannelChip(channel({ thumbnails: [] }));
   assert.ok(noThumb.includes("yt-initial"), "no URL still renders the initial disc");
+  // Animated avatar: primary src drops static -k-…-rj params,
+  // served URL stays as the fallback.
+  const served = "https://yt3.googleusercontent.com/ytc/abc=s176-c-k-c0x00ffffff-no-rj";
+  const animated = subs.renderChannelCard(channel({
+    thumbnails: [{ url: served, width: 176, height: 176 }],
+  }));
+  assert.ok(animated.includes('src="https://yt3.googleusercontent.com/ytc/abc=s176-c-no"'), animated);
+  assert.ok(animated.includes(`data-ava-fallback="${served}"`));
+});
+
+// --- feed audit 2026-12-27 regressions ---
+test("subscriptions feed dedupes first page and reports feed errors honestly", () => {
+  const v = (id) => ({ id, title: "V " + id, channelName: "C", thumbnails: [] });
+  const html = subs.renderSubscriptionsPage({ channels: [], videos: [v("a"), v("a"), v("b")] });
+  assert.equal((html.match(/data-video-id=/g) || []).length, 2);
+  const err = subs.renderSubscriptionsPage({ channels: [channel()], videos: [], feedError: "boom" });
+  assert.ok(err.includes("Subscription videos could not load"));
+  assert.ok(err.includes('id="yt-subs-feed-retry"'));
+  assert.ok(!err.includes("No subscription videos yet"));
+});
+
+test("channel row avatars are eager for the visible first chips", () => {
+  const many = Array.from({ length: 15 }, (_, i) => channel({ id: "UC" + i, title: "C" + i }));
+  const html = subs.renderChannelRow(many);
+  assert.equal((html.match(/loading="eager"/g) || []).length, 12);
+  assert.equal((html.match(/loading="lazy"/g) || []).length, 3);
 });

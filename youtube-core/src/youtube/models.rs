@@ -80,7 +80,8 @@ pub struct Subtitle {
     pub name: String,
     pub is_default: bool,
     /// "" for a manual track, "asr" for auto-generated captions,
-    /// "asr-translated" for an auto-translated ASR track.
+    /// "asr-translated" for an auto-translated variant (of the ASR
+    /// track, or of the manual track when there is no ASR).
     #[serde(default)]
     pub kind: String,
     #[serde(default)]
@@ -109,6 +110,11 @@ pub struct StreamChoice {
     pub url: String,
     pub audio_url: Option<String>,
     pub label: String,
+    /// Quality height: the short side of the frame (the number in
+    /// the quality label), not the raw frame height. A portrait
+    /// 1080×1920 encode is height 1080 here, so quality caps and
+    /// the auto-quality ladder compare like with like; `width`
+    /// still carries the real frame width.
     pub height: u32,
     pub mime: String,
     /// Unix time (s) the URL expires, when known.
@@ -123,9 +129,26 @@ pub struct StreamChoice {
     /// Video width in px (0 when the response did not say).
     #[serde(default)]
     pub width: u32,
-    /// Declared bitrate in bits/s, when known.
+    /// Declared video bitrate in bits/s, when known. For a
+    /// `dash_pair` this is the video half only; the audio half is
+    /// `audio_bitrate`, and adaptive (auto) quality decisions need
+    /// the sum — at 360p the 128 kbps audio is a fifth of the
+    /// total, so video-only numbers understate the bandwidth a
+    /// rung needs. For `progressive` this is already the total.
     #[serde(default)]
     pub bitrate: Option<u64>,
+    /// Declared audio bitrate in bits/s for a `dash_pair`, when
+    /// known. `None` for progressive/HLS (no separate audio file).
+    #[serde(default)]
+    pub audio_bitrate: Option<u64>,
+    /// HDR encode (VP9 profile 2, or BT.2020/PQ/HLG colour info).
+    /// The backend ranks HDR last at each height, but that intent
+    /// was lost across IPC: the renderer re-sorts same-height
+    /// entries by codec and read HDR VP9 (`vp09.02`) as plain VP9,
+    /// promoting it over the SDR encodes. This flag lets it rank
+    /// HDR last too.
+    #[serde(default)]
+    pub hdr: bool,
     /// File size in bytes (`contentLength`), when known.
     #[serde(default)]
     pub content_length: Option<u64>,
@@ -309,6 +332,10 @@ pub struct Comment {
     pub author_thumbnails: Vec<Thumbnail>,
     pub text: String,
     pub like_count: String,
+    /// The signed-in viewer liked this comment (toolbar state;
+    /// false signed out / when YouTube did not say).
+    #[serde(default)]
+    pub is_liked: bool,
     pub published_time: String,
     pub is_pinned: bool,
     pub is_owner: bool,

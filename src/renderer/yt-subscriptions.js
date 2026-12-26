@@ -9,10 +9,11 @@
 
 import { escapeHtml, bestThumbnail, saveLocalSubscriptions, listLocalSubscriptions, isIncognito } from "./yt-state.js";
 import { readDiskCache, SUBSCRIPTIONS_DISK_KEY } from "./yt-cache.js";
-import { renderVideoCard, wireHoverPreview, applyDeArrow, offlineBannerHtml } from "./yt-home.js";
+import { renderVideoCard, wireHoverPreview, applyDeArrow, offlineBannerHtml, dedupeById, feedRouteCurrent, sentinelNear, MAX_CHAIN_PAGES } from "./yt-home.js";
+export { sentinelNear, MAX_CHAIN_PAGES };
 import {
   emptyState, errorState, wireStateActions, isOfflineError,
-  paintPage, openMenu, confirmModal, toast, initialDisc,
+  paintPage, openMenu, confirmModal, toast, initialDisc, profilePhotoUrl,
 } from "./yt-shell.js";
 import { icon } from "./icons.js";
 
@@ -93,9 +94,12 @@ export function describeChannelMenu(channel) {
   return items;
 }
 
-function channelAvatar(channel, cls) {
+function channelAvatar(channel, cls, eager = false) {
   const url = bestThumbnail(channel.thumbnails, 160);
-  if (url) return `<img class="${cls}" src="${escapeHtml(url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-ava-name="${escapeHtml(channel.title || "?")}" />`;
+  // Primary src keeps the picture as uploaded (animated GIF
+  // stays animated); the served URL is the one fallback.
+  const src = url ? profilePhotoUrl(url) : "";
+  if (url) return `<img class="${cls}" src="${escapeHtml(src)}" alt="" loading="${eager ? "eager" : "lazy"}" decoding="async" referrerpolicy="no-referrer"${src !== url ? ` data-ava-fallback="${escapeHtml(url)}"` : ""} data-ava-name="${escapeHtml(channel.title || "?")}" />`;
   return initialDisc(channel.title || "?", `${cls} yt-initial`);
 }
 
@@ -106,6 +110,15 @@ export function wireAvatarFallback(root) {
   root?.querySelectorAll?.("img[data-ava-name]:not([data-ava-wired])").forEach((img) => {
     img.dataset.avaWired = "1";
     const swap = () => {
+      // Animation-preserving primary failed: the served URL once,
+      // then the disc.
+      const fallback = img.dataset.avaFallback;
+      if (fallback && img.getAttribute("src") !== fallback) {
+        delete img.dataset.avaFallback;
+        img.addEventListener("error", swap, { once: true });
+        img.src = fallback;
+        return;
+      }
       const holder = document.createElement("span");
       holder.innerHTML = initialDisc(img.dataset.avaName || "?", `${img.className.replace(/\bimg-fade\b|\bloaded\b|\bimg-broken\b/g, "").trim()} yt-initial`);
       img.replaceWith(holder.firstElementChild);
@@ -122,12 +135,12 @@ function bellBadge(channel) {
 }
 
 /** One channel in the top row: avatar + name, 3-dot menu. */
-export function renderChannelChip(channel) {
+export function renderChannelChip(channel, opts = {}) {
   const c = normalizeChannel(channel);
   return (
     `<div class="yt-sub-chip" data-channel-id="${escapeHtml(c.id)}">` +
     `<a class="yt-sub-chip-link" href="#/channel/${escapeHtml(c.id)}" title="${escapeHtml(c.title)}">` +
-    `<span class="yt-sub-chip-ava-wrap">${channelAvatar(c, "yt-sub-chip-ava")}${bellBadge(c)}</span>` +
+    `<span class="yt-sub-chip-ava-wrap">${channelAvatar(c, "yt-sub-chip-ava", !!opts.eager)}${bellBadge(c)}</span>` +
     `<span class="yt-sub-chip-name">${escapeHtml(c.title)}</span></a>` +
     `<button type="button" class="yt-sub-menu-btn" data-channel-menu="${escapeHtml(c.id)}" aria-label="More actions for ${escapeHtml(c.title)}" aria-haspopup="menu">${icon("more", 16)}</button>` +
     `</div>`
@@ -144,7 +157,7 @@ export function renderChannelRow(channels) {
     `<a class="yt-sub-see-all" href="#/subscriptions/channels">See all</a></div>` +
     `<div class="yt-sub-row-wrap">` +
     `<button type="button" class="yt-sub-row-nav" data-row-nav="prev" aria-label="Scroll channels back">${icon("chevronLeft", 18)}</button>` +
-    `<div class="yt-sub-row">${list.map(renderChannelChip).join("")}` +
+    `<div class="yt-sub-row">${list.map((c, i) => renderChannelChip(c, { eager: i < 12 })).join("")}` +
     `<a class="yt-sub-chip yt-sub-chip-all" href="#/subscriptions/channels"><span class="yt-sub-chip-ava yt-sub-chip-all-ava">${icon("users", 22)}</span><span class="yt-sub-chip-name">See all</span></a>` +
     `</div>` +
     `<button type="button" class="yt-sub-row-nav" data-row-nav="next" aria-label="Scroll channels forward">${icon("chevronRight", 18)}</button>` +
@@ -160,32 +173,40 @@ function videoCard(video, eager) {
 }
 
 /** The subscriptions page: channel row, then the videos feed. */
-export function renderSubscriptionsPage({ channels = [], videos = [], continuation = null } = {}) {
-  const list = Array.isArray(videos) ? videos : [];
+export function renderSubscriptionsPage({ channels = [], videos = [], continuation = null, feedError = "" } = {}) {
+  const list = dedupeById(videos);
   return (
     `<div class="yt-page yt-subscriptions">` +
     `<h1 class="yt-page-title">Subscriptions</h1>` +
     renderChannelRow(channels) +
     (list.length
       ? `<div class="yt-grid" data-subs-videos>${list.map((v, i) => videoCard(v, i < 4)).join("")}</div>`
-      : emptyState({
-          iconName: "users",
-          title: "No subscription videos yet",
-          sub: "Latest videos from channels you subscribe to will show up here.",
-        })) +
+      : feedError
+        ? emptyState({
+            iconName: "users",
+            title: "Subscription videos could not load",
+            sub: feedError,
+            actionLabel: "Try again",
+            actionId: "yt-subs-feed-retry",
+          })
+        : emptyState({
+            iconName: "users",
+            title: "No subscription videos yet",
+            sub: "Latest videos from channels you subscribe to will show up here.",
+          })) +
     (continuation ? `<div class="yt-subs-sentinel" data-subs-sentinel><span class="spinner"></span></div>` : "") +
     `</div>`
   );
 }
 
 /** One channel card on the See-all page (grid and list share it). */
-export function renderChannelCard(channel) {
+export function renderChannelCard(channel, opts = {}) {
   const c = normalizeChannel(channel);
   const meta = [c.handle, c.subscribers].filter(Boolean).join(" · ");
   return (
     `<div class="yt-sub-card" data-channel-id="${escapeHtml(c.id)}">` +
     `<a class="yt-sub-card-link" href="#/channel/${escapeHtml(c.id)}">` +
-    channelAvatar(c, "yt-sub-card-ava") +
+    channelAvatar(c, "yt-sub-card-ava", !!opts.eager) +
     `<span class="yt-sub-card-text"><span class="yt-sub-card-name">${escapeHtml(c.title)}</span>` +
     (meta ? `<span class="yt-sub-card-meta">${escapeHtml(meta)}</span>` : "") +
     (c.notificationLevel
@@ -210,7 +231,7 @@ export function renderAllChannelsPage(channels, { view = "grid", continuation = 
     `<button type="button" data-channel-view="list" class="${view === "list" ? "on" : ""}" aria-label="List view" title="List">${icon("listView", 17)}</button>` +
     `</div></div>` +
     (list.length
-      ? `<div class="yt-sub-cards ${view === "list" ? "list" : "grid"}" data-channel-cards>${list.map(renderChannelCard).join("")}</div>`
+      ? `<div class="yt-sub-cards ${view === "list" ? "list" : "grid"}" data-channel-cards>${list.map((c, i) => renderChannelCard(c, { eager: i < 12 })).join("")}</div>`
       : emptyState({ iconName: "users", title: "No subscriptions yet", sub: "Channels you subscribe to will show up here." })) +
     (continuation ? `<div class="yt-subs-sentinel" data-channels-sentinel><span class="spinner"></span></div>` : "") +
     `</div>`
@@ -347,7 +368,12 @@ function wireChannelMenus(root, state) {
       state.channels = state.channels.filter((c) => c.id !== channel.id);
       root.querySelectorAll(`[data-channel-id="${CSS.escape(channel.id)}"]`).forEach((el) => el.remove());
       const count = root.querySelector("[data-channel-count]");
-      if (count) count.textContent = String(state.channels.length);
+      if (count) {
+        const cards = root.querySelectorAll(".yt-sub-card");
+        count.textContent = String(cards.length
+          ? [...cards].filter((c) => !c.hidden).length
+          : state.channels.length);
+      }
       saveLocalSubscriptions(state.channels.map((c) => ({ id: c.id, title: c.title, handle: c.handle, thumbnails: c.thumbnails })));
       toast(`Unsubscribed from ${channel.title}`);
       state.onRemoved?.(channel);
@@ -362,7 +388,9 @@ function repaintChannel(root, channel) {
     const isCard = el.classList.contains("yt-sub-card");
     const fresh = document.createElement("div");
     fresh.innerHTML = isCard ? renderChannelCard(channel) : renderChannelChip(channel);
-    el.replaceWith(fresh.firstElementChild);
+    const next = fresh.firstElementChild;
+    if (el.hidden) next.hidden = true; // a filter hid it; keep it hidden
+    el.replaceWith(next);
   });
 }
 
@@ -413,7 +441,7 @@ export async function mountSubscriptionsPage(root, deps = {}) {
   const cachedPainted = paintCached(false);
   if (!cachedPainted) root.innerHTML = skeletonSubscriptionsPage();
   const [channelsResult, feedResult] = await Promise.allSettled([loadChannels(api), loadFeed(api)]);
-  if (destroyed) return cleanup;
+  if (destroyed || !feedRouteCurrent("subscriptions")) return cleanup;
   if (feedResult.status === "rejected" && channelsResult.status === "rejected") {
     const e = feedResult.reason;
     if (notSignedIn(e)) signInGate(root, deps);
@@ -433,7 +461,14 @@ export async function mountSubscriptionsPage(root, deps = {}) {
     saveLocalSubscriptions(channels.map((c) => ({ id: c.id, title: c.title, handle: c.handle, thumbnails: c.thumbnails })));
   }
 
-  root.innerHTML = renderSubscriptionsPage({ channels, videos, continuation });
+  const feedError = feedResult.status === "rejected" && !videos.length && !cachedPainted
+    ? (notSignedIn(feedResult.reason) ? "" : feedResult.reason?.message || "Check your connection and try again.")
+    : "";
+  if (channelsResult.status === "rejected" && feedResult.status === "fulfilled") {
+    toast("Channel list could not refresh");
+  }
+  root.innerHTML = renderSubscriptionsPage({ channels, videos, continuation, feedError });
+  root.querySelector("#yt-subs-feed-retry")?.addEventListener("click", () => mountSubscriptionsPage(root, deps));
   // A cache-first repaint is not a page enter: no 320ms jump.
   if (cachedPainted && root.firstElementChild) root.firstElementChild.dataset.pageEntered = "1";
   paintPage(root);
@@ -458,38 +493,46 @@ export async function mountSubscriptionsPage(root, deps = {}) {
   // shown; dedupe by id, and stop on an empty/repeated token.
   const sentinel = root.querySelector("[data-subs-sentinel]");
   if (sentinel && continuation) {
-    const seen = new Set(videos.map((v) => v.id));
+    const seen = new Set(dedupeById(videos).map((v) => v.id));
     let loading = false;
-    observer = new IntersectionObserver(async (entries) => {
-      if (!entries.some((entry) => entry.isIntersecting) || loading || destroyed) return;
+    const loadChain = async () => {
+      if (loading || destroyed) return;
       loading = true;
       try {
-        const used = continuation;
-        const page = await loadFeed(api, continuation);
-        const fresh = (page.videos || []).filter((v) => v?.id && !seen.has(v.id) && seen.add(v.id));
-        continuation = page.continuation && page.continuation !== used && (page.videos || []).length
-          ? page.continuation : null;
-        const grid = root.querySelector("[data-subs-videos]");
-        if (fresh.length) grid?.insertAdjacentHTML("beforeend", fresh.map((v) => videoCard(v, false)).join(""));
-        paintPage(root);
-        wireAvatarFallback(root);
-        wireHoverPreview(root, { api, onSave: deps.onSave });
-        applyDeArrow(root);
-        if (!continuation) {
-          sentinel.remove();
-          observer?.disconnect();
+        for (let chain = 0; chain < MAX_CHAIN_PAGES && continuation && !destroyed; chain++) {
+          const used = continuation;
+          const page = await loadFeed(api, used);
+          if (destroyed || !sentinel.isConnected) return;
+          const fresh = (page.videos || []).filter((v) => v?.id && !seen.has(v.id) && seen.add(v.id));
+          continuation = page.continuation && page.continuation !== used && (page.videos || []).length
+            ? page.continuation : null;
+          const grid = root.querySelector("[data-subs-videos]");
+          if (fresh.length) grid?.insertAdjacentHTML("beforeend", fresh.map((v) => videoCard(v, false)).join(""));
+          paintPage(root);
+          wireAvatarFallback(root);
+          wireHoverPreview(root, { api, onSave: deps.onSave });
+          applyDeArrow(root);
+          if (!continuation) {
+            sentinel.remove();
+            observer?.disconnect();
+            break;
+          }
+          if (!sentinelNear(root, sentinel)) break;
         }
       } catch {
+        if (!sentinel.isConnected) return;
         sentinel.innerHTML = `<button type="button" class="yt-more">Load more</button>`;
         sentinel.querySelector("button")?.addEventListener("click", () => {
           sentinel.innerHTML = `<span class="spinner"></span>`;
           loading = false;
-          observer?.unobserve(sentinel);
-          observer?.observe(sentinel);
+          loadChain();
         }, { once: true });
       } finally {
         loading = false;
       }
+    };
+    observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadChain();
     }, { root: root.closest?.("#view") || null, rootMargin: "900px 0px" });
     observer.observe(sentinel);
   }
@@ -524,7 +567,7 @@ export async function mountAllChannels(root, deps = {}) {
     channels = page.channels;
     continuation = page.continuation;
   } catch (e) {
-    if (destroyed) return cleanup;
+    if (destroyed || !feedRouteCurrent("subscriptions", "channels")) return cleanup;
     if (notSignedIn(e)) signInGate(root, deps);
     else if (cachedPainted) {
       toast("Channels could not refresh");
@@ -536,7 +579,7 @@ export async function mountAllChannels(root, deps = {}) {
     }
     return cleanup;
   }
-  if (destroyed) return cleanup;
+  if (destroyed || !feedRouteCurrent("subscriptions", "channels")) return cleanup;
 
   root.innerHTML = renderAllChannelsPage(channels, { view, continuation });
   if (cachedPainted && root.firstElementChild) root.firstElementChild.dataset.pageEntered = "1";
@@ -572,34 +615,44 @@ export async function mountAllChannels(root, deps = {}) {
   const sentinel = root.querySelector("[data-channels-sentinel]");
   if (sentinel && continuation && typeof api.subscribedChannels === "function") {
     let loading = false;
-    observer = new IntersectionObserver(async (entries) => {
-      if (!entries.some((entry) => entry.isIntersecting) || loading || destroyed) return;
+    const loadChain = async () => {
+      if (loading || destroyed) return;
       loading = true;
       try {
-        const page = await api.subscribedChannels(continuation);
-        continuation = page?.continuation || null;
-        const added = dedupeAppendChannels(state.channels, page?.channels || []);
-        state.channels = [...state.channels, ...added];
-        cardsEl?.insertAdjacentHTML("beforeend", added.map(renderChannelCard).join(""));
-        paintPage(root);
-        wireAvatarFallback(root);
-        wireChannelMenus(root, state);
-        applyFilter();
-        if (!continuation) {
-          sentinel.remove();
-          observer?.disconnect();
+        for (let chain = 0; chain < MAX_CHAIN_PAGES && continuation && !destroyed; chain++) {
+          const used = continuation;
+          const page = await api.subscribedChannels(used);
+          if (destroyed || !sentinel.isConnected) return;
+          const added = dedupeAppendChannels(state.channels, page?.channels || []);
+          state.channels = [...state.channels, ...added];
+          continuation = page?.continuation && page.continuation !== used && (page?.channels || []).length
+            ? page.continuation : null;
+          cardsEl?.insertAdjacentHTML("beforeend", added.map((c) => renderChannelCard(c)).join(""));
+          paintPage(root);
+          wireAvatarFallback(root);
+          wireChannelMenus(root, state);
+          applyFilter();
+          if (!continuation) {
+            sentinel.remove();
+            observer?.disconnect();
+            break;
+          }
+          if (!sentinelNear(root, sentinel)) break;
         }
       } catch {
+        if (!sentinel.isConnected) return;
         sentinel.innerHTML = `<button type="button" class="yt-more">Load more</button>`;
         sentinel.querySelector("button")?.addEventListener("click", () => {
           sentinel.innerHTML = `<span class="spinner"></span>`;
           loading = false;
-          observer?.unobserve(sentinel);
-          observer?.observe(sentinel);
+          loadChain();
         }, { once: true });
       } finally {
         loading = false;
       }
+    };
+    observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadChain();
     }, { root: root.closest?.("#view") || null, rootMargin: "900px 0px" });
     observer.observe(sentinel);
   }

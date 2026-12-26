@@ -147,8 +147,45 @@ fn is_count_label(s: &str) -> bool {
 /// view models put it in a button `title`; classic renderers in
 /// `toggledText`/`defaultText`; accessibility labels carry the full
 /// number ("…along with 342,000 other people") as a last resort.
+/// Compact label for a raw count number (342000 -> "342K",
+/// 1200000 -> "1.2M"), matching the labels YouTube itself serves.
+fn compact_count(n: u64) -> String {
+    for (unit, suffix) in [(1_000_000_000u64, "B"), (1_000_000, "M"), (1_000, "K")] {
+        if n >= unit {
+            let v = n as f64 / unit as f64;
+            let text = if v >= 100.0 {
+                format!("{v:.0}")
+            } else {
+                format!("{v:.1}").trim_end_matches(".0").to_owned()
+            };
+            // 999,950 rounds to "1000K"; say "1M" instead.
+            if text == "1000" {
+                return match suffix {
+                    "K" => "1M".to_owned(),
+                    "M" => "1B".to_owned(),
+                    _ => format!("{text}{suffix}"),
+                };
+            }
+            return format!("{text}{suffix}");
+        }
+    }
+    n.to_string()
+}
+
 fn count_in(subtree: &Value) -> String {
-    for key in ["title", "toggledText", "defaultText", "text"] {
+    // Raw numeric counts first: a classic likeButtonRenderer may
+    // carry only `likeCount: 342000` with no text label at all,
+    // which the label search below cannot see.
+    for key in ["likeCount", "commentCount"] {
+        let mut nodes = Vec::new();
+        collect_key(subtree, key, &mut nodes);
+        for node in nodes {
+            if let Some(n) = node.as_u64().or_else(|| node.as_str().and_then(|s| s.trim().parse().ok())) {
+                return compact_count(n);
+            }
+        }
+    }
+    for key in ["likeCountText", "title", "toggledText", "defaultText", "text"] {
         let mut nodes = Vec::new();
         collect_key(subtree, key, &mut nodes);
         for node in nodes {
@@ -171,6 +208,10 @@ fn count_in(subtree: &Value) -> String {
     collect_key(subtree, "label", &mut labels);
     for node in labels {
         if let Some(s) = node.as_str() {
+            // A dislike label's number is not the like count.
+            if s.to_lowercase().contains("dislike") {
+                continue;
+            }
             for word in s.split(|c: char| !(c.is_ascii_digit() || c == ',' || c == '.')) {
                 if word.contains(',') && is_count_label(word) {
                     return word.to_owned();
@@ -331,6 +372,12 @@ pub fn parse_reel_item(resp: &Value, fallback_id: &str) -> ShortItem {
             }
             if item.channel_thumbnails.is_empty() {
                 item.channel_thumbnails = parse::thumbnails(&header["channelThumbnail"]);
+                if item.channel_thumbnails.is_empty() {
+                    item.channel_thumbnails = parse::avatar_node_thumbnails(&header["channelThumbnail"]);
+                }
+                if item.channel_thumbnails.is_empty() {
+                    item.channel_thumbnails = parse::deep_channel_thumbnails(header, 0);
+                }
                 if item.channel_thumbnails.is_empty() {
                     item.channel_thumbnails = parse::renderer_thumbnails(header);
                 }
@@ -633,6 +680,18 @@ mod tests {
         assert_eq!(bare.subscribed, None);
         assert_eq!(bare.like_count, "");
         assert_eq!(bare.search_query, "");
+    }
+
+    #[test]
+    fn numeric_like_count_without_label() {
+        // Classic renderer carrying only the raw number.
+        let resp = json!({"overlay": {"reelPlayerOverlayRenderer": {
+            "likeButton": {"likeButtonRenderer": {"likeCount": 342000}}
+        }}});
+        assert_eq!(parse_reel_item(&resp, "s4").like_count, "342K");
+        assert_eq!(compact_count(999), "999");
+        assert_eq!(compact_count(1_200_000), "1.2M");
+        assert_eq!(compact_count(999_950), "1M");
     }
 
     #[test]

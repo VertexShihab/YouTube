@@ -16,6 +16,9 @@
 .account.on { padding: 0; border-color: transparent; }
 .account.on:hover .ac-mini { box-shadow: 0 0 0 1px var(--text); }
 .ac-mini {
+  /* The notch profile picture (animated GIF/JPG/PNG as uploaded):
+     a plain img, never fade-hidden. */
+  opacity: 1;
   width: 30px; height: 30px; border-radius: 50%; object-fit: cover; display: block;
   box-shadow: 0 0 0 1px var(--ov-3);
   transition: box-shadow var(--fast) var(--ease);

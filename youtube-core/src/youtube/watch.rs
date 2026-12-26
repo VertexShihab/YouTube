@@ -67,6 +67,11 @@ pub fn parse_watch_details(resp: &Value, video_id: &str) -> VideoDetails {
                 .to_owned();
             details.channel_name = parse::runs_text(&owner["title"]);
             details.channel_thumbnails = parse::thumbnails_of(owner);
+            if details.channel_thumbnails.is_empty() {
+                // Newer owner shapes carry the avatar as a view
+                // model instead of thumbnail.thumbnails.
+                details.channel_thumbnails = parse::deep_channel_thumbnails(owner, 0);
+            }
             details.subscriber_count = parse::runs_text(&owner["subscriberCountText"]);
             if details.subscriber_count.is_empty() {
                 details.subscriber_count = parse::runs_text(&owner["subscriberCount"]);
@@ -140,8 +145,10 @@ fn like_count_of(v: &Value) -> Option<u64> {
         if let Some(text) = find_key(v, &[key]).and_then(Value::as_str) {
             // Only trust an accessibility string that is about
             // liking; a bare label elsewhere could name anything.
+            // "dislike" contains "like", so a dislike label
+            // reached first must not supply the like count.
             let lower = text.to_lowercase();
-            if lower.contains("like") {
+            if lower.contains("like") && !lower.contains("dislike") {
                 if let Some(n) = parse::parse_count(text) {
                     return Some(n);
                 }

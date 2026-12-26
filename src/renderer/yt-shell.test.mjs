@@ -1,6 +1,7 @@
 // Node tests for yt-shell.js pure helpers (rounds 1-3).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 const shell = await import("./yt-shell.js");
@@ -210,12 +211,62 @@ test("channel avatar cache persists and sized variant rewrites", () => {
   assert.equal(shell.cachedChannelAvatar({ channelId: "UCx" }, store), "");
   shell.resetChannelAvatars();
   assert.equal(shell.cachedChannelAvatar({ channelId: "UC9" }, store), "https://yt3/nine.jpg", "reloads from store");
+  // The sized retry must not re-add the static `-k-…-rj` suffix:
+  // size/crop change, format and animation survive.
   assert.equal(
     shell.avatarSizedVariant("https://yt3.googleusercontent.com/abc=s176-c-k-c0x00ffffff-no-rj"),
-    "https://yt3.googleusercontent.com/abc=s88-c-k-c0x00ffffff-no-rj",
+    "https://yt3.googleusercontent.com/abc=s88-c-no",
+  );
+  assert.equal(
+    shell.avatarSizedVariant("https://yt3.ggpht.com/ytc/abc=s176-c-k-c0x00ffffff-no-rj", 176),
+    "https://yt3.ggpht.com/ytc/abc=s176-c-no",
   );
   assert.equal(shell.avatarSizedVariant("https://yt3/a.jpg"), "");
+  assert.equal(shell.avatarSizedVariant("https://example.com/a.gif=s176-c"), "");
   shell.resetChannelAvatars();
+});
+
+test("profilePhotoUrl preserves GIF/JPG/PNG format and animation", () => {
+  const yt3 = "https://yt3.googleusercontent.com/ytc/AIdro_abc";
+  // YouTube's served form flattens: k kills animation, rj forces
+  // JPEG, c0x00ffffff fills transparency white. All three go;
+  // size/crop/no stay, so the upload is served as-is.
+  assert.equal(
+    shell.profilePhotoUrl(`${yt3}=s176-c-k-c0x00ffffff-no-rj`),
+    `${yt3}=s176-c-no`,
+  );
+  assert.equal(
+    shell.profilePhotoUrl("https://yt3.ggpht.com/ytc/abc=s88-c-k-c0x00ffffff-no-rj"),
+    "https://yt3.ggpht.com/ytc/abc=s88-c-no",
+  );
+  // Already the animated form (Google account photo): untouched,
+  // so no cache-busting rewrite of a working animated GIF URL.
+  const gif = "https://lh3.googleusercontent.com/a/ACg8oc_abc-def=s96-c";
+  assert.equal(shell.profilePhotoUrl(gif), gif);
+  // PNG: rp (forced PNG, no APNG) and the white fill go too.
+  assert.equal(
+    shell.profilePhotoUrl(`${yt3}=s176-c-k-c0x00ffffff-no-rp`),
+    `${yt3}=s176-c-no`,
+  );
+  // Single-frame / MP4 forcing goes; animated-capable rg/rwa stay.
+  assert.equal(shell.profilePhotoUrl(`${yt3}=s176-c-a12-rh`), `${yt3}=s176-c`);
+  assert.equal(shell.profilePhotoUrl(`${yt3}=s176-c-rg`), `${yt3}=s176-c-rg`);
+  assert.equal(shell.profilePhotoUrl(`${yt3}=s176-c-k-rwa`), `${yt3}=s176-c-rwa`);
+  // Query survives; non-Google and param-less URLs pass through.
+  assert.equal(
+    shell.profilePhotoUrl(`${yt3}=s176-c-k-no-rj?x=1`),
+    `${yt3}=s176-c-no?x=1`,
+  );
+  assert.equal(shell.profilePhotoUrl("https://example.com/me.gif"), "https://example.com/me.gif");
+  assert.equal(shell.profilePhotoUrl("https://yt3/me.jpg"), "https://yt3/me.jpg");
+  assert.equal(shell.profilePhotoUrl(""), "");
+  assert.equal(shell.profilePhotoUrl(null), "");
+  // No static-poster machinery in the notch paint: plain img,
+  // same-photo repaint keeps the live node (GIF never restarts).
+  const app = readFileSync(new URL("./yt-app.js", import.meta.url), "utf8");
+  assert.match(app, /profilePhotoUrl\(info\.photo\)/);
+  assert.match(app, /current\.dataset\.photo !== info\.photo/);
+  assert.doesNotMatch(app, /toDataURL|createElement\("canvas"\)/);
 });
 
 test("savePosition keeps channel avatar for continue", () => {
@@ -226,4 +277,69 @@ test("savePosition keeps channel avatar for continue", () => {
     100, store,
   );
   assert.deepEqual(shell.listContinue(store)[0].channelThumbnails, ava);
+});
+
+test("confirmModal resolves on Esc layer close and backdrop, not only buttons", async () => {
+  // Minimal fake #modal-root: openModal only needs innerHTML,
+  // querySelector(".modal-backdrop") and the action buttons.
+  const makeRoot = () => {
+    const handlers = {};
+    const buttons = [0, 1].map((i) => ({
+      dataset: { modalAction: String(i) },
+      addEventListener: (type, fn) => { handlers[`btn${i}`] = fn; },
+      focus: () => {},
+    }));
+    const backdrop = {
+      addEventListener: (type, fn) => { handlers.backdrop = fn; },
+    };
+    return {
+      hidden: true,
+      innerHTML: "",
+      handlers,
+      querySelector: (sel) => (sel === ".modal-backdrop" ? backdrop : buttons[0]),
+      querySelectorAll: () => buttons,
+    };
+  };
+  const root = makeRoot();
+  globalThis.document = { getElementById: (id) => (id === "modal-root" ? root : null) };
+  try {
+    // Esc / Ctrl+W path: the layer stack closes the modal.
+    const escPromise = shell.confirmModal({ title: "Sure?" });
+    assert.equal(shell.layerCount(), 1);
+    assert.equal(shell.closeTopLayer(), true);
+    assert.equal(await escPromise, false);
+    assert.equal(root.hidden, true);
+
+    // Backdrop mousedown.
+    const backdropPromise = shell.confirmModal({ title: "Sure?" });
+    root.handlers.backdrop({ target: { classList: { contains: (c) => c === "modal-backdrop" } } });
+    assert.equal(await backdropPromise, false);
+
+    // Confirm button still resolves true (onClose must not flip it).
+    const confirmPromise = shell.confirmModal({ title: "Sure?" });
+    root.handlers.btn1();
+    assert.equal(await confirmPromise, true);
+
+    // Cancel button resolves false.
+    const cancelPromise = shell.confirmModal({ title: "Sure?" });
+    root.handlers.btn0();
+    assert.equal(await cancelPromise, false);
+    assert.equal(shell.layerCount(), 0);
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+test("gear button is wired early in yt-app, once, with preload", () => {
+  const app = readFileSync(new URL("./yt-app.js", import.meta.url), "utf8");
+  const earlyCall = app.indexOf("\nwireSettingsButton();");
+  assert.ok(earlyCall > 0, "top-level wireSettingsButton() call exists");
+  assert.ok(earlyCall < app.indexOf("function wireShell()"), "wired before wireShell/bootstrap");
+  assert.equal((app.match(/getElementById\("settings-btn"\)\?\.addEventListener\("click"/g) || []).length, 0);
+  assert.match(app, /btn\.dataset\.wired/);
+  assert.match(app, /addEventListener\("pointerdown", preload\)/);
+  // A failed settings import does not poison later clicks.
+  assert.match(app, /settingsLoading = null;\s*\n\s*throw err;/);
+  // Library import: no second toast on the account event here.
+  assert.doesNotMatch(app, /addEventListener\("yt:data-import-account"/);
 });

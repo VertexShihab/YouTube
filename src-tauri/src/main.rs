@@ -1418,7 +1418,7 @@ const PIP_HEIGHT: f64 = 270.0;
 const PIP_PANEL_HEIGHT: f64 = 248.0;
 /// A handoff/report is one episode's state — anything near this size is
 /// not that, and relaying it would only waste the IPC channel.
-const PIP_PAYLOAD_MAX: usize = 256 * 1024;
+const PIP_PAYLOAD_MAX: usize = 2 * 1024 * 1024;
 
 fn pip_payload_ok(payload: &serde_json::Value) -> bool {
     payload.is_object() && payload.to_string().len() <= PIP_PAYLOAD_MAX
@@ -1479,6 +1479,11 @@ async fn pip_open(
     .maximizable(false)
     .minimizable(false)
     .focused(true)
+    // Mirror the main window's additionalBrowserArgs (tauri.conf.json):
+    // both windows share one WebView2 user-data folder, and creating a
+    // second environment with different browser args can fail/hang,
+    // which read as "PiP does not open" from the mini player.
+    .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,LocalNetworkAccessChecks,PrivateNetworkAccessRespectPreflightResults,PrivateNetworkAccessSendPreflights,BlockInsecurePrivateNetworkRequests --autoplay-policy=no-user-gesture-required")
     // Same UA as the main window (tauri.conf.json): the builder-created
     // window does not inherit the config window's userAgent.
     .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
@@ -1502,6 +1507,14 @@ async fn pip_open(
 
     builder.build().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Whether the PiP window currently exists. The main renderer
+/// checks this before asking PiP to return, so a PiP window that
+/// died without a return event cannot wedge pipOut forever.
+#[tauri::command]
+fn pip_is_open(app: AppHandle) -> bool {
+    app.get_webview_window(PIP_LABEL).is_some()
 }
 
 /// The state PiP was opened with. Read, not taken: a PiP reload (or a
@@ -2416,6 +2429,7 @@ fn main() {
             social_cancel,
             open_external,
             pip_open,
+            pip_is_open,
             pip_get_handoff,
             pip_report,
             pip_return,
@@ -2455,6 +2469,8 @@ fn main() {
             yt_commands::yt_download_list,
             yt_commands::yt_download_remove,
             yt_commands::yt_download_cancel,
+            yt_commands::yt_download_pause,
+            yt_commands::yt_download_resume,
             yt_commands::yt_download_reveal,
             yt_commands::yt_data_dir,
             yt_commands::yt_downloads_folder_change,

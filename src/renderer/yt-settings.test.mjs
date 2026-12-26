@@ -102,3 +102,96 @@ test("playback section: media keys + keep screen on toggles, default on", () => 
   assert.ok(labels.includes("playback:Media keys and Windows overlay"));
   assert.ok(labels.includes("playback:Keep screen on while playing"));
 });
+
+test("formatBytes clamps negatives and promotes near-unit values", () => {
+  assert.equal(settings.formatBytes(-500), "0 B");
+  assert.equal(settings.formatBytes(1023.96 * 1024), "1 MB");
+  assert.equal(settings.formatBytes(1023 * 1024), "1023 KB");
+});
+
+test("playback: ambient defaults off, non-standard quality stays selectable", () => {
+  const def = settings.renderPlaybackSection(0, true, {});
+  assert.ok(def.includes('id="yt-setting-ambient" />'));
+  assert.ok(!def.includes('id="yt-setting-ambient" checked'));
+  const custom = settings.renderPlaybackSection(900, true, {});
+  assert.ok(custom.includes('<option value="900" selected>900p</option>'));
+  assert.ok(custom.includes('aria-label="Preferred quality"'));
+});
+
+test("account: channel placeholder when backend marks none selected", () => {
+  const html = settings.renderAccountSection(
+    { signedIn: true, channel: "A" },
+    { name: "A", channels: [
+      { name: "A", handle: "@a", hasChannel: true, selected: false },
+      { name: "", handle: "", hasChannel: false, selected: false },
+    ] }
+  );
+  assert.ok(html.includes('<option value="" selected disabled>Choose channel</option>'));
+  assert.ok(html.includes("Channel (no channel)"));
+  assert.ok(!html.includes("undefined"));
+});
+
+test("storage unavailable is stated, not Calculating forever", () => {
+  const html = settings.renderStorageSection(null, true);
+  assert.ok(html.includes("Unavailable"));
+  assert.ok(!html.includes("Calculating"));
+  assert.ok(settings.renderMyDataSection({ errors: 0, attempts: 0 }, null, true).includes("Unavailable"));
+});
+
+test("about: missing version does not render a blank Version line", () => {
+  const html = settings.renderAboutSection(null, "");
+  assert.ok(!html.includes("Version </em>"));
+  assert.ok(settings.renderAboutSection(null, "1.3.6").includes("Version 1.3.6"));
+});
+
+test("proxy input: pasted URL understood, invalid never persisted shape", () => {
+  assert.deepEqual(
+    settings.parseProxyInput({ enabled: true, type: "socks5", host: "socks5://127.0.0.1:1080/path", port: "" }).proxy,
+    { enabled: true, type: "socks5", host: "127.0.0.1", port: 1080 }
+  );
+  assert.deepEqual(
+    settings.parseProxyInput({ enabled: true, type: "http", host: "user@proxy.example", port: "8080" }).proxy,
+    { enabled: true, type: "http", host: "proxy.example", port: 8080 }
+  );
+  assert.ok(settings.parseProxyInput({ enabled: true, type: "http", host: "127.0.0.1", port: "99999" }).error);
+  assert.ok(settings.parseProxyInput({ enabled: true, type: "http", host: "", port: "8080" }).error);
+  assert.ok(settings.parseProxyInput({ enabled: true, type: "http", host: "bad host", port: "8080" }).error);
+  assert.equal(settings.parseProxyInput({ enabled: false, type: "http", host: "", port: "" }).proxy.enabled, false);
+});
+
+test("shortcuts list the verified player keys", () => {
+  const labels = settings.PLAYER_SHORTCUTS.map(([k]) => k).join(" ");
+  for (const key of ["Space", "M", "C", "F", "I", "N / P"]) assert.ok(labels.includes(key), key);
+  const html = settings.renderShortcutsPage();
+  assert.ok(html.includes("Play or pause"));
+  assert.ok(html.includes("Picture-in-picture"));
+});
+
+test("appearance cards have no nested interactive; search finds Channel", () => {
+  const html = settings.renderAppearancePage();
+  assert.ok(!html.includes('role="button"'));
+  assert.ok(html.includes('aria-label="Apply Deep Ocean"'));
+  assert.ok(html.includes('aria-pressed='));
+  const labels = settings.SETTINGS_INDEX.map((r) => `${r.page}:${r.label}`);
+  assert.ok(labels.includes("account:Channel"));
+});
+
+test("libraryImportToast is one combined message", () => {
+  const counts = { subscriptions: 12, playlists: 3 };
+  assert.equal(
+    settings.libraryImportToast(counts, { subscribed: 10, failedChannelIds: ["UCx", "UCy"] }),
+    "Imported 12 subscriptions, 3 playlists — subscribed on your account: 10, 2 failed",
+  );
+  assert.equal(
+    settings.libraryImportToast(counts, { subscribed: 12, failedChannelIds: [] }),
+    "Imported 12 subscriptions, 3 playlists — subscribed on your account: 12",
+  );
+  assert.equal(
+    settings.libraryImportToast(counts, { skipped: "signed out" }),
+    "Imported 12 subscriptions, 3 playlists",
+  );
+  assert.equal(
+    settings.libraryImportToast(counts, { skipped: "backend unavailable" }),
+    "Imported 12 subscriptions, 3 playlists — subscriptions were not added to your account (backend unavailable)",
+  );
+});

@@ -40,7 +40,7 @@ test("renderWatchHeader shows title, views, channel, buttons", () => {
 test("renderWatchHeader handles empty details", () => {
   const html = watch.renderWatchHeader({});
   assert.ok(!html.includes("undefined"));
-  assert.ok(html.includes('href="#/channel/"'));
+  assert.ok(!html.includes('href="#/channel/"')); // no broken channel link
 });
 
 test("renderWatchDescription escapes and is empty when no description", () => {
@@ -272,6 +272,12 @@ test("comment composer/sort/like payload shapes", () => {
   assert.ok(composer.includes("Add a comment"));
   assert.ok(composer.includes("yt-comment-post"));
   assert.ok(composer.includes("https://i/p.jpg"));
+  // Animated account photo: primary src drops static -k-…-rj
+  // params, served URL stays as the fallback.
+  const served = "https://yt3.googleusercontent.com/ytc/abc=s88-c-k-c0x00ffffff-no-rj";
+  const animated = comments.renderComposer({ name: "Shihab", photo: served });
+  assert.ok(animated.includes('src="https://yt3.googleusercontent.com/ytc/abc=s88-c-no"'), animated);
+  assert.ok(animated.includes(`data-ava-fallback="${served}"`));
   const sort = comments.renderSortToggle("newest");
   assert.ok(sort.includes('data-sort="top"'));
   assert.ok(sort.includes('data-sort="newest"'));
@@ -635,4 +641,126 @@ test("audit-watch play intent: paused fresh mount replays, cancel stops it", asy
   cancel();
   video.paused = true;
   assert.equal(listeners.pause, undefined, "cancel removes the watchdog");
+});
+
+test("mini switch: prev session is passed into loadIntoMini (no _session ReferenceError)", async () => {
+  // Queue order survives when the previous session already holds
+  // the target; otherwise target + its related list.
+  const prev = { queue: [{ id: "a" }, { id: "b" }, { id: "c" }] };
+  assert.deepEqual(
+    watch.miniSwitchQueue(prev, "b", "B", [{ id: "r1" }]).map((v) => v.id),
+    ["a", "b", "c"]);
+  assert.deepEqual(
+    watch.miniSwitchQueue(prev, "x", "X", [{ id: "r1" }]).map((v) => v.id),
+    ["x", "r1"]);
+  assert.deepEqual(watch.miniSwitchQueue(null, "x", "", null), [{ id: "x", title: "" }]);
+  assert.deepEqual(
+    watch.miniSwitchQueue({ queue: "nope" }, "x", "X", []).map((v) => v.id), ["x"]);
+  // Wiring: navigate hands its session to loadIntoMini, which
+  // declares it as a parameter. The bug read `_session` inside
+  // loadIntoMini where only navigate had that parameter, so every
+  // mini switch threw and the catch bounced to the watch hash.
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("./yt-watch.js", import.meta.url), "utf8");
+  assert.ok(!src.includes("_session"), "no navigate-only _session name left");
+  assert.match(src, /const loadIntoMini = async \(id, prevSession, opts = \{\}\)/);
+  assert.match(src, /loadIntoMini\(id, prevSession, opts\)/);
+  assert.match(src, /queue: miniSwitchQueue\(prevSession, id, d\.title, relatedNext\)/);
+});
+
+test("audit-watch description: 90:00 timestamps, paren URLs, in-app shorts/playlist/live", () => {
+  assert.equal(watch.timestampSeconds("90:00"), 5400);
+  assert.equal(watch.timestampSeconds("123:45"), 7425);
+  assert.equal(watch.timestampSeconds("1:02:03"), 3723);
+  assert.equal(watch.timestampSeconds("1:60"), null);
+  const html = watch.linkifyDescription(
+    "at 90:00 see https://example.com/path_(foo) and (https://example.com/a) " +
+    "short https://www.youtube.com/shorts/abc123XYZ_- live https://www.youtube.com/live/abc123XYZ_- " +
+    "list https://www.youtube.com/playlist?list=PL123 watch https://www.youtube.com/watch?v=abc123XYZ_-&list=PL123&t=30");
+  assert.ok(html.includes('data-seek="5400"'));
+  assert.ok(html.includes('href="https://example.com/path_(foo)"'));
+  assert.ok(html.includes('href="https://example.com/a"'));
+  assert.ok(html.includes('href="#/shorts/abc123XYZ_-"'));
+  assert.ok(html.includes('href="#/watch/abc123XYZ_-"'));
+  assert.ok(html.includes('href="#/playlist/PL123"'));
+  assert.ok(html.includes('href="#/watch/abc123XYZ_-?t=30&amp;list=PL123"'));
+});
+
+test("audit-watch seek clamp: past-end mark never fires ended/autoplay", () => {
+  assert.equal(watch.clampSeekTarget(599, 95), 94.75);
+  assert.equal(watch.clampSeekTarget(30, 95), 30);
+  assert.equal(watch.clampSeekTarget(-5, 95), 0);
+  assert.equal(watch.clampSeekTarget(30, 0), 30);
+  assert.equal(watch.clampSeekTarget(30, NaN), 30);
+});
+
+test("audit-watch mergeSessionQueue keeps playlist order around queued items", () => {
+  const playlist = [{ id: "p1" }, { id: "cur" }, { id: "p2" }, { id: "p3" }];
+  const q = { items: [{ id: "q1" }], repeat: "off", shuffle: false };
+  assert.deepEqual(
+    watch.mergeSessionQueue({ id: "cur" }, q, playlist).map((v) => v.id),
+    ["p1", "cur", "q1", "p2", "p3"]);
+  const q2 = { items: [{ id: "cur" }, { id: "q1" }, { id: "p2" }], repeat: "off" };
+  assert.deepEqual(
+    watch.mergeSessionQueue({ id: "cur" }, q2, playlist).map((v) => v.id),
+    ["p1", "cur", "q1", "p2", "p3"]);
+  assert.deepEqual(
+    watch.mergeSessionQueue({ id: "cur" }, null, playlist).map((v) => v.id),
+    ["p1", "cur", "p2", "p3"]);
+});
+
+test("audit-watch comments: author link, text linkify, like count tick", () => {
+  const html = comments.renderComment({
+    id: "c9", author: "@one", authorChannelId: "UC9",
+    text: "see 1:23 and https://example.com/x_(y) <b>no</b>",
+    likeCount: "5", publishedTime: "1 day ago",
+  });
+  assert.ok(html.includes('href="#/channel/UC9"'));
+  assert.ok(html.includes('data-comment-seek="83"'));
+  assert.ok(html.includes('href="https://example.com/x_(y)"'));
+  assert.ok(html.includes("&lt;b&gt;no&lt;/b&gt;"));
+  assert.equal(comments.tickCommentLikeCount("5", 1), "6");
+  assert.equal(comments.tickCommentLikeCount("1,234", 1), "1,235");
+  assert.equal(comments.tickCommentLikeCount("112K", 1), "112K");
+  assert.equal(comments.tickCommentLikeCount("Like", 1), "Like");
+  assert.equal(comments.tickCommentLikeCount("0", -1), "0");
+});
+
+test("wireActions download pill passes the watch subtitle tracks to the modal", () => {
+  const modalRoot = {
+    hidden: true, innerHTML: "",
+    querySelector: () => ({ addEventListener() {}, focus() {} }),
+    querySelectorAll: () => [],
+  };
+  globalThis.document = {
+    createElement: () => ({
+      className: "", style: { setProperty() {} }, appendChild() {}, remove() {},
+      setAttribute() {},
+    }),
+    getElementById: (id) => (id === "modal-root" ? modalRoot : null),
+    querySelectorAll: () => [],
+  };
+  const dlBtn = {
+    listeners: {},
+    classList: { toggle() {}, contains: () => false, add() {}, remove() {} },
+    setAttribute() {},
+    querySelector: () => null,
+    addEventListener(ev, fn) { dlBtn.listeners[ev] = fn; },
+  };
+  const root = { querySelector: (sel) => (sel === "#yt-download" ? dlBtn : null) };
+  watch.wireActions(root, {
+    api: {},
+    details: { title: "Song", channelName: "Chan" },
+    videoId: "v1",
+    streams: [{ kind: "dash_pair", height: 720, audioUrl: "https://x/a" }],
+    subtitles: [
+      { languageCode: "bn", name: "Bengali", kind: "", isAutoGenerated: false },
+      { languageCode: "en", name: "English", kind: "", isAutoGenerated: false },
+    ],
+  });
+  dlBtn.listeners.click();
+  // Real tracks as pills, English preselected, no generic default pill.
+  assert.ok(modalRoot.innerHTML.includes('data-dl-subtitle="bn"'), modalRoot.innerHTML);
+  assert.ok(modalRoot.innerHTML.includes('class="opt-pill on" data-dl-subtitle="en"'));
+  assert.ok(!modalRoot.innerHTML.includes("__default"));
 });

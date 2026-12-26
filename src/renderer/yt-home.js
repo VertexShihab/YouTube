@@ -44,6 +44,53 @@ import { icon } from "./icons.js";
 
 export { heroSlides };
 
+/** First occurrence wins, id-less items kept: backend pages repeat
+    ids within a page and across continuations (feed audit
+    2026-12-27: search/channel/subs/playlist all duplicated). */
+export function dedupeById(list) {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : []).filter((item) => {
+    const id = item?.id;
+    if (!id) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+/** Does `hash` still name page `page` (and `arg`, when given)?
+    Feed mounts await the backend, then paint into the shared
+    #view; without this a slow search/channel/library load paints
+    over whatever route the user moved to meanwhile (only home
+    gets an isCurrent token from yt-app). No hash / non-route hash
+    (direct mounts, tests) counts as current. Pure. */
+export function routeHashMatches(hash, page, arg) {
+  const h = String(hash || "");
+  if (!h.startsWith("#/")) return true;
+  const parts = h.slice(2).split("?")[0].split("/").filter(Boolean);
+  if ((parts[0] || "home") !== page) return false;
+  if (arg === undefined) return true;
+  let actual = parts[1] || "";
+  try { actual = decodeURIComponent(actual); } catch { /* raw */ }
+  return actual === String(arg ?? "");
+}
+/** Is a feed sentinel still within prefetch range of the scroll
+    pane? An all-duplicate page adds no height, so the sentinel
+    stays intersecting and IntersectionObserver never refires —
+    infinite feeds stalled there (audit 2026-12-27). Chain-load
+    while this holds, bounded per crossing. */
+export function sentinelNear(root, sentinel, marginPx = 900) {
+  if (!sentinel?.isConnected) return false;
+  const pane = root?.closest?.("#view") || root?.parentElement;
+  const sr = sentinel.getBoundingClientRect();
+  if (!pane) return sr.top < (typeof innerHeight !== "undefined" ? innerHeight : 0) + marginPx;
+  const pr = pane.getBoundingClientRect();
+  return sr.top < pr.bottom + marginPx && sr.bottom > pr.top - marginPx;
+}
+export function feedRouteCurrent(page, arg) {
+  return routeHashMatches(typeof location !== "undefined" ? location.hash : "", page, arg);
+}
+
 /** Channel avatar image: the backend's own, else the channel's
     cached avatar from another surface (history/continue items
     often carry none while feed cards of the same channel do),
@@ -59,7 +106,7 @@ export function channelAvatar(video, cls = "", { eager = false } = {}) {
   return (
     `<img class="yt-chan-ava ${cls}" src="${escapeHtml(url)}" alt=""` +
     (retry && retry !== url ? ` data-avatar-retry="${escapeHtml(retry)}"` : "") +
-    ` data-avatar-name="${escapeHtml(video?.channelName || "")}"` +
+    ` data-avatar-name="${escapeHtml(video?.channelName || "")}" data-avatar-disc-class="yt-initial ${escapeHtml(cls)}"` +
     ` loading="${eager ? "eager" : "lazy"}" decoding="async" referrerpolicy="no-referrer" />`
   );
 }
@@ -196,8 +243,10 @@ export function wireThumbFallbacks(doc = typeof document !== "undefined" ? docum
         advance(img);
         return;
       }
-      // Channel avatar: one sized-variant retry, then the initial
-      // disc in the same slot. Never a broken img.
+      // Channel avatar: one sized-variant retry, then the served
+      // URL (when the primary src was the animation-preserving
+      // rewrite), then the initial disc in the same slot. Never
+      // a broken img.
       if (img.classList?.contains("yt-chan-ava")) {
         const retry = img.dataset.avatarRetry;
         if (retry) {
@@ -205,8 +254,19 @@ export function wireThumbFallbacks(doc = typeof document !== "undefined" ? docum
           img.src = retry;
           return;
         }
+        const fallback = img.dataset.avaFallback;
+        if (fallback && img.getAttribute("src") !== fallback) {
+          delete img.dataset.avaFallback;
+          img.src = fallback;
+          return;
+        }
         const tmp = doc.createElement("div");
-        tmp.innerHTML = initialDisc(img.dataset.avatarName || "");
+        // Keep the slot's size class (row avatar, channel header
+        // 88px disc…): a bare .yt-initial shrank the header disc.
+        tmp.innerHTML = initialDisc(
+          img.dataset.avatarName || "",
+          img.dataset.avatarDiscClass || "yt-initial"
+        );
         const disc = tmp.firstElementChild;
         if (disc) {
           disc.classList.add("loaded");
@@ -270,10 +330,9 @@ export function renderVideoCard(video, opts = {}) {
   const thumb = bestThumbnail(v.thumbnails, 720) || v.thumb || "";
   const live = isLiveVideo(v);
   const dur = live ? "LIVE" : v.durationSecs ? formatDuration(v.durationSecs) : "";
-  const views = formatViews(v.viewCount);
   const meta =
     opts.meta ??
-    [views ? `${views} views` : "", v.publishedTime || ""].filter(Boolean).join(" · ");
+    [viewsLabel(v), v.publishedTime || ""].filter(Boolean).join(" · ");
   const href = opts.href || `#/watch/${escapeHtml(v.id)}`;
   const progress = opts.progress ?? v.resumeProgress ?? 0;
   const bar =
@@ -347,7 +406,7 @@ export function isShortsShelf(shelf) {
  *  eager so it is decoded before it scrolls into view. */
 export function renderShelf(shelf, index = 0, opts = {}) {
   const s = shelf || {};
-  const videos = Array.isArray(s.videos) ? s.videos : [];
+  const videos = dedupeById(s.videos);
   if (videos.length === 0) return "";
   if (isShortsShelf(s)) {
     return (
@@ -558,7 +617,9 @@ export function renderContinueShelf(entries) {
   const norm = list.map((e) =>
     e.video ? e : { video: { id: e.id, title: e.title, channelId: e.channelId || "", channelName: e.channelName, channelThumbnails: Array.isArray(e.channelThumbnails) ? e.channelThumbnails : [], thumbnails: e.thumb ? [{ url: e.thumb, width: 480, height: 270 }] : [], durationSecs: e.durationSecs }, progress: e.progress || 0, t: Math.floor(e.t || 0) }
   );
+  const seenContinue = new Set();
   const cards = norm
+    .filter((e) => e.video?.id && !seenContinue.has(e.video.id) && seenContinue.add(e.video.id))
     .slice(0, CONTINUE_ROW_MAX)
     .map((e) =>
       renderVideoCard(e.video, {
@@ -680,8 +741,7 @@ export function renderHero(slides) {
 
 export function renderHeroInfo(video) {
   const v = video || {};
-  const views = formatViews(v.viewCount);
-  const meta = [v.channelName || "", views ? `${views} views` : "", v.publishedTime || ""]
+  const meta = [v.channelName || "", viewsLabel(v), v.publishedTime || ""]
     .filter(Boolean)
     .join(" · ");
   const dur = v.durationSecs ? formatDuration(v.durationSecs) : "";

@@ -1024,10 +1024,15 @@ function loadStageHide() {
 function updateSkipPill() {
   const segs = P.session?.sponsorSegments || [];
   const t = P.video.currentTime || 0;
-  const seg = segs.find((s) => t >= s.start && t < s.end);
+  // Overlapping segments: offer the furthest manual end, and never
+  // hide behind an enabled segment the engine is about to skip.
+  const covering = segs.filter((s) => t >= s.start && t < s.end);
+  const seg = covering
+    .filter((s) => !state.sponsorBlock || !segmentEnabled(s, P.mutedCats))
+    .reduce((a, s) => (!a || s.end > a.end ? s : a), null);
   // Auto-skip is the engine's job; the pill is the manual way through
   // a segment whose category is muted or SponsorBlock is off.
-  const manual = seg && (!state.sponsorBlock || !segmentEnabled(seg, P.mutedCats));
+  const manual = seg;
   if (!manual) { P.skipBtn.hidden = true; return; }
   P.skipLabel.textContent = `Skip ${seg.category}`;
   P.skipBtn.dataset.to = String(seg.end);
@@ -1817,6 +1822,37 @@ function toggleMiniUpNext() {
 
 /* ------------------------------ PiP ------------------------------ */
 
+/** PiP handoff must stay under the Rust relay cap. VP9+AV1+H.264
+ *  ladders, auto-translate subtitle variants and a long queue can
+ *  push the JSON past it, and pip_open then rejects with the mini
+ *  toast hidden — the click looked dead on PC (v1.3.6). Trim the
+ *  optional bulk (queue tail, storyboard, heatmap, chapters)
+ *  before giving up; streams/subtitles are never trimmed. Pure. */
+export function slimPipPayload(payload, capBytes = 240 * 1024) {
+  const size = (v) => { try { return JSON.stringify(v)?.length || 0; } catch { return Infinity; } };
+  const out = { ...payload };
+  if (Array.isArray(out.queue) && out.queue.length > 40) out.queue = out.queue.slice(0, 40);
+  if (size(out) <= capBytes) return out;
+  out.storyboard = null;
+  if (size(out) <= capBytes) return out;
+  out.heatmap = null;
+  if (size(out) <= capBytes) return out;
+  out.chapters = [];
+  while (Array.isArray(out.queue) && out.queue.length > 1 && size(out) > capBytes) {
+    out.queue = out.queue.slice(0, Math.max(1, Math.floor(out.queue.length / 2)));
+  }
+  return out;
+}
+/** Reject if `promise` has not settled in `ms`. A hung pip_open
+ *  (WebView2 window creation deadlock) must not wedge
+ *  _pipOpening forever — every later PiP click was a no-op. Pure. */
+export function withTimeout(promise, ms, label = "operation") {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 function pipPayload() {
   const p = P, s = p.session;
   return {
@@ -1864,8 +1900,16 @@ async function togglePip() {
   const p = build();
   if (!p.session || p._pipOpening) return;
   if (p.pipOut) {
-    requestPipReturn("mini");
-    return;
+    // pipOut can go stale if the PiP window died without a return
+    // event; then asking it to return does nothing and PiP can
+    // never reopen. Verify the window exists first.
+    let alive = true;
+    try { alive = await withTimeout(window.desktop.pipIsOpen(), 3000, "PiP check"); }
+    catch { alive = true; }
+    if (alive) { requestPipReturn("mini"); return; }
+    p.pipOut = false;
+    p.root.classList.remove("pip-out");
+    syncSurface();
   }
   await openPip(null);
 }
@@ -1876,18 +1920,21 @@ async function openPip(autoFrom) {
   const p = build();
   if (!p.session || p.pipOut || p._pipOpening) return false;
   const fromMini = p.mini;
-  const payload = pipPayload();
+  const payload = slimPipPayload(pipPayload());
   p._pipOpening = true;
   try {
-    await window.desktop.pipOpen(payload);
-  } catch {
-    p._pipOpening = false;
+    await withTimeout(window.desktop.pipOpen(payload), 10000, "Picture-in-picture");
+  } catch (err) {
     // No native PiP fallback: WebView2 labels it with the app origin
     // (tauri.localhost) instead of YouTube. Own PiP window or toast.
-    toast("Picture-in-picture is unavailable here", 3200);
+    // The reason rides in the toast: a silent failure here read as
+    // "PiP button does nothing" on PC.
+    const why = err?.message ? `: ${String(err.message).slice(0, 80)}` : "";
+    toast(`Picture-in-picture is unavailable here${why}`, 4200);
     return false;
+  } finally {
+    p._pipOpening = false;
   }
-  p._pipOpening = false;
   p._pipReturnTo = fromMini ? "mini" : "watch";
   p._pipReturnRequested = false;
   p._autoPipFrom = autoFrom || null;

@@ -123,6 +123,8 @@
       probeReport: fail,
       downloadStart: fail,
       downloadList: fail,
+      downloadPause: fail,
+      downloadResume: fail,
       downloadRemove: fail,
       downloadCancel: fail,
       downloadReveal: fail,
@@ -942,16 +944,39 @@
     probeReport: function () {
       return invoke("yt_probe_report", {});
     },
-    downloadStart: function (videoId, maxHeight) {
-      return invoke("yt_download_start", { videoId: videoId, maxHeight: maxHeight || null })
-        .then(function (result) {
-          invalidatePrefixes(["downloads"]);
-          return result;
-        });
+    // opts: { audioOnly, subtitleLang } from the download modal.
+    // subtitleLang null = backend default track, "" = no subtitles,
+    // otherwise that language. Omitted opts keep the old behaviour.
+    downloadStart: function (videoId, maxHeight, opts) {
+      opts = opts || {};
+      return invoke("yt_download_start", {
+        videoId: videoId,
+        maxHeight: maxHeight || null,
+        audioOnly: !!opts.audioOnly,
+        subtitleLang: opts.subtitleLang === undefined ? null : opts.subtitleLang,
+      }).then(function (result) {
+        invalidatePrefixes(["downloads"]);
+        return result;
+      });
     },
     // Live progress state: deliberately not cached.
     downloadList: function () {
       return invoke("yt_download_list", {});
+    },
+    // Pause holds the saved partials; resume continues a parked
+    // (paused / failed / interrupted) download from them. Both
+    // resolve whether a matching download was found.
+    downloadPause: function (id) {
+      return invoke("yt_download_pause", { id: id }).then(function (result) {
+        invalidatePrefixes(["downloads"]);
+        return result;
+      });
+    },
+    downloadResume: function (id) {
+      return invoke("yt_download_resume", { id: id }).then(function (result) {
+        invalidatePrefixes(["downloads"]);
+        return result;
+      });
     },
     downloadRemove: function (id) {
       return invoke("yt_download_remove", { id: id }).then(function (result) {

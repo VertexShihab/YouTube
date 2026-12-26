@@ -14,8 +14,8 @@ const data = await import("./yt-data.js");
 test("progressMeta and progressPct are honest about unknown totals", () => {
   assert.equal(dl.progressPct({ done: 50, total: 200 }), 25);
   assert.equal(dl.progressPct({ done: 50, total: 0 }), 0);
-  assert.match(dl.progressMeta({ done: 0, total: 0 }), /Downloading/);
-  assert.match(dl.progressMeta({ done: 1048576, total: 2097152 }), /50%/);
+  assert.match(dl.progressMeta({ done: 0, total: 0, state: "downloading" }), /Starting/);
+  assert.match(dl.progressMeta({ done: 1048576, total: 2097152, state: "downloading", speedBps: 1048576 }), /50%.*1\.00 MB\/s.*1s left/);
 });
 
 test("groupCompleted groups by channel with byte totals", () => {
@@ -42,35 +42,88 @@ test("downloadQualityChoices: downloadable heights best first, no HLS", () => {
   assert.equal(dl.defaultDownloadHeight(choices, 144), 360);
 });
 
-test("size line: unknown stays unknown, known bytes shown once", () => {
+test("size line: contentLength, bitrate estimate, audio-only, unknown", () => {
   assert.match(dl.downloadSizeLine([{ kind: "dash_pair", height: 720 }], 720), /not known/);
   assert.match(
-    dl.downloadSizeLine([{ kind: "dash_pair", height: 720, bytes: 10485760 }], 720),
-    /10\.0 MB/
+    dl.downloadSizeLine([{ kind: "dash_pair", height: 720, contentLength: 10485760 }], 720),
+    /10\.0 MB for the video, plus the audio/
   );
+  // 8 Mbit/s for 100 s = 100 MB.
+  assert.equal(dl.streamSizeEstimate({ bitrate: 8000000 }, 100), 100000000);
+  assert.match(
+    dl.downloadSizeLine([{ kind: "progressive", height: 360, bitrate: 8000000 }], 360, { durationSecs: 100 }),
+    /audio included/
+  );
+  assert.match(dl.downloadSizeLine([], 720, { audioOnly: true }), /Audio only/);
 });
 
-test("renderDownloadsPage: active card with Cancel, grouped completed with Play/Delete", () => {
+test("progressMeta per state: queued/paused/error/interrupted + speed/eta", () => {
+  assert.equal(dl.formatSpeed(512 * 1024), "512 KB/s");
+  assert.equal(dl.formatSpeed(5.2 * 1024 * 1024), "5.20 MB/s");
+  assert.equal(dl.formatEta({ done: 0, total: 200, speedBps: 100 }), "2s left");
+  assert.match(dl.progressMeta({ state: "queued", done: 1048576, total: 0 }, 2), /Waiting · #2 in line/);
+  assert.match(dl.progressMeta({ state: "paused", done: 50, total: 100, quality: 720 }), /Paused · 50%.*720p/);
+  assert.match(dl.progressMeta({ state: "error", done: 50, total: 100, error: "network: boom https://x/y?sig=1" }), /Failed — boom/);
+  assert.match(dl.progressMeta({ state: "interrupted", done: 50, total: 100 }), /Interrupted · 50%/);
+});
+
+test("renderDownloadsPage: AniFam cards, parked resume, grouped completed", () => {
   const html = dl.renderDownloadsPage(
-    [{ id: "v1", title: "Saved <One>", channel: "Chan", durationSecs: 90, bytes: 1048576, audioPath: "/x.m4a", complete: true }],
-    [{ id: "v2", title: "Busy", channel: "Chan", done: 50, total: 100 }]
+    [
+      { id: "v1", title: "Saved <One>", channel: "Chan", durationSecs: 90, bytes: 1048576, audioPath: "/x.m4a", complete: true, quality: 720, subtitlePath: "/x.sub.vtt", subtitleLang: "en" },
+      { id: "v3", title: "Parked", channel: "Chan", bytes: 25, totalBytes: 100, complete: false, state: "paused", quality: 1080 },
+      { id: "v4", title: "Song", channel: "Chan", bytes: 10, complete: true, audioOnly: true },
+    ],
+    [
+      { id: "v2", title: "Busy", channel: "Chan", done: 50, total: 100, state: "downloading", speedBps: 1048576 },
+      { id: "v5", title: "Waiting one", channel: "Chan", done: 0, total: 0, state: "queued", queuePos: 1 },
+    ]
   );
-  assert.ok(html.includes("Downloading"));
+  assert.ok(html.includes("yt-download-pause"), "downloading/queued can pause");
+  assert.ok(html.includes("yt-download-resume"), "parked can resume");
   assert.ok(html.includes("yt-download-cancel"));
-  assert.ok(!html.includes("Pause"));
+  assert.ok(html.includes("Pause all") && html.includes("Resume all") && html.includes("Cancel all"));
+  assert.ok(html.includes("#1 in line"));
+  assert.ok(html.includes("Paused · 25%"));
   assert.ok(html.includes('href="#/downloads/play/v1"'));
-  assert.ok(html.includes("yt-download-remove"));
+  assert.ok(!html.includes('href="#/downloads/play/v3"'), "parked has no Play");
+  assert.ok(html.includes("Audio only"));
+  assert.ok(html.includes("Subtitles en"));
   assert.ok(html.includes("Saved &lt;One&gt;"));
   assert.ok(html.includes("Open folder"));
+  assert.ok(html.includes("2 saved"), "only complete counted as saved");
 });
 
-test("active registry: register, progress, done", () => {
+test("active registry: queue/pause/error park, cancel drops, bar monotonic", () => {
   dl.clearActiveDownloads();
-  dl.registerActiveDownload({ id: "x1", title: "T", channel: "C" });
-  dl.noteDownloadProgress({ videoId: "x1", done: 10, total: 40 });
-  assert.equal(dl.listActiveDownloads()[0].done, 10);
-  dl.noteDownloadDone({ id: "x1" });
+  dl.registerActiveDownload({ id: "x1", title: "T", channel: "C", quality: 720 });
+  assert.equal(dl.listActiveDownloads()[0].state, "queued");
+  dl.noteDownloadProgress({ videoId: "x1", done: 90, total: 100, state: "downloading", speedBps: 1000 });
+  // Audio size joins the total: percent must not run backwards.
+  dl.noteDownloadProgress({ videoId: "x1", done: 95, total: 200, state: "downloading", speedBps: 1000 });
+  assert.equal(dl.listActiveDownloads()[0].pct, 90);
+  dl.noteDownloadProgress({ videoId: "x1", done: 95, total: 200, state: "paused" });
+  assert.equal(dl.listActiveDownloads()[0].state, "paused");
+  assert.equal(dl.listActiveDownloads()[0].speedBps, 0);
+  dl.noteDownloadError({ videoId: "x1", error: "network: down" });
+  assert.equal(dl.listActiveDownloads()[0].state, "error", "failure parks, never vanishes");
+  dl.noteDownloadError({ videoId: "x1", error: "cancelled", cancelled: true });
   assert.equal(dl.listActiveDownloads().length, 0);
+  dl.registerActiveDownload({ id: "x2", title: "T2" });
+  dl.noteDownloadDone({ id: "x2" });
+  assert.equal(dl.listActiveDownloads().length, 0);
+});
+
+test("entryToProgress + groupCompleted skip incomplete", () => {
+  const p = dl.entryToProgress({ id: "a", title: "A", bytes: 25, totalBytes: 100, state: "error", error: "x", quality: 480 });
+  assert.equal(p.state, "error");
+  assert.equal(p.pct, 25);
+  assert.equal(dl.entryToProgress({ id: "b", state: "weird" }).state, "interrupted");
+  const groups = dl.groupCompleted([
+    { id: "a", channel: "C", bytes: 1, complete: false },
+    { id: "b", channel: "C", bytes: 2, complete: true },
+  ]);
+  assert.equal(groups[0].items.length, 1);
 });
 
 function fakeStore(seed = {}) {
@@ -118,4 +171,93 @@ test("parseBackup rejects foreign and newer files", () => {
     () => data.parseBackup({ format: data.BACKUP_FORMAT, version: 1, settings: {} }),
     /no settings/
   );
+});
+
+test("backup: version must be a real integer, missing prefs carried", () => {
+  for (const version of [undefined, 0, -1, "x", 1.5]) {
+    assert.throws(
+      () => data.parseBackup({ format: data.BACKUP_FORMAT, version, settings: { "youtube.theme": "dark" } }),
+      /not a YouTube backup/,
+      `version ${version}`
+    );
+  }
+  const store = fakeStore({
+    "yt.shorts-muted": "1",
+    "yt.subs-channels-view": "list",
+    "yt.subtitle-delay-ms": "250",
+    "yt.bandwidth": "999",
+  });
+  const backup = data.buildBackup(store);
+  assert.equal(backup.settings["yt.shorts-muted"], "1");
+  assert.equal(backup.settings["yt.subs-channels-view"], "list");
+  assert.equal(backup.settings["yt.subtitle-delay-ms"], "250");
+  assert.ok(!("yt.bandwidth" in backup.settings), "measured cache is not a preference");
+});
+
+test("backup: apply counts only real writes, oversized named as omitted", () => {
+  const parsed = data.parseBackup({
+    format: data.BACKUP_FORMAT, version: 1,
+    settings: { "youtube.theme": "dark" },
+  });
+  assert.throws(() => data.applyBackup(parsed, null), /nothing was imported/);
+  const broken = { getItem: () => null, setItem: () => { throw new Error("quota"); }, removeItem: () => {} };
+  assert.throws(() => data.applyBackup(parsed, broken), /nothing was imported/);
+  const store = fakeStore({ "youtube.theme": "x".repeat(300000), "yt.max-height": "720" });
+  const backup = data.buildBackup(store);
+  assert.deepEqual(backup.omitted, ["youtube.theme"]);
+  assert.equal(backup.settings["yt.max-height"], "720");
+});
+
+test("pause/resume/cancel/start-options go through the bridge api", async () => {
+  const calls = [];
+  const api = {
+    downloadPause: async (id) => { calls.push(["pause", id]); return true; },
+    downloadResume: async (id) => { calls.push(["resume", id]); return true; },
+    downloadCancel: async (id) => { calls.push(["cancel", id]); return true; },
+    downloadStart: async (videoId, height, opts) => { calls.push(["start", videoId, height, opts]); return videoId; },
+  };
+  assert.equal(await dl.downloadPause(api, "v1"), true);
+  assert.equal(await dl.downloadResume(api, "v1"), true);
+  assert.equal(await dl.downloadCancel(api, "v1"), true);
+  await dl.downloadStartEx(api, "v1", 720, { audioOnly: true, subtitleLang: "bn" });
+  await dl.downloadStartEx(api, "v2", 0, { subtitleLang: "" }); // "" = no subtitles
+  await dl.downloadStartEx(api, "v3", 360); // defaults: video, backend subtitle pick
+  assert.deepEqual(calls, [
+    ["pause", "v1"],
+    ["resume", "v1"],
+    ["cancel", "v1"],
+    ["start", "v1", 720, { audioOnly: true, subtitleLang: "bn" }],
+    ["start", "v2", 0, { audioOnly: false, subtitleLang: "" }],
+    ["start", "v3", 360, { audioOnly: false, subtitleLang: null }],
+  ]);
+  // An api without the bridge methods: resume reports false so the
+  // caller can fresh-start; the rest fail loudly, never silently.
+  assert.equal(await dl.downloadResume({}, "v1"), false);
+  await assert.rejects(() => dl.downloadPause({}, "v1"), /updated backend/);
+  await assert.rejects(() => dl.downloadCancel({}, "v1"), /unavailable/);
+  await assert.rejects(() => dl.downloadStartEx({}, "v1", 720), /updated backend/);
+});
+
+test("subtitle tracks for the modal: dedupe, no auto-translated, backend default", () => {
+  const tracks = dl.downloadSubtitleTracks([
+    { languageCode: "bn", name: "Bengali", kind: "", isAutoGenerated: false },
+    { languageCode: "en", name: "English (auto-generated)", kind: "asr", isAutoGenerated: true },
+    { languageCode: "en", name: "English", kind: "", isAutoGenerated: false },
+    { languageCode: "hi", name: "Hindi (auto-translated)", kind: "asr-translated", isAutoGenerated: true },
+    { name: "No code", kind: "" },
+  ]);
+  assert.deepEqual(tracks.map((t) => t.languageCode), ["bn", "en"]);
+  assert.equal(tracks[1].name, "English", "manual beats ASR for the same language");
+  // Preselect mirrors the backend: English manual first, even when
+  // another track is listed first.
+  assert.equal(dl.defaultSubtitleLang(tracks), "en");
+  assert.equal(dl.defaultSubtitleLang([
+    { languageCode: "bn", name: "Bengali", isAutoGenerated: false },
+    { languageCode: "hi", name: "Hindi", isAutoGenerated: false, isDefault: true },
+  ]), "hi");
+  assert.equal(dl.defaultSubtitleLang([
+    { languageCode: "bn", name: "Bengali (auto)", isAutoGenerated: true },
+  ]), "bn");
+  assert.equal(dl.defaultSubtitleLang([]), "");
+  assert.deepEqual(dl.downloadSubtitleTracks(undefined), []);
 });

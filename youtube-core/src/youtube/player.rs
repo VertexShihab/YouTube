@@ -114,7 +114,14 @@ pub fn extract_subtitles(resp: &Value) -> Vec<Subtitle> {
     let mut asr: Vec<Subtitle> = Vec::new();
     for t in &tracks {
         let Some(url) = t.get("baseUrl").and_then(Value::as_str) else { continue };
-        let sep = if url.contains('?') { '&' } else { '?' };
+        // A baseUrl that already names a format keeps it; appending
+        // a second fmt= leaves which one wins to the server.
+        let url = if url.contains("fmt=") {
+            url.to_owned()
+        } else {
+            let sep = if url.contains('?') { '&' } else { '?' };
+            format!("{url}{sep}fmt=vtt")
+        };
         let kind = t.get("kind").and_then(Value::as_str).unwrap_or("").to_owned();
         let auto = kind == "asr";
         let mut name = parse::runs_text(&t["name"]);
@@ -129,26 +136,39 @@ pub fn extract_subtitles(resp: &Value) -> Vec<Subtitle> {
             name = format!("{name} (auto-generated)");
         }
         let sub = Subtitle {
-            url: format!("{url}{sep}fmt=vtt"),
+            url,
             language_code: lang,
             name,
             is_default: t.get("isDefault").and_then(Value::as_bool).unwrap_or(false),
             kind,
             is_auto_generated: auto,
         };
-        if auto { asr.push(sub) } else { manual.push(sub) }
+        // One entry per (language, kind): some responses repeat a
+        // track, and the menu would list it twice.
+        let bucket = if auto { &mut asr } else { &mut manual };
+        if !bucket.iter().any(|s| s.language_code == sub.language_code) {
+            bucket.push(sub);
+        }
     }
-    let mut out = manual;
-    // Auto-translated variants hang off the ASR track.
+    // Auto-translated variants hang off the ASR track when there
+    // is one, else off the manual track (youtube.com offers
+    // auto-translate for manual captions too; without this a
+    // manual-only video got no translated variants at all).
     let mut translated: Vec<Subtitle> = Vec::new();
-    if let Some(source) = asr.first() {
+    if let Some(source) = asr.first().or_else(|| manual.first()) {
         if let Some(langs) = renderer
             .and_then(|r| r.get("translationLanguages"))
             .and_then(Value::as_array)
         {
             for l in langs {
                 let Some(code) = l.get("languageCode").and_then(Value::as_str) else { continue };
-                if code == source.language_code {
+                if code == source.language_code
+                    || manual.iter().any(|s| s.language_code == code)
+                    || asr.iter().any(|s| s.language_code == code)
+                    || translated.iter().any(|s: &Subtitle| s.language_code == code)
+                {
+                    // A real track in that language already exists;
+                    // a translated duplicate only clutters the menu.
                     continue;
                 }
                 let mut name = parse::runs_text(&l["languageName"]);
@@ -167,6 +187,7 @@ pub fn extract_subtitles(resp: &Value) -> Vec<Subtitle> {
             }
         }
     }
+    let mut out = manual;
     out.extend(asr);
     out.extend(translated);
     out
@@ -189,6 +210,15 @@ pub fn merge_subtitles(existing: Vec<Subtitle>, extra: Vec<Subtitle>) -> Vec<Sub
             out.push(sub);
         }
     }
+    // A translated variant of a language that also has a real
+    // (manual/ASR) track is a duplicate menu entry, whichever
+    // client each half came from.
+    let real_langs: Vec<String> = out
+        .iter()
+        .filter(|s| s.kind != "asr-translated")
+        .map(|s| s.language_code.clone())
+        .collect();
+    out.retain(|s| s.kind != "asr-translated" || !real_langs.contains(&s.language_code));
     out.sort_by_key(rank);
     out
 }
@@ -208,7 +238,10 @@ async fn supplement_captions(
     if info.subtitles.iter().any(|s| s.kind == "asr") {
         return;
     }
-    if let Ok(resp) = player_raw(client, &WEB, video_id, session).await {
+    // Captions are an extra, never worth holding the first frame
+    // hostage to a slow WEB answer (same cap as the VP9 fetch).
+    let call = player_raw(client, &WEB, video_id, session);
+    if let Ok(Ok(resp)) = tokio::time::timeout(std::time::Duration::from_secs(4), call).await {
         if playability_status(&resp) == "OK" {
             let extra = extract_subtitles(&resp);
             if !extra.is_empty() {
@@ -222,6 +255,9 @@ async fn supplement_captions(
 /// Codec rank of a resolved stream from its mime (VP9 0, H.264 1,
 /// AV1 2, other 3), matching `codec_rank` for raw formats.
 fn stream_codec_rank(s: &StreamChoice) -> u8 {
+    if s.hdr {
+        return 3;
+    }
     let m = s.mime.as_str();
     if m.starts_with("video/webm") && (m.contains("vp9") || m.contains("vp09")) {
         if m.contains("vp9.2") || m.contains("vp09.02") { 3 } else { 0 }
@@ -243,9 +279,13 @@ fn stream_codec_rank(s: &StreamChoice) -> u8 {
 /// re-sorted height desc, codec rank, bitrate desc, with
 /// non-dash entries (HLS/progressive) last.
 pub fn merge_vp9_streams(existing: Vec<StreamChoice>, web: Vec<StreamChoice>) -> Vec<StreamChoice> {
-    let primary_audio = existing.iter()
-        .find(|s| s.kind == "dash_pair")
-        .and_then(|s| s.audio_url.clone());
+    // The primary dash entry whose audio the added entries will
+    // carry: its track identity must travel with the URL, or a
+    // VP9 entry ends up labelled with the WEB track while playing
+    // the primary (possibly dubbed) audio.
+    let primary = existing.iter().find(|s| s.kind == "dash_pair");
+    let primary_audio = primary.and_then(|s| s.audio_url.clone());
+    let primary_track = primary.map(|s| (s.audio_track_id.clone(), s.audio_language.clone(), s.audio_bitrate));
     let mut out = existing;
     for mut s in web {
         if s.kind != "dash_pair" {
@@ -261,6 +301,11 @@ pub fn merge_vp9_streams(existing: Vec<StreamChoice>, web: Vec<StreamChoice>) ->
         }
         if let Some(au) = &primary_audio {
             s.audio_url = Some(au.clone());
+            if let Some((track_id, language, audio_bitrate)) = &primary_track {
+                s.audio_track_id = track_id.clone();
+                s.audio_language = language.clone();
+                s.audio_bitrate = *audio_bitrate;
+            }
         }
         out.push(s);
     }
@@ -296,11 +341,26 @@ async fn fetch_vp9(
         if playability_status(&resp) != "OK" {
             return None;
         }
-        let captions = extract_subtitles(&resp);
+        let mut captions = extract_subtitles(&resp);
         let needs = needs_solve(&resp);
         let web_player: Option<Player> = if needs { solver.player(http, Script::Web).await.ok() } else { None };
         let mut streams = solved_streams_filtered(&resp, web_player.as_ref(), solver, audio_track_id, max_height, true).await;
-        if streams.as_ref().is_none_or(|s| s.iter().all(|x| stream_codec_rank(x) != 0)) && needs {
+        // Retry with the signature timestamp only when the answer
+        // actually carried VP9 formats that failed to solve. A
+        // video with no VP9 encode at all (low-res, some live
+        // replays) otherwise paid a second WEB player call plus
+        // solver work on every resolve for the same empty result.
+        let vp9_offered = resp
+            .pointer("/streamingData/adaptiveFormats")
+            .and_then(Value::as_array)
+            .is_some_and(|formats| {
+                formats.iter().any(|f| {
+                    codec_rank(f) == 0
+                        && (max_height == 0 || quality_height(f) <= max_height)
+                        && (f.get("url").is_some() || f.get("signatureCipher").is_some())
+                })
+            });
+        if vp9_offered && streams.as_ref().is_none_or(|s| s.iter().all(|x| stream_codec_rank(x) != 0)) && needs {
             if let Ok(pl) = solver.player(http, Script::Web).await {
                 let body = json!({
                     "videoId": video_id,
@@ -311,6 +371,12 @@ async fn fetch_vp9(
                 if let Ok(mut second) = client.call(&WEB, "player", body, session).await {
                     strip_ads(&mut second);
                     if playability_status(&second) == "OK" {
+                        let second_captions = extract_subtitles(&second);
+                        if captions.iter().all(|s| s.kind != "asr")
+                            && second_captions.iter().any(|s| s.kind == "asr")
+                        {
+                            captions = second_captions;
+                        }
                         streams = solved_streams_filtered(&second, Some(&pl), solver, audio_track_id, max_height, true).await;
                     }
                 }
@@ -321,20 +387,23 @@ async fn fetch_vp9(
     tokio::time::timeout(std::time::Duration::from_secs(4), work).await.ok().flatten()
 }
 
-fn apply_vp9(info: &mut PlayerInfo, fetched: Option<(Vec<StreamChoice>, Vec<Subtitle>)>) {
-    if info.streams.iter().any(|s| stream_codec_rank(s) == 0) { return; }
-    if let Some((web_streams, captions)) = fetched {
-        info.streams = merge_vp9_streams(std::mem::take(&mut info.streams), web_streams);
-        if !captions.is_empty() {
-            info.subtitles = merge_subtitles(std::mem::take(&mut info.subtitles), captions);
-        }
+/// Applies a parallel VP9 fetch. Returns whether the WEB client
+/// was actually consulted and answered OK — when it was, its
+/// caption list is already merged here, and the caller must not
+/// ask WEB a second time for ASR captions it already said it
+/// does not have.
+fn apply_vp9(info: &mut PlayerInfo, fetched: Option<(Vec<StreamChoice>, Vec<Subtitle>)>) -> bool {
+    let Some((web_streams, captions)) = fetched else { return false };
+    // Captions merge even when the primary ladder already has
+    // VP9: dropping them here sent the caller back to WEB for a
+    // separate caption call.
+    if !captions.is_empty() {
+        info.subtitles = merge_subtitles(std::mem::take(&mut info.subtitles), captions);
     }
-}
-
-async fn supplement_vp9(client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, session: Option<&Session>, info: &mut PlayerInfo, max_height: u32, audio_track_id: Option<&str>) {
-    if info.streams.iter().any(|s| stream_codec_rank(s) == 0) { return; }
-    let fetched = fetch_vp9(client, http, solver, video_id, session, max_height, audio_track_id).await;
-    apply_vp9(info, fetched);
+    if !info.streams.iter().any(|s| stream_codec_rank(s) == 0) {
+        info.streams = merge_vp9_streams(std::mem::take(&mut info.streams), web_streams);
+    }
+    true
 }
 
 /// Whether a format's mime type is H.264 video.
@@ -405,10 +474,24 @@ fn codec_rank(f: &Value) -> u8 {
 /// bitrate is the higher one, exactly as the H.264-only ladder did).
 fn sort_video_ladder(videos: &mut [&Value]) {
     videos.sort_by(|a, b| {
-        b["height"].as_u64().unwrap_or(0).cmp(&a["height"].as_u64().unwrap_or(0))
+        quality_height(b).cmp(&quality_height(a))
             .then_with(|| codec_rank(a).cmp(&codec_rank(b)))
-            .then_with(|| b["bitrate"].as_u64().unwrap_or(0).cmp(&a["bitrate"].as_u64().unwrap_or(0)))
+            .then_with(|| value_u64(&b["bitrate"]).unwrap_or(0).cmp(&value_u64(&a["bitrate"]).unwrap_or(0)))
     });
+}
+
+/// The quality height of a format: the short side of the frame,
+/// which is the number in its quality label. A portrait
+/// 1080×1920 encode is "1080p"; reading the raw frame height
+/// (1920) put it over every 1080p cap, so portrait videos topped
+/// out at their 480p encode and the auto-quality ladder carried
+/// heights (854, 640…) no cap or label matched. Width missing
+/// (some clients) falls back to the raw height.
+fn quality_height(f: &Value) -> u32 {
+    let height = value_u64(&f["height"]).unwrap_or(0);
+    let width = value_u64(&f["width"]).unwrap_or(0);
+    let short = if width > 0 && height > 0 { width.min(height) } else { height };
+    short.min(u32::MAX as u64) as u32
 }
 
 /// Whether a format's mime type is AAC audio.
@@ -623,7 +706,7 @@ fn pick_audio_format<'a>(formats: &'a [Value], track_id: Option<&str>, usable: i
         } else {
             1
         };
-        (preferred, f["bitrate"].as_u64().unwrap_or(0))
+        (preferred, value_u64(&f["bitrate"]).unwrap_or(0))
     };
     let of_track = |f: &Value| match track_id {
         None | Some("default") => f.get("audioTrack").is_none(),
@@ -655,12 +738,13 @@ fn byte_range(v: &Value) -> Option<ByteRange> {
 /// renderer can play it through MSE and switch quality at segment
 /// boundaries. Fields the response does not carry stay empty.
 fn with_format_info(mut s: StreamChoice, f: &Value) -> StreamChoice {
-    s.width = value_u64(&f["width"]).unwrap_or(0) as u32;
+    s.width = value_u64(&f["width"]).unwrap_or(0).min(u32::MAX as u64) as u32;
     s.bitrate = value_u64(&f["bitrate"]).filter(|b| *b > 0);
     s.content_length = value_u64(&f["contentLength"]).filter(|b| *b > 0);
     s.approx_duration_ms = value_u64(&f["approxDurationMs"]).filter(|b| *b > 0);
     s.init_range = byte_range(&f["initRange"]);
     s.index_range = byte_range(&f["indexRange"]);
+    s.hdr = is_hdr(f);
     s
 }
 
@@ -693,6 +777,7 @@ pub fn pick_streams_with_audio(resp: &Value, max_height: u32, audio_track_id: Op
         .or_else(|| default_audio_track(&tracks));
     let audio = pick_audio_format(&formats, wanted.map(|t| t.id.as_str()), |f| f.get("url").and_then(Value::as_str).is_some());
     let audio_url = audio.and_then(|f| f["url"].as_str()).map(str::to_owned);
+    let audio_bitrate = audio.and_then(|f| value_u64(&f["bitrate"])).filter(|b| *b > 0);
     let (audio_track_id_out, audio_language) = match (audio, wanted) {
         (Some(_), Some(t)) if t.id != "default" => (Some(t.id.clone()), Some(t.language_code.clone()).filter(|l| !l.is_empty())),
         _ => (None, None),
@@ -708,7 +793,7 @@ pub fn pick_streams_with_audio(resp: &Value, max_height: u32, audio_track_id: Op
         .iter()
         .filter(|f| is_adaptive_video(f) && f.get("url").and_then(Value::as_str).is_some())
         .filter(|f| {
-            let h = f["height"].as_u64().unwrap_or(0) as u32;
+            let h = quality_height(f);
             h > 0 && h <= max_height
         })
         .collect();
@@ -718,7 +803,7 @@ pub fn pick_streams_with_audio(resp: &Value, max_height: u32, audio_track_id: Op
     // (the HLS choice below has video and audio together).
     if audio_url.is_some() {
         for f in videos {
-            let h = f["height"].as_u64().unwrap_or(0) as u32;
+            let h = quality_height(f);
             let key = (h, codec_rank(f));
             if seen.contains(&key) {
                 continue;
@@ -738,6 +823,7 @@ pub fn pick_streams_with_audio(resp: &Value, max_height: u32, audio_track_id: Op
                 expires_at,
                 audio_track_id: audio_track_id_out.clone(),
                 audio_language: audio_language.clone(),
+                audio_bitrate,
                 ..Default::default()
             }, f));
         }
@@ -745,9 +831,9 @@ pub fn pick_streams_with_audio(resp: &Value, max_height: u32, audio_track_id: Op
     // No adaptive video: fall back to progressive MP4 formats (video+audio together).
     if out.is_empty() {
         let mut prog: Vec<&Value> = progressive.iter().filter(|f| is_progressive_mp4(f) && f.get("url").and_then(Value::as_str).is_some()).collect();
-        prog.sort_by(|a, b| b["height"].as_u64().unwrap_or(0).cmp(&a["height"].as_u64().unwrap_or(0)));
+        prog.sort_by(|a, b| quality_height(b).cmp(&quality_height(a)));
         if let Some(f) = prog.first() {
-            let h = f["height"].as_u64().unwrap_or(0) as u32;
+            let h = quality_height(f);
             out.push(with_format_info(StreamChoice {
                 kind: "progressive".to_owned(),
                 url: f["url"].as_str().unwrap_or_default().to_owned(),
@@ -893,6 +979,12 @@ pub struct StreamCacheKey {
     max_height: u32,
     audio_track_id: String,
     signed_in: bool,
+    /// Whether the resolution carries the VP9/ASR supplement. A
+    /// hover-preview resolution skips that supplement (it plays
+    /// the lowest H.264 mute and shows no captions), and must
+    /// never be served later as a watch resolution at the same
+    /// height cap — it would have no VP9 and no ASR track.
+    supplemented: bool,
 }
 
 impl StreamCacheKey {
@@ -903,6 +995,7 @@ impl StreamCacheKey {
             max_height,
             audio_track_id: audio_track_id.unwrap_or_default().to_owned(),
             signed_in,
+            supplemented: true,
         }
     }
 }
@@ -1030,18 +1123,28 @@ pub async fn resolve_stream(client: &InnertubeClient, http: &reqwest::Client, so
 /// 403/expired-URL recovery path must pass it, or it would be handed
 /// the same dead URLs back.
 pub async fn resolve_stream_with_audio(client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, session: Option<&Session>, max_height: u32, audio_track_id: Option<&str>, refresh: bool) -> Result<PlayerInfo, YtError> {
-    let key = StreamCacheKey::new(client.origin(), video_id, max_height, audio_track_id, session.is_some());
+    resolve_stream_supplemented(client, http, solver, video_id, session, max_height, audio_track_id, refresh, true).await
+}
+
+/// `supplemented: false` is the hover-preview path: no parallel
+/// WEB VP9 fetch and no ASR caption call, neither of which a
+/// muted lowest-height preview can use — every hover was paying
+/// a second player call (plus solver work) and waiting on it in
+/// the join before the preview could start.
+async fn resolve_stream_supplemented(client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, session: Option<&Session>, max_height: u32, audio_track_id: Option<&str>, refresh: bool, supplemented: bool) -> Result<PlayerInfo, YtError> {
+    let mut key = StreamCacheKey::new(client.origin(), video_id, max_height, audio_track_id, session.is_some());
+    key.supplemented = supplemented;
     if refresh {
         stream_cache().invalidate(&key);
     } else if let Some(cached) = stream_cache().get(&key, now_secs()) {
         return Ok(cached);
     }
-    let info = resolve_stream_uncached(client, http, solver, video_id, session, max_height, audio_track_id).await?;
+    let info = resolve_stream_uncached(client, http, solver, video_id, session, max_height, audio_track_id, supplemented).await?;
     stream_cache().put(key, info.clone(), now_secs());
     Ok(info)
 }
 
-async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, session: Option<&Session>, max_height: u32, audio_track_id: Option<&str>) -> Result<PlayerInfo, YtError> {
+async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, session: Option<&Session>, max_height: u32, audio_track_id: Option<&str>, supplemented: bool) -> Result<PlayerInfo, YtError> {
     let mut info = PlayerInfo { video_id: video_id.to_owned(), ..Default::default() };
     // Assigned on every VISIONOS path below that does not return early.
     let mut last_refusal: Option<YtError>;
@@ -1054,9 +1157,15 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
     // visitor yet and is refused with LOGIN_REQUIRED, carrying the visitorData
     // in `responseContext`; the retry with that visitor answers OK.
     // VP9 fetch runs in parallel with VISIONOS: total is max(), not sum.
-    let (mut vos_call, vp9_fetched) = tokio::join!(
+    let (mut vos_call, mut vp9_fetched) = tokio::join!(
         player_raw(client, &VISIONOS, video_id, None),
-        fetch_vp9(client, http, solver, video_id, session, max_height, audio_track_id)
+        async {
+            if supplemented {
+                fetch_vp9(client, http, solver, video_id, session, max_height, audio_track_id).await
+            } else {
+                None
+            }
+        }
     );
     if let Ok(resp) = &vos_call {
         if playability_status(resp) != "OK" && !client.visionos_visitor_data().is_empty() {
@@ -1074,8 +1183,10 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
                 match pick_streams_with_audio(&resp, max_height, audio_track_id) {
                     Ok(streams) => {
                         info.streams = streams;
-                        apply_vp9(&mut info, vp9_fetched);
-                        supplement_captions(client, video_id, session, &mut info).await;
+                        let web_consulted = apply_vp9(&mut info, vp9_fetched.take());
+                        if supplemented && !web_consulted {
+                            supplement_captions(client, video_id, session, &mut info).await;
+                        }
                         return Ok(info);
                     }
                     Err(e) => last_refusal = Some(e),
@@ -1105,8 +1216,14 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
                     if !usable.is_empty() {
                         info.playability_status = status;
                         info.streams = usable;
-                        supplement_vp9(client, http, solver, video_id, session, &mut info, max_height, audio_track_id).await;
-                        supplement_captions(client, video_id, session, &mut info).await;
+                        // Reuse the parallel VP9 fetch: it already
+                        // ran beside VISIONOS, and asking WEB
+                        // again here doubled that call (and its
+                        // solver work) on every ANDROID win.
+                        let web_consulted = apply_vp9(&mut info, vp9_fetched.take());
+                        if supplemented && !web_consulted {
+                            supplement_captions(client, video_id, session, &mut info).await;
+                        }
                         return Ok(info);
                     }
                 }
@@ -1142,8 +1259,12 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
             if info.details.is_none() {
                 info.details = Some(player_details(&resp, video_id));
             }
-            if info.subtitles.is_empty() {
-                info.subtitles = extract_subtitles(&resp);
+            // Merge, not just fill-if-empty: an earlier client may
+            // have left manual-only captions, and this WEB answer
+            // is where the ASR track lives.
+            let web_subs = extract_subtitles(&resp);
+            if !web_subs.is_empty() {
+                info.subtitles = merge_subtitles(std::mem::take(&mut info.subtitles), web_subs);
             }
             note_player_response(&mut info, &resp);
             // Ask for the web script only if some format needs it.
@@ -1191,6 +1312,10 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
             if playability_status(&resp) == "OK" {
                 if info.details.is_none() {
                     info.details = Some(player_details(&resp, video_id));
+                }
+                let tv_subs = extract_subtitles(&resp);
+                if !tv_subs.is_empty() {
+                    info.subtitles = merge_subtitles(std::mem::take(&mut info.subtitles), tv_subs);
                 }
                 note_player_response(&mut info, &resp);
                 if let Some(streams) = solved_streams(&resp, Some(&tv_player), solver, audio_track_id, max_height).await {
@@ -1251,7 +1376,7 @@ pub fn pick_preview(streams: &[StreamChoice]) -> Option<StreamChoice> {
 /// Resolves a muted hover-preview stream for `video_id`: streams capped at
 /// 360p, then [`pick_preview`].
 pub async fn preview_stream(client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, session: Option<&Session>) -> Result<StreamChoice, YtError> {
-    let info = resolve_stream(client, http, solver, video_id, session, 360).await?;
+    let info = resolve_stream_supplemented(client, http, solver, video_id, session, 360, None, false, false).await?;
     pick_preview(&info.streams).ok_or_else(|| YtError::NoPlayableFormat("no preview stream".to_owned()))
 }
 
@@ -1304,7 +1429,7 @@ async fn solved_streams_filtered(resp: &Value, player: Option<&Player>, solver: 
         .iter()
         .filter(|f| is_adaptive_video(f) && (!vp9_only || codec_rank(f) == 0) && (f.get("url").is_some() || f.get("signatureCipher").is_some()))
         .filter(|f| {
-            let h = f["height"].as_u64().unwrap_or(0) as u32;
+            let h = quality_height(f);
             h > 0 && (max_height == 0 || h <= max_height)
         })
         .collect();
@@ -1318,11 +1443,12 @@ async fn solved_streams_filtered(resp: &Value, player: Option<&Player>, solver: 
         Some(t) if t.id != "default" => (Some(t.id.clone()), Some(t.language_code.clone()).filter(|l| !l.is_empty())),
         _ => (None, None),
     };
+    let audio_bitrate = audio.and_then(|f| value_u64(&f["bitrate"])).filter(|b| *b > 0);
     if let Some(a) = audio {
         if let Some(au) = solve_format_url(a, player, solver).await {
             let mut seen: Vec<(u32, u8)> = Vec::new();
             for v in videos {
-                let h = v["height"].as_u64().unwrap_or(0) as u32;
+                let h = quality_height(v);
                 let key = (h, codec_rank(v));
                 if seen.contains(&key) {
                     continue;
@@ -1343,6 +1469,7 @@ async fn solved_streams_filtered(resp: &Value, player: Option<&Player>, solver: 
                         expires_at,
                         audio_track_id: track_out.clone(),
                         audio_language: language_out.clone(),
+                        audio_bitrate,
                         ..Default::default()
                     }, v));
                 }
@@ -1353,12 +1480,12 @@ async fn solved_streams_filtered(resp: &Value, player: Option<&Player>, solver: 
         let mut prog: Vec<&Value> = progressive
             .iter()
             .filter(|f| is_progressive_mp4(f) && (f.get("url").is_some() || f.get("signatureCipher").is_some()))
-            .filter(|f| max_height == 0 || (f["height"].as_u64().unwrap_or(0) as u32) <= max_height)
+            .filter(|f| max_height == 0 || quality_height(f) <= max_height)
             .collect();
-        prog.sort_by(|a, b| b["height"].as_u64().unwrap_or(0).cmp(&a["height"].as_u64().unwrap_or(0)));
+        prog.sort_by(|a, b| quality_height(b).cmp(&quality_height(a)));
         if let Some(f) = prog.first() {
             if let Some(u) = solve_format_url(f, player, solver).await {
-                let h = f["height"].as_u64().unwrap_or(0) as u32;
+                let h = quality_height(f);
                 out.push(with_format_info(StreamChoice {
                     kind: "progressive".to_owned(),
                     url: u,
@@ -1624,6 +1751,10 @@ mod tests {
         let streams = pick_streams(&resp, 1080).unwrap();
         let urls: Vec<&str> = streams.iter().map(|s| s.url.as_str()).collect();
         assert_eq!(urls, vec!["https://x/vp91080", "https://x/hdr1080", "https://x/avc720", "https://x/hdr720"]);
+        // The HDR flag crosses IPC so the renderer's same-height
+        // re-sort cannot promote HDR over SDR again.
+        let hdr: Vec<bool> = streams.iter().map(|s| s.hdr).collect();
+        assert_eq!(hdr, vec![false, true, false, true]);
     }
 
     #[test]
@@ -1666,12 +1797,15 @@ mod tests {
         assert_eq!(subs[1].name, "English (auto-translated)");
         assert!(subs[1].url.contains("&tlang=en"));
         assert_eq!(subs[2].language_code, "bn");
-        // Merge: VISIONOS manual-only + WEB ASR keeps both, manual first.
+        // Merge: VISIONOS manual-only + WEB ASR keeps both, manual
+        // first. The auto-translated English variant drops out:
+        // a real manual English track already exists.
         let manual = extract_subtitles(&visionos_fixture());
         let merged = merge_subtitles(manual, subs);
         assert_eq!(merged[0].kind, "");
         assert_eq!(merged[1].kind, "asr");
-        assert_eq!(merged.len(), 4);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[2].language_code, "bn");
     }
 
     #[test]
@@ -1948,6 +2082,88 @@ mod tests {
         assert_eq!(info.subtitles.len(), 1);
     }
     #[test]
+    fn portrait_quality_height_is_the_short_side() {
+        // Portrait 1080x1920 is "1080p": a 1080 cap must offer it,
+        // and the ladder heights must be the label numbers the
+        // auto-quality caps compare against, not 1920/1280/854.
+        let resp = json!({"streamingData": {"adaptiveFormats": [
+            {"itag": 137, "mimeType": "video/mp4; codecs=\"avc1.640028\"", "url": "https://x/p1080", "width": 1080, "height": 1920, "bitrate": 4000000, "qualityLabel": "1080p"},
+            {"itag": 248, "mimeType": "video/webm; codecs=\"vp9\"", "url": "https://x/pv1080", "width": "1080", "height": "1920", "bitrate": "3000000", "qualityLabel": "1080p"},
+            {"itag": 136, "mimeType": "video/mp4; codecs=\"avc1.4D401F\"", "url": "https://x/p720", "width": 720, "height": 1280, "bitrate": 2000000, "qualityLabel": "720p"},
+            {"itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "url": "https://x/a140", "bitrate": 128000}
+        ]}});
+        let streams = pick_streams(&resp, 1080).unwrap();
+        let heights: Vec<u32> = streams.iter().filter(|s| s.kind == "dash_pair").map(|s| s.height).collect();
+        assert_eq!(heights, vec![1080, 1080, 720]);
+        // VP9 first at 1080 (string width/height/bitrate read too),
+        // real frame width kept, audio bitrate carried separately.
+        assert_eq!(streams[0].url, "https://x/pv1080");
+        assert_eq!(streams[0].width, 1080);
+        assert_eq!(streams[0].bitrate, Some(3_000_000));
+        assert_eq!(streams[0].audio_bitrate, Some(128_000));
+        // A 720 cap excludes the 1080p portrait encode.
+        let capped = pick_streams(&resp, 720).unwrap();
+        assert!(capped.iter().all(|s| s.height <= 720));
+    }
+
+    #[test]
+    fn extract_subtitles_dedupes_and_translates_manual() {
+        // Manual-only video with translation languages: translated
+        // variants hang off the manual track; a language that
+        // already has a real track gets no translated duplicate;
+        // a repeated track and a pre-formatted baseUrl survive.
+        let resp = json!({
+            "captions": {"playerCaptionsTracklistRenderer": {
+                "captionTracks": [
+                    {"baseUrl": "https://www.youtube.com/api/timedtext?v=v&lang=en&fmt=srv3",
+                     "languageCode": "en", "name": {"runs": [{"text": "English"}]}},
+                    {"baseUrl": "https://www.youtube.com/api/timedtext?v=v&lang=en",
+                     "languageCode": "en", "name": {"runs": [{"text": "English again"}]}},
+                    {"baseUrl": "https://www.youtube.com/api/timedtext?v=v&lang=bn",
+                     "languageCode": "bn", "name": {"runs": [{"text": "Bengali"}]}}
+                ],
+                "translationLanguages": [
+                    {"languageCode": "en", "languageName": {"runs": [{"text": "English"}]}},
+                    {"languageCode": "bn", "languageName": {"runs": [{"text": "Bengali"}]}},
+                    {"languageCode": "hi", "languageName": {"runs": [{"text": "Hindi"}]}}
+                ]
+            }}
+        });
+        let subs = extract_subtitles(&resp);
+        let kinds: Vec<(&str, &str)> = subs.iter().map(|s| (s.language_code.as_str(), s.kind.as_str())).collect();
+        assert_eq!(kinds, vec![("en", ""), ("bn", ""), ("hi", "asr-translated")]);
+        assert!(subs[0].url.ends_with("fmt=srv3"), "existing fmt kept, not doubled: {}", subs[0].url);
+        assert!(subs[2].url.contains("&tlang=hi"));
+    }
+
+    #[test]
+    fn apply_vp9_merges_captions_even_when_vp9_present() {
+        let mut info = PlayerInfo {
+            streams: vec![StreamChoice {
+                kind: "dash_pair".into(),
+                url: "https://x/vp9".into(),
+                mime: "video/webm; codecs=\"vp9\"".into(),
+                height: 720,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let captions = vec![Subtitle {
+            url: "https://x/cap".into(),
+            language_code: "en".into(),
+            name: "English (auto-generated)".into(),
+            kind: "asr".into(),
+            is_auto_generated: true,
+            ..Default::default()
+        }];
+        assert!(apply_vp9(&mut info, Some((Vec::new(), captions))));
+        assert_eq!(info.subtitles.len(), 1);
+        assert_eq!(info.subtitles[0].kind, "asr");
+        // No fetch result: WEB was not consulted.
+        assert!(!apply_vp9(&mut info, None));
+    }
+
+    #[test]
     fn merge_vp9_keeps_h264_fallback_and_reuses_primary_audio() {
         let mk = |kind: &str, height: u32, mime: &str, url: &str, audio: Option<&str>| StreamChoice {
             kind: kind.to_owned(),
@@ -1958,23 +2174,34 @@ mod tests {
             label: format!("{height}p"),
             ..Default::default()
         };
-        let primary = vec![
+        let mut primary = vec![
             mk("dash_pair", 1080, "video/mp4; codecs=\"avc1.640028\"", "h264-1080", Some("aac-primary")),
             mk("dash_pair", 720, "video/mp4; codecs=\"avc1.4D401F\"", "h264-720", Some("aac-primary")),
             mk("hls", 0, "application/vnd.apple.mpegurl", "hls", None),
         ];
-        let web = vec![
+        // Primary audio is a Hindi dub; WEB entries are labelled
+        // with the original track. The merged VP9 must follow the
+        // audio it actually carries.
+        primary[0].audio_track_id = Some("hi.5".into());
+        primary[0].audio_language = Some("hi".into());
+        primary[0].audio_bitrate = Some(128_000);
+        let mut web = vec![
             mk("dash_pair", 1440, "video/webm; codecs=\"vp9\"", "vp9-1440", Some("web-audio")),
             mk("dash_pair", 1080, "video/webm; codecs=\"vp9\"", "vp9-1080", Some("web-audio")),
             mk("dash_pair", 720, "video/webm; codecs=\"vp9\"", "vp9-720", Some("web-audio")),
             mk("dash_pair", 720, "video/mp4; codecs=\"avc1.4D401F\"", "web-h264-720", Some("web-audio")),
             mk("dash_pair", 1080, "video/mp4; codecs=\"av01.0.08M.08\"", "av1-1080", Some("web-audio")),
         ];
+        web[1].audio_track_id = Some("en-US.4".into());
+        web[1].audio_language = Some("en-US".into());
         let merged = merge_vp9_streams(primary, web);
         let urls: Vec<&str> = merged.iter().map(|s| s.url.as_str()).collect();
         assert_eq!(urls, vec!["vp9-1440", "vp9-1080", "h264-1080", "av1-1080", "vp9-720", "h264-720", "hls"]);
         // Added VP9 entries carry the primary AAC audio, not WEB audio.
         assert_eq!(merged[1].audio_url.as_deref(), Some("aac-primary"));
+        assert_eq!(merged[1].audio_track_id.as_deref(), Some("hi.5"));
+        assert_eq!(merged[1].audio_language.as_deref(), Some("hi"));
+        assert_eq!(merged[1].audio_bitrate, Some(128_000));
         // No duplicate height+codec, WEB H.264 duplicate dropped.
         assert!(!urls.contains(&"web-h264-720"));
     }

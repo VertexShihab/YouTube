@@ -3,12 +3,12 @@
 // Playlists / About (About only when the backend sent a description),
 // grids in AniFam shapes, Load more wired to the continuation.
 
-import { escapeHtml, bestThumbnail } from "./yt-state.js";
+import { escapeHtml, bestThumbnail, listLocalSubscriptions, saveLocalSubscriptions } from "./yt-state.js";
 import { renderPlaylistCard } from "./yt-search.js";
-import { renderVideoCard, renderShortCard, wireHoverPreview, applyDeArrow } from "./yt-home.js";
+import { renderVideoCard, renderShortCard, wireHoverPreview, applyDeArrow, dedupeById, feedRouteCurrent } from "./yt-home.js";
 import {
   initialDisc,
-  skeletonGridPage,
+  avatarSizedVariant,
   emptyState,
   errorState,
   wireStateActions,
@@ -18,18 +18,21 @@ import {
 } from "./yt-shell.js";
 
 /** The channel header: avatar, name, handle, subscribers, subscribe. */
-export function renderChannelHeader(channel) {
+export function renderChannelHeader(channel, opts = {}) {
   const c = channel || {};
   const avatar = bestThumbnail(c.thumbnails, 176);
+  const retry = avatar ? avatarSizedVariant(avatar, 176) : "";
+  const subscribed = opts.subscribed ??
+    (c.id ? listLocalSubscriptions().some((sub) => sub.id === c.id) : false);
   return (
     `<div class="yt-channel-header">` +
-    `<div class="yt-avatar yt-avatar-lg">` + (avatar ? `<img src="${escapeHtml(avatar)}" alt="" loading="eager" fetchpriority="high" decoding="async" referrerpolicy="no-referrer" />` : initialDisc(c.title, "yt-initial yt-initial-xl")) + `</div>` +
+    `<div class="yt-avatar yt-avatar-lg">` + (avatar ? `<img class="yt-chan-ava" src="${escapeHtml(avatar)}"${retry && retry !== avatar ? ` data-avatar-retry="${escapeHtml(retry)}"` : ""} data-avatar-name="${escapeHtml(c.title || "")}" data-avatar-disc-class="yt-initial yt-initial-xl" alt="" loading="eager" fetchpriority="high" decoding="async" referrerpolicy="no-referrer" />` : initialDisc(c.title, "yt-initial yt-initial-xl")) + `</div>` +
     `<div class="yt-channel-info">` +
     `<h1 class="yt-page-title">${escapeHtml(c.title || "")}</h1>` +
     (c.handle ? `<div class="yt-channel-handle">${escapeHtml(c.handle)}</div>` : "") +
     (c.subscribers ? `<div class="yt-watch-meta">${escapeHtml(c.subscribers)}</div>` : "") +
     `</div>` +
-    `<button type="button" class="yt-btn yt-subscribe" id="yt-channel-subscribe" data-channel-id="${escapeHtml(c.id || "")}">Subscribe</button>` +
+    `<button type="button" class="yt-btn yt-subscribe" id="yt-channel-subscribe" data-channel-id="${escapeHtml(c.id || "")}" data-subscribed="${subscribed ? "1" : ""}" aria-pressed="${subscribed}">${subscribed ? "Subscribed" : "Subscribe"}</button>` +
     `</div>`
   );
 }
@@ -62,17 +65,17 @@ export function renderChannelPage(page, tab) {
       (channel.subscribers ? `<div class="yt-about-row"><span>Subscribers</span><b>${escapeHtml(channel.subscribers)}</b></div>` : "") +
       `</div></div>`;
   } else if (active === "shorts") {
-    const shorts = Array.isArray(p.shorts) ? p.shorts : [];
+    const shorts = dedupeById(p.shorts);
     body = shorts.length
       ? `<div class="yt-shorts-grid">${shorts.map((v, i) => renderShortCard(v, { eager: i < 7 })).join("")}</div>`
       : emptyState({ iconName: "bolt", title: "No shorts", sub: "This channel has not posted any shorts." });
   } else if (active === "playlists") {
-    const lists = Array.isArray(p.playlists) ? p.playlists : [];
+    const lists = dedupeById(p.playlists);
     body = lists.length
       ? `<div class="yt-grid">${lists.map((pl) => renderPlaylistCard(pl)).join("")}</div>`
       : emptyState({ iconName: "listView", title: "No playlists", sub: "This channel has no public playlists." });
   } else {
-    const videos = Array.isArray(p.videos) ? p.videos : [];
+    const videos = dedupeById(p.videos);
     body = videos.length
       ? `<div class="yt-grid">${videos.map((v, i) => renderVideoCard(v, { eager: i < 4 })).join("")}</div>`
       : emptyState({ iconName: "film", title: "No videos", sub: "This channel has not posted any videos." });
@@ -87,21 +90,48 @@ export function renderChannelPage(page, tab) {
   );
 }
 
+/** Channel skeleton at final geometry: 88px avatar header, tab
+    row, 16:9 card grid. The shared skeletonGridPage has no header
+    and its thumb renders 82px tall, so the page jumped ~200px. */
+export function skeletonChannelPage() {
+  const BG = "background:linear-gradient(100deg,rgb(128 128 128/.16) 30%,rgb(128 128 128/.30) 50%,rgb(128 128 128/.16) 70%);background-size:200% 100%";
+  const line = (w, h = 12, mt = 8) => `<div class="sk-line" style="width:${w};height:${h}px;margin-top:${mt}px;${BG}"></div>`;
+  const card = () =>
+    `<div class="yt-card sk" aria-hidden="true">` +
+    `<div class="sk-thumb" style="width:100%;height:auto;aspect-ratio:16/9;border-radius:12px;${BG}"></div>` +
+    `<div style="display:flex;gap:10px;min-height:85px">` +
+    `<div style="width:36px;height:36px;flex:none;border-radius:50%;${BG}"></div>` +
+    `<div style="flex:1;min-width:0">${line("92%", 14, 2)}${line("70%", 14, 7)}${line("45%", 12, 10)}</div></div></div>`;
+  return (
+    `<div class="yt-page yt-channel-page" aria-busy="true">` +
+    `<div class="yt-channel-header"><div class="yt-avatar yt-avatar-lg" style="${BG}"></div>` +
+    `<div class="yt-channel-info">${line("240px", 26, 2)}${line("140px", 13, 10)}${line("110px", 13, 8)}</div></div>` +
+    `<div class="yt-tabs" aria-hidden="true">${line("320px", 18, 4)}</div>` +
+    `<div class="yt-grid">${Array.from({ length: 12 }, card).join("")}</div></div>`
+  );
+}
+
 /** Mounts a channel page. */
 export async function mountChannel(root, channelId, tab, deps = {}) {
   const api = deps.youtube || window.youtube;
   const activeTab = tab || "videos";
-  root.innerHTML = skeletonGridPage("");
+  root.innerHTML = skeletonChannelPage();
   let page;
   try {
     // About is description data from the videos tab response; the
     // backend has no separate about tab, so fetch videos for it.
     page = await api.channel(channelId, activeTab === "about" ? "videos" : activeTab);
   } catch (e) {
+    if (!feedRouteCurrent("channel", channelId)) return;
     root.innerHTML = `<div class="yt-page">${errorState({ message: e?.message || "", offline: isOfflineError(e) })}</div>`;
     wireStateActions(root, { onRetry: () => mountChannel(root, channelId, tab, deps) });
     return;
   }
+  // Moved on while loading (another channel, or another tab of
+  // this one: the tab rides in the query string).
+  const tabParam = typeof location !== "undefined"
+    ? new URLSearchParams(location.hash.split("?")[1] || "").get("tab") || "videos" : activeTab;
+  if (!feedRouteCurrent("channel", channelId) || tabParam !== activeTab) return;
   root.innerHTML = renderChannelPage(page, activeTab);
   paintPage(root);
   wireHoverPreview(root, { api, onSave: deps.onSave });
@@ -109,38 +139,58 @@ export async function mountChannel(root, channelId, tab, deps = {}) {
 
   const sub = root.querySelector("#yt-channel-subscribe");
   sub?.addEventListener("click", async () => {
+    const wasSubscribed = sub.dataset.subscribed === "1";
+    sub.disabled = true;
     try {
-      await api.action({ kind: "subscribe", channelId });
-      sub.textContent = "Subscribed";
-      sub.disabled = true;
-      toast("Subscribed");
+      await api.action({ kind: wasSubscribed ? "unsubscribe" : "subscribe", channelId });
+      sub.dataset.subscribed = wasSubscribed ? "" : "1";
+      sub.setAttribute("aria-pressed", String(!wasSubscribed));
+      sub.textContent = wasSubscribed ? "Subscribe" : "Subscribed";
+      const local = listLocalSubscriptions().filter((c) => c.id !== channelId);
+      if (!wasSubscribed) {
+        const ch = page.channel || {};
+        local.push({ id: channelId, title: ch.title || "", handle: ch.handle || "", thumbnails: ch.thumbnails || [] });
+      }
+      saveLocalSubscriptions(local);
+      toast(wasSubscribed ? "Unsubscribed" : "Subscribed");
     } catch {
-      toast("Sign in to subscribe");
+      toast(wasSubscribed ? "Sign in to unsubscribe" : "Sign in to subscribe");
+    } finally {
+      sub.disabled = false;
     }
   });
 
   let continuation = page.continuation || null;
+  const seen = new Set(
+    [...(page.videos || []), ...(page.shorts || []), ...(page.playlists || [])].map((x) => x.id)
+  );
   const more = root.querySelector("#yt-channel-more");
   more?.addEventListener("click", async () => {
     if (!continuation) return;
+    const used = continuation;
     more.disabled = true;
     more.textContent = "Loading…";
     try {
-      const next = await api.channel(channelId, activeTab, continuation);
+      const next = await api.channel(channelId, activeTab, used);
+      if (!more.isConnected) return;
+      const fresh = (list) =>
+        (list || []).filter((x) => x?.id && !seen.has(x.id) && seen.add(x.id));
       const grid = root.querySelector(".yt-grid, .yt-shorts-grid");
       if (grid) {
         const items =
           activeTab === "playlists"
-            ? (next.playlists || []).map((pl) => renderPlaylistCard(pl)).join("")
+            ? fresh(next.playlists).map((pl) => renderPlaylistCard(pl)).join("")
             : activeTab === "shorts"
-              ? (next.shorts || []).map((v) => renderShortCard(v)).join("")
-              : (next.videos || []).map((v) => renderVideoCard(v)).join("");
+              ? fresh(next.shorts).map((v) => renderShortCard(v)).join("")
+              : fresh(next.videos).map((v) => renderVideoCard(v)).join("");
         grid.insertAdjacentHTML("beforeend", items);
         paintPage(root);
         applyDeArrow(grid);
         wireHoverPreview(grid, { api, onSave: deps.onSave });
       }
-      continuation = next.continuation || null;
+      const rawCount = (next.videos || []).length + (next.shorts || []).length + (next.playlists || []).length;
+      continuation = next.continuation && next.continuation !== used && rawCount
+        ? next.continuation : null;
       if (!continuation) more.remove();
       else {
         more.disabled = false;

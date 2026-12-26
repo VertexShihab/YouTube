@@ -14,7 +14,55 @@
 // backend cannot do yet is said in a toast, never faked.
 
 import { escapeHtml, state } from "./yt-state.js";
+import { profilePhotoUrl } from "./yt-shell.js";
 import { icon } from "./icons.js";
+
+/**
+ * Comment text as safe HTML: URLs link out, timestamps become
+ * seek buttons (deps.onSeek in mountComments), rest escaped.
+ * Same timestamp shapes as the description, 90:00 included.
+ */
+export function linkifyCommentText(text) {
+  const raw = String(text || "");
+  const token = /(https?:\/\/[^\s<>"']+)|(?<![\w:])(?:\d+:[0-5]\d:[0-5]\d|\d+:[0-5]\d)(?![\w:])/g;
+  let out = "";
+  let last = 0;
+  for (const m of raw.matchAll(token)) {
+    out += escapeHtml(raw.slice(last, m.index));
+    const hit = m[0];
+    if (m[1]) {
+      let url = hit.replace(/[.,;:!?]+$/, "");
+      while (url.endsWith(")") &&
+             url.split(")").length > url.split("(").length) {
+        url = url.slice(0, -1).replace(/[.,;:!?]+$/, "");
+      }
+      out += `<a class="yt-cmt-link" href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(url)}</a>`;
+      out += escapeHtml(hit.slice(url.length));
+    } else {
+      const parts = hit.split(":").map(Number);
+      const secs = parts.length === 3
+        ? parts[0] * 3600 + parts[1] * 60 + parts[2]
+        : parts[0] * 60 + parts[1];
+      out += `<button type="button" class="yt-cmt-ts" data-comment-seek="${secs}">${escapeHtml(hit)}</button>`;
+    }
+    last = m.index + hit.length;
+  }
+  out += escapeHtml(raw.slice(last));
+  return out;
+}
+
+/**
+ * Like count after a toggle: plain integer counts tick ("5" ->
+ * "6", "1,234" -> "1,235"); compact counts ("112K") and unknown
+ * counts stay as served, never invented.
+ */
+export function tickCommentLikeCount(text, delta) {
+  const raw = String(text || "").trim();
+  if (!/^[\d,]+$/.test(raw)) return raw;
+  const n = Number(raw.replace(/,/g, ""));
+  if (!Number.isFinite(n)) return raw;
+  return Math.max(0, n + delta).toLocaleString("en-US");
+}
 
 /** One comment in AniFam's comment look (.cmt-item, styles.css). */
 export function renderComment(comment) {
@@ -37,14 +85,17 @@ export function renderComment(comment) {
       ? `<img class="cmt-avatar" src="${escapeHtml(avatar)}" alt="" loading="lazy" />`
       : `<span class="cmt-avatar fallback">${escapeHtml(initial)}</span>`) +
     `<div class="cmt-main">` +
-    `<div class="cmt-head"><strong class="cmt-name">${escapeHtml(c.author || "")}</strong>` +
+    `<div class="cmt-head">` +
+    (c.authorChannelId
+      ? `<a class="cmt-name yt-cmt-author" href="#/channel/${escapeHtml(c.authorChannelId)}"><strong>${escapeHtml(c.author || "")}</strong></a>`
+      : `<strong class="cmt-name">${escapeHtml(c.author || "")}</strong>`) +
     (c.isOwner ? `<span class="cmt-rank">Owner</span>` : "") +
     (c.isPinned ? `<span class="cmt-pin">PINNED</span>` : "") +
     `<span class="cmt-time">${escapeHtml(c.publishedTime || "")}</span></div>` +
-    `<div class="cmt-body">${escapeHtml(c.text || "")}</div>` +
+    `<div class="cmt-body">${linkifyCommentText(c.text || "")}</div>` +
     `<div class="cmt-acts">` +
     (c.id
-      ? `<button type="button" class="cmt-act yt-like-comment${c.isLiked ? " on" : ""}" data-comment-id="${escapeHtml(c.id)}" aria-pressed="${!!c.isLiked}" title="Like comment">${icon("thumbUp", 14)}<span>${escapeHtml(c.likeCount || "Like")}</span></button>`
+      ? `<button type="button" class="cmt-act yt-like-comment${c.isLiked ? " on" : ""}" data-comment-id="${escapeHtml(c.id)}" aria-pressed="${!!c.isLiked}" title="Like comment">${icon("thumbUp", 14)}<span class="yt-like-count-text">${escapeHtml(c.likeCount || "Like")}</span></button>`
       : c.likeCount
       ? `<span class="cmt-act">${icon("thumbUp", 14)}<span>${escapeHtml(c.likeCount)}</span></span>`
       : "") +
@@ -71,15 +122,19 @@ export function renderSortToggle(sort) {
   return `<span class="yt-comment-sorts" role="group" aria-label="Sort comments">${btn("top", "Top")}${btn("newest", "Newest")}</span>`;
 }
 
-/** The post box (signed in) in AniFam's composer look. */
+/** The post box (signed in) in AniFam's composer look. The
+ *  account photo keeps its uploaded format/animation
+ *  (profilePhotoUrl, same as the notch/Profile page); the served
+ *  URL rides along as the one fallback. */
 export function renderComposer(account) {
   const name = account?.name || account?.handle || "";
   const photo = account?.photo || "";
+  const src = photo ? profilePhotoUrl(photo) : "";
   const initial = (name || "?").replace(/^@/, "").trim().charAt(0).toUpperCase() || "?";
   return (
     `<div class="cmt-composer yt-comment-composer">` +
     (photo
-      ? `<img class="cmt-avatar" src="${escapeHtml(photo)}" alt="" loading="lazy" />`
+      ? `<img class="cmt-avatar" src="${escapeHtml(src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"${src !== photo ? ` data-ava-fallback="${escapeHtml(photo)}"` : ""} data-ava-name="${escapeHtml(name || "?")}" />`
       : `<span class="cmt-avatar fallback">${escapeHtml(initial)}</span>`) +
     `<div class="cmt-compose-main">` +
     `<textarea class="cmt-input yt-comment-input" rows="1" maxlength="10000" placeholder="Add a comment…" aria-label="Add a comment"></textarea>` +
@@ -167,6 +222,22 @@ export async function mountComments(root, continuation, deps = {}) {
     `<div class="yt-comments-list"><div class="cmt-loading"><span class="spinner"></span>Loading comments…</div></div>` +
     `</div>`;
 
+  // Composer avatar: animation-preserving URL first, the served
+  // URL once if it fails, then the initial disc.
+  const composerAva = root.querySelector(".yt-comment-composer img.cmt-avatar");
+  composerAva?.addEventListener("error", () => {
+    const fallback = composerAva.dataset.avaFallback;
+    if (fallback && composerAva.getAttribute("src") !== fallback) {
+      delete composerAva.dataset.avaFallback;
+      composerAva.src = fallback;
+      return;
+    }
+    const disc = document.createElement("span");
+    disc.className = "cmt-avatar fallback";
+    disc.textContent = (composerAva.dataset.avaName || "?").replace(/^@/, "").trim().charAt(0).toUpperCase() || "?";
+    composerAva.replaceWith(disc);
+  });
+
   const listEl = root.querySelector(".yt-comments-list");
   const paintSort = () => {
     root.querySelectorAll(".yt-comment-sort").forEach((b) => {
@@ -176,11 +247,17 @@ export async function mountComments(root, continuation, deps = {}) {
     });
   };
 
+  // Page generation: a slow page must not overwrite a newer sort,
+  // and a load-more/replies page fetched before a sort change
+  // must not append into the new list.
+  let pageGen = 0;
   async function loadPage(plan) {
+    const gen = ++pageGen;
     listEl.innerHTML = `<div class="cmt-loading"><span class="spinner"></span>Loading comments…</div>`;
     const page = plan.passSort
       ? await api.comments(plan.continuation, sort)
       : await api.comments(plan.continuation);
+    if (gen !== pageGen) return page;
     if (page && page.commentCount) {
       const count = root.querySelector(".yt-comments-count");
       if (count) count.textContent = page.commentCount;
@@ -198,7 +275,15 @@ export async function mountComments(root, continuation, deps = {}) {
   }
 
   try {
-    await loadPage(sortPlan(api, sortContinuations, sort, continuation));
+    let plan = sortPlan(api, sortContinuations, sort, continuation);
+    if (!plan.ok) {
+      // Initial sort cannot be served (no token): fall back to Top
+      // instead of asking the backend for a null continuation.
+      sort = "top";
+      paintSort();
+      plan = sortPlan(api, sortContinuations, sort, continuation);
+    }
+    await loadPage(plan);
   } catch (e) {
     listEl.innerHTML = `<div class="yt-error">${escapeHtml(e && e.message ? e.message : String(e))}</div>`;
   }
@@ -259,6 +344,11 @@ export async function mountComments(root, continuation, deps = {}) {
   // One delegated handler for sort / like / replies / load more, so
   // repaints never need rewiring.
   root.addEventListener("click", async (e) => {
+    const seekBtn = e.target.closest?.("[data-comment-seek]");
+    if (seekBtn) {
+      if (typeof deps.onSeek === "function") deps.onSeek(Number(seekBtn.dataset.commentSeek) || 0);
+      return;
+    }
     const sortBtn = e.target.closest?.(".yt-comment-sort");
     if (sortBtn) {
       const next = sortBtn.dataset.sort;
@@ -290,6 +380,8 @@ export async function mountComments(root, continuation, deps = {}) {
         await likeCommentVia(api, id, deps.videoId, liked);
         likeBtn.classList.toggle("on", !liked);
         likeBtn.setAttribute("aria-pressed", String(!liked));
+        const countEl = likeBtn.querySelector(".yt-like-count-text");
+        if (countEl) countEl.textContent = tickCommentLikeCount(countEl.textContent, liked ? -1 : 1);
       } catch (err) {
         toast(signedIn
           ? `Could not ${liked ? "unlike" : "like"} comment: ${err && err.message ? err.message : String(err)}`
@@ -305,11 +397,20 @@ export async function mountComments(root, continuation, deps = {}) {
       if (!token || repliesBtn.disabled) return;
       repliesBtn.disabled = true;
       repliesBtn.textContent = "Loading…";
+      const gen = pageGen;
       try {
         const page = await api.replies(token);
+        if (gen !== pageGen || !repliesBtn.isConnected) return;
+        const seen = new Set();
+        const fresh = (page.comments || []).filter((c) => {
+          if (!c?.id) return true;
+          if (seen.has(c.id)) return false;
+          seen.add(c.id);
+          return true;
+        });
         const holder = document.createElement("div");
         holder.className = "cmt-replies";
-        holder.innerHTML = (page.comments || []).map((c) => renderComment({ ...c, isReply: true })).join("");
+        holder.innerHTML = fresh.map((c) => renderComment({ ...c, isReply: true })).join("");
         repliesBtn.replaceWith(holder);
       } catch {
         repliesBtn.disabled = false;
@@ -323,10 +424,23 @@ export async function mountComments(root, continuation, deps = {}) {
       if (!next || more.disabled) return;
       more.disabled = true;
       more.textContent = "Loading…";
+      const gen = pageGen;
       try {
         const page = await api.comments(next);
+        if (gen !== pageGen || !more.isConnected) return;
+        // Continuations can repeat the tail of the previous page;
+        // never render the same comment twice.
+        const existing = new Set(
+          [...listEl.querySelectorAll(":scope > .cmt-item[data-comment-id]")]
+            .map((el) => el.dataset.commentId));
+        const fresh = (page.comments || []).filter((c) => {
+          if (!c?.id) return true;
+          if (existing.has(c.id)) return false;
+          existing.add(c.id);
+          return true;
+        });
         const tmp = document.createElement("div");
-        tmp.innerHTML = (page.comments || []).map((c) => renderComment(c)).join("");
+        tmp.innerHTML = fresh.map((c) => renderComment(c)).join("");
         const footer = more.closest(".cmt-footer") || more;
         while (tmp.firstChild) listEl.insertBefore(tmp.firstChild, footer);
         if (page.continuation) {

@@ -79,6 +79,9 @@ export function streamMseReady(stream) {
  *  VP9 (what youtube.com plays, sharper per bit) → H.264 → AV1
  *  (decode cost unknown) → anything else. */
 export function streamCodecRank(stream) {
+  // HDR encodes rank last at a height: WebView2 tone-maps them
+  // washed out, so an SDR encode at the same height always wins.
+  if (stream?.hdr) return 4;
   const mime = String(stream?.mime || "");
   if (mime.includes("vp9") || mime.includes("vp09")) return 0;
   if (mime.includes("avc1")) return 1;
@@ -698,7 +701,12 @@ export const BANDWIDTH_KEY = "yt.bandwidth";
 /** Rough stream bitrates (kbps) by height, for throughput estimates. */
 export function approxBitrateKbps(height, stream) {
   const declared = Number(stream?.bitrateKbps ?? (Number(stream?.bitrate) > 10000 ? Number(stream.bitrate) / 1000 : stream?.bitrate));
-  if (declared > 0) return declared;
+  // A dash_pair rung carries its audio separately; Auto must budget
+  // video + audio or it overestimates what the link can sustain.
+  const audio = Number(stream?.audioBitrate) > 10000
+    ? Number(stream.audioBitrate) / 1000
+    : (Number(stream?.audioBitrate) || 0);
+  if (declared > 0) return declared + audio;
   const h = Number(height) || 0;
   if (h >= 2160) return 16000;
   if (h >= 1440) return 9000;
@@ -932,9 +940,15 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   let sponsorFetching = null;
   const checkSponsorSkip = () => {
     if (!sponsorOn || stopped || videoEl.paused) return;
-    const seg = coveringSegment(sponsorSegments, videoEl.currentTime || 0);
-    if (!seg) return;
-    if (opts.sponsorSegmentEnabled && !opts.sponsorSegmentEnabled(seg)) return;
+    // Overlapping segments: a muted category covering the playhead
+    // must not shield an enabled one underneath. Skip to the
+    // furthest end among enabled covering segments.
+    const t = videoEl.currentTime || 0;
+    const enabled = (Array.isArray(sponsorSegments) ? sponsorSegments : [])
+      .filter((seg) => seg && t >= seg.start - 0.3 && t < seg.end &&
+        !(opts.sponsorSegmentEnabled && !opts.sponsorSegmentEnabled(seg)));
+    if (!enabled.length) return;
+    const seg = enabled.reduce((a, b) => (b.end > a.end ? b : a));
     videoEl.currentTime = seg.end + 0.01;
     if (currentAudioEl) currentAudioEl.currentTime = seg.end + 0.01;
     opts.onSponsorSkip && opts.onSponsorSkip(seg);

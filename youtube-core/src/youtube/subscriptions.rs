@@ -367,7 +367,14 @@ pub fn parse_subscribed_channel_list(resp: &Value) -> Vec<SubscribedChannel> {
                                     title: crate::youtube::parse::text_of(
                                         &lockup["metadata"]["lockupMetadataViewModel"]["title"],
                                     ),
-                                    thumbnails: crate::youtube::parse::renderer_thumbnails(lockup),
+                                    thumbnails: {
+                                        let thumbs = crate::youtube::parse::renderer_thumbnails(lockup);
+                                        if thumbs.is_empty() {
+                                            crate::youtube::parse::deep_channel_thumbnails(lockup, 0)
+                                        } else {
+                                            thumbs
+                                        }
+                                    },
                                     notification_level: level,
                                     notification_params: params,
                                     ..Default::default()

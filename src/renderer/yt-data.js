@@ -40,6 +40,9 @@ export const BACKUP_KEYS = [
   "yt.proxy.v1",
   "youtube.media-keys",
   "youtube.keep-screen-on",
+  "yt.shorts-muted",
+  "yt.subs-channels-view",
+  "yt.subtitle-delay-ms",
 ];
 
 const MAX_VALUE_CHARS = 262144;
@@ -48,21 +51,30 @@ function defaultStore() {
   try { return localStorage; } catch { return null; }
 }
 
-/** Builds the backup object from the allowlisted keys present. */
+/**
+ * Builds the backup object from the allowlisted keys present.
+ * Oversized values are named in `omitted` instead of vanishing
+ * silently, so an export never pretends to be complete.
+ */
 export function buildBackup(store = defaultStore(), now = new Date()) {
   const settings = {};
+  const omitted = [];
   for (const key of BACKUP_KEYS) {
     let value = null;
     try { value = store?.getItem(key); } catch { value = null; }
-    if (typeof value === "string" && value.length <= MAX_VALUE_CHARS) settings[key] = value;
+    if (typeof value !== "string") continue;
+    if (value.length <= MAX_VALUE_CHARS) settings[key] = value;
+    else omitted.push(key);
   }
-  return {
+  const backup = {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     app: "YouTube",
     exportedAt: now.toISOString(),
     settings,
   };
+  if (omitted.length) backup.omitted = omitted;
+  return backup;
 }
 
 export function backupFileName(date = new Date()) {
@@ -81,7 +93,11 @@ export function parseBackup(data) {
   if (data.format !== BACKUP_FORMAT) {
     throw new Error("That file is not a YouTube backup.");
   }
-  if (Number(data.version) > BACKUP_VERSION) {
+  const version = Number(data.version);
+  if (!Number.isInteger(version) || version < 1) {
+    throw new Error("That file is not a YouTube backup.");
+  }
+  if (version > BACKUP_VERSION) {
     throw new Error("That backup was made by a newer version of the app.");
   }
   const raw = data.settings;
@@ -99,15 +115,25 @@ export function parseBackup(data) {
   return { settings, exportedAt: typeof data.exportedAt === "string" ? data.exportedAt : "" };
 }
 
-/** Applies a validated backup; returns how many keys were written. */
+/**
+ * Applies a validated backup; returns how many keys were actually
+ * written. Throws when nothing could be written, so the caller
+ * never toasts a successful import that stored nothing.
+ */
 export function applyBackup(parsed, store = defaultStore()) {
   let count = 0;
+  let attempted = 0;
   for (const [key, value] of Object.entries(parsed?.settings || {})) {
     if (!BACKUP_KEYS.includes(key) || typeof value !== "string") continue;
+    attempted++;
     try {
-      store?.setItem(key, value);
+      if (!store) throw new Error("storage unavailable");
+      store.setItem(key, value);
       count++;
     } catch { /* storage full/blocked: keep going */ }
+  }
+  if (attempted && !count) {
+    throw new Error("Settings storage is unavailable, so nothing was imported.");
   }
   return count;
 }
@@ -180,7 +206,7 @@ export async function exportDiagnostics({ api, desktop } = {}) {
   if (probe) {
     const lines = Object.entries(probe)
       .filter(([, v]) => v != null && v !== "")
-      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`);
+      .map(([k, v]) => sanitizeText(`${k}: ${Array.isArray(v) ? v.join(", ") : v}`, 1000));
     text += `\n\nAPK probe report\n${lines.join("\n")}\n`;
   }
   const filename = logFileName();

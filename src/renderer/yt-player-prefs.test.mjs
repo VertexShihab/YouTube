@@ -126,3 +126,11 @@ test("rendered section keeps an unlisted stored language selectable", () => {
   const html = renderPlayerPrefsSection({ audioPref: "sw" });
   assert.match(html, /<option value="sw" selected>sw<\/option>/);
 });
+
+test("subtitle position labels state the direction honestly", () => {
+  const html = renderPlayerPrefsSection({ subPos: 64 });
+  assert.match(html, /<option value="64" selected>64% \(higher\)<\/option>/);
+  assert.match(html, /<option value="92">92% \(lower\)<\/option>/);
+  assert.match(html, /lower percentages move the line up/);
+  assert.doesNotMatch(html, /Higher moves the line up/);
+});

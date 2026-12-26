@@ -69,11 +69,13 @@ export function toast(msg, ms = 3400) {
  * Modal over #modal-root (AniFam .modal-backdrop / .modal shapes).
  * actions: [{ label, primary, danger, onClick }] — onClick returning
  * false keeps the modal open. Backdrop click and Esc/Ctrl+W close.
+ * onClose runs once, however the modal closes (action, backdrop,
+ * Esc/Ctrl+W layer close, or the returned close()).
  */
-export function openModal({ title = "", bodyHtml = "", actions = [], small = false } = {}) {
-  if (typeof document === "undefined") return () => {};
+export function openModal({ title = "", bodyHtml = "", actions = [], small = false, onClose = null } = {}) {
+  if (typeof document === "undefined") { onClose?.(); return () => {}; }
   const root = document.getElementById("modal-root");
-  if (!root) return () => {};
+  if (!root) { onClose?.(); return () => {}; }
   root.hidden = false;
   root.innerHTML =
     `<div class="modal-backdrop"><div class="modal${small ? " small" : ""}" role="dialog" aria-modal="true">` +
@@ -89,10 +91,14 @@ export function openModal({ title = "", bodyHtml = "", actions = [], small = fal
       : "") +
     `</div></div>`;
   let unregister = () => {};
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     unregister();
     root.hidden = true;
     root.innerHTML = "";
+    onClose?.();
   };
   unregister = registerLayer(close);
   root.querySelector(".modal-backdrop").addEventListener("mousedown", (e) => {
@@ -108,17 +114,27 @@ export function openModal({ title = "", bodyHtml = "", actions = [], small = fal
   return close;
 }
 
-/** Promise confirm dialog; resolves true/false. */
+/** Promise confirm dialog; resolves true/false. Esc, Ctrl+W and
+ *  backdrop click resolve false too — the promise never hangs
+ *  waiting for a button that will not be clicked. */
 export function confirmModal({ title, body = "", confirmLabel = "Confirm", cancelLabel = "Cancel", danger = false }) {
+  if (typeof document === "undefined") return Promise.resolve(false);
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
     openModal({
       title,
       small: true,
       bodyHtml: body ? `<p class="m-sub">${escapeHtml(body)}</p>` : "",
       actions: [
-        { label: cancelLabel, onClick: () => resolve(false) },
-        { label: confirmLabel, primary: !danger, danger, onClick: () => resolve(true) },
+        { label: cancelLabel, onClick: () => finish(false) },
+        { label: confirmLabel, primary: !danger, danger, onClick: () => finish(true) },
       ],
+      onClose: () => finish(false),
     });
   });
 }
@@ -141,8 +157,13 @@ export function openMenu(anchor, items, { width = 252 } = {}) {
       if (item.section) return `<div class="yt-menu-section">${escapeHtml(item.section)}</div>`;
       if (item.header) {
         const h = item.header;
-        const ava = h.photo
-          ? `<img class="yt-menu-head-ava" src="${escapeHtml(h.photo)}" alt="" />`
+        // Same picture as the notch/Profile page: keep its real
+        // format/animation; the served URL stays as the fallback.
+        const photo = h.photo ? profilePhotoUrl(h.photo) : "";
+        const ava = photo
+          ? `<img class="yt-menu-head-ava" src="${escapeHtml(photo)}" alt="" decoding="async" referrerpolicy="no-referrer"` +
+            (photo !== h.photo ? ` data-ava-fallback="${escapeHtml(h.photo)}"` : "") +
+            ` data-ava-name="${escapeHtml(h.name || "YouTube")}" />`
           : initialDisc(h.name || "YouTube");
         return (
           `<div class="yt-menu-head">${ava}<div class="yt-menu-head-text">` +
@@ -164,6 +185,21 @@ export function openMenu(anchor, items, { width = 252 } = {}) {
   menu.style.width = width + "px";
   menu.style.zIndex = "210";
   document.body.append(menu);
+  // Header photo: format-preserving URL first, the served URL
+  // once if that fails, then the initial disc — never a broken img.
+  menu.querySelectorAll("img.yt-menu-head-ava").forEach((img) => {
+    img.addEventListener("error", () => {
+      const fallback = img.dataset.avaFallback;
+      if (fallback && img.getAttribute("src") !== fallback) {
+        delete img.dataset.avaFallback;
+        img.src = fallback;
+        return;
+      }
+      const holder = document.createElement("span");
+      holder.innerHTML = initialDisc(img.dataset.avaName || "YouTube");
+      img.replaceWith(holder.firstElementChild);
+    });
+  });
   const r = anchor.getBoundingClientRect();
   menu.style.left = Math.max(12, Math.min(r.right - width, window.innerWidth - width - 12)) + "px";
   menu.style.maxHeight = Math.max(160, window.innerHeight - 24) + "px";
@@ -609,13 +645,61 @@ export function resetChannelAvatars() {
   channelAvatars = null;
 }
 
+/* Google image-serving params (`=s176-c-k-c0x00ffffff-no-rj`, the
+   form YouTube hands out for account/channel photos) flatten the
+   picture: `k` kills animation, `rj` forces JPEG (first frame
+   only, no transparency), `rp` forces PNG (no animated PNG),
+   `rh` forces MP4, `a#` picks one frame, and `c0x…`/`bc0x…` fill
+   transparency with a solid colour. Dropping just those tokens
+   and keeping size/crop serves the picture as uploaded — an
+   animated GIF stays an animated GIF (`=s96-c` on a Google
+   account photo answers image/gif with every frame), a PNG keeps
+   its transparency, a JPG stays a JPG. `rg`/`rw`/`rwa` already
+   carry animation, so they are kept. Pure. */
+const STATIC_IMAGE_TOKEN = /^(?:k|rj|rp|rh|a\d+|(?:b?c|pc)0x[0-9a-f]+)$/i;
+
+function parseGoogleImageUrl(u) {
+  const m = u.match(
+    /^((?:https?:)?\/\/(?:[^/?#]*\.)?(?:googleusercontent\.com|ggpht\.com)\/[^?#]*?)=([^?#]+)([?#].*)?$/i,
+  );
+  if (!m) return null;
+  return { base: m[1], tokens: m[2].split("-").filter(Boolean), suffix: m[3] || "" };
+}
+
+function buildGoogleImageUrl({ base, tokens, suffix }) {
+  return tokens.length ? `${base}=${tokens.join("-")}${suffix}` : `${base}${suffix}`;
+}
+
+/** The account/profile photo URL with animation- and
+    format-stripping params removed (see above), so the notch and
+    the Profile page show the picture as uploaded. Non-Google
+    URLs (a direct .gif/.jpg/.png) pass through untouched. Pure. */
+export function profilePhotoUrl(url) {
+  const u = String(url || "");
+  const parsed = parseGoogleImageUrl(u);
+  if (!parsed) return u;
+  const tokens = parsed.tokens.filter((t) => !STATIC_IMAGE_TOKEN.test(t));
+  return tokens.length === parsed.tokens.length
+    ? u
+    : buildGoogleImageUrl({ ...parsed, tokens });
+}
+
 /** A sized variant of a googleusercontent avatar URL (`=s88-…`),
-    used as the one retry when the backend's size 404s. "" when
-    the URL carries no size suffix to rewrite. Pure. */
+    used as the one retry when the backend's size 404s. The retry
+    keeps the uploaded format/animation instead of re-adding the
+    static `-k-…-rj` suffix. "" when the URL carries no size
+    suffix to rewrite. Pure. */
 export function avatarSizedVariant(url, size = 88) {
   const u = String(url || "");
-  if (!/googleusercontent\.com\//.test(u)) return "";
-  const next = u.replace(/=s\d+(-[a-z0-9-]+)?$/i, `=s${size}-c-k-c0x00ffffff-no-rj`);
+  const parsed = parseGoogleImageUrl(u);
+  if (!parsed || !parsed.tokens.some((t) => /^s\d+$/i.test(t))) return "";
+  const tokens = parsed.tokens
+    .filter((t) => !STATIC_IMAGE_TOKEN.test(t))
+    .map((t) => (/^s\d+$/i.test(t) ? `s${size}` : t));
+  if (!tokens.some((t) => /^(?:c|cc|ci)$/i.test(t))) {
+    tokens.splice(tokens.findIndex((t) => /^s\d+$/i.test(t)) + 1, 0, "c");
+  }
+  const next = buildGoogleImageUrl({ ...parsed, tokens });
   return next !== u ? next : "";
 }
 

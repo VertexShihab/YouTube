@@ -47,6 +47,17 @@ pub fn absolute_url(url: &str) -> String {
     }
 }
 
+/// A thumbnail dimension that may arrive as a number or a decimal
+/// string (some clients stringify them; reading only numbers left
+/// every size 0 and the closest-width pick arbitrary).
+fn dimension(t: &Value, key: &str) -> u32 {
+    let v = &t[key];
+    v.as_u64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        .unwrap_or(0)
+        .min(u32::MAX as u64) as u32
+}
+
 /// The thumbnails array of a renderer (`thumbnails: [{url,width,height}]`),
 /// with URLs normalized. Missing → empty.
 pub fn thumbnails(node: &Value) -> Vec<Thumbnail> {
@@ -59,8 +70,8 @@ pub fn thumbnails(node: &Value) -> Vec<Thumbnail> {
             }
             Some(Thumbnail {
                 url,
-                width: t.get("width").and_then(Value::as_u64).unwrap_or(0) as u32,
-                height: t.get("height").and_then(Value::as_u64).unwrap_or(0) as u32,
+                width: dimension(t, "width"),
+                height: dimension(t, "height"),
             })
         })
         .collect()
@@ -83,7 +94,7 @@ pub fn sources_thumbnails(node: &Value) -> Vec<Thumbnail> {
                     if url.is_empty() {
                         return None;
                     }
-                    Some(Thumbnail { url, width: t["width"].as_u64().unwrap_or(0) as u32, height: t["height"].as_u64().unwrap_or(0) as u32 })
+                    Some(Thumbnail { url, width: dimension(t, "width"), height: dimension(t, "height") })
                 })
                 .collect()
         })
@@ -192,7 +203,7 @@ pub fn resume_progress(node: &Value) -> Option<f64> {
 /// Avatar thumbnails under one avatar-shaped node, whichever nesting
 /// it carries: `thumbnail.thumbnails` (classic), `image.sources`
 /// (view model), or the bare `thumbnails` / `sources` arrays.
-fn avatar_node_thumbnails(node: &Value) -> Vec<Thumbnail> {
+pub(crate) fn avatar_node_thumbnails(node: &Value) -> Vec<Thumbnail> {
     for path in ["/thumbnail", "/image", ""] {
         let Some(n) = node.pointer(path) else { continue };
         let thumbs = thumbnails(n);
@@ -219,19 +230,23 @@ fn avatar_node_thumbnails(node: &Value) -> Vec<Thumbnail> {
 /// paths left those cards with an initial-letter disc while the
 /// avatar sat elsewhere in the same item. Only avatar-shaped keys
 /// match, so the video's own thumbnail is never picked up.
-fn deep_channel_thumbnails(node: &Value, depth: u32) -> Vec<Thumbnail> {
-    if depth > 8 {
+pub(crate) fn deep_channel_thumbnails(node: &Value, depth: u32) -> Vec<Thumbnail> {
+    // Real wrappers nest the avatar a dozen objects deep once
+    // richItem / lockup / metadata / decorated layers stack; the
+    // old cap of 8 stopped just short of those.
+    if depth > 14 {
         return Vec::new();
     }
+    const AVATAR_KEYS: [&str; 5] = [
+        "avatarViewModel",
+        "decoratedAvatarViewModel",
+        "channelThumbnailWithLinkRenderer",
+        "channelThumbnail",
+        "ownerThumbnail",
+    ];
     match node {
         Value::Object(map) => {
-            for key in [
-                "avatarViewModel",
-                "decoratedAvatarViewModel",
-                "channelThumbnailWithLinkRenderer",
-                "channelThumbnail",
-                "ownerThumbnail",
-            ] {
+            for key in AVATAR_KEYS {
                 if let Some(child) = map.get(key) {
                     // decoratedAvatarViewModel wraps the real avatar
                     // one level down (`.avatar.avatarViewModel`), and
@@ -246,7 +261,13 @@ fn deep_channel_thumbnails(node: &Value, depth: u32) -> Vec<Thumbnail> {
                     }
                 }
             }
-            for child in map.values() {
+            for (key, child) in map {
+                // Avatar subtrees were already searched above;
+                // walking them again here tripled the work on
+                // every card whose avatar sat in a wrapper.
+                if AVATAR_KEYS.contains(&key.as_str()) {
+                    continue;
+                }
                 let thumbs = deep_channel_thumbnails(child, depth + 1);
                 if !thumbs.is_empty() {
                     return thumbs;
@@ -348,7 +369,12 @@ pub fn parse_count(label: &str) -> Option<u64> {
     }
     // Find the first token that looks like a number with optional K/M/B suffix.
     for token in text.split_whitespace() {
-        let t = token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != ',');
+        // "(342K)," / "342K." are the same count with punctuation;
+        // keeping the trailing '.' or ',' made the number parse
+        // fail and the count vanish.
+        let t = token
+            .trim_start_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+            .trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
         if t.is_empty() {
             continue;
         }
@@ -361,8 +387,26 @@ pub fn parse_count(label: &str) -> Option<u64> {
         if !num_part.chars().any(|c| c.is_ascii_digit()) {
             continue;
         }
-        // "1.234.567" (dots as thousand separators) vs "1.2" (decimal).
-        let cleaned = if num_part.contains(',') {
+        // "1.234.567" (dots as thousand separators) vs "1.2"
+        // (decimal) vs "1,2" (decimal comma, many locales) vs
+        // "12,345" (comma thousands). A single comma followed by
+        // one or two digits is a decimal comma; three digits (or
+        // several commas) is thousands grouping.
+        let decimal_comma = {
+            let mut parts = num_part.split(',');
+            match (parts.next(), parts.next(), parts.next()) {
+                (Some(int), Some(frac), None) => {
+                    !int.is_empty()
+                        && int.bytes().all(|b| b.is_ascii_digit())
+                        && (1..=2).contains(&frac.len())
+                        && frac.bytes().all(|b| b.is_ascii_digit())
+                }
+                _ => false,
+            }
+        };
+        let cleaned = if decimal_comma {
+            num_part.replace(',', ".")
+        } else if num_part.contains(',') {
             num_part.replace(',', "")
         } else if num_part.matches('.').count() > 1 {
             num_part.replace('.', "")
@@ -721,10 +765,14 @@ pub fn parse_shorts_item(r: &Value) -> Option<Video> {
 /// Parses a `channelRenderer` into [`Channel`].
 pub fn parse_channel_renderer(r: &Value) -> Option<Channel> {
     let id = r.get("channelId").and_then(Value::as_str)?.to_owned();
+    let mut thumbnails = renderer_thumbnails(r);
+    if thumbnails.is_empty() {
+        thumbnails = deep_channel_thumbnails(r, 0);
+    }
     Some(Channel {
         id,
         title: runs_text(&r["title"]),
-        thumbnails: renderer_thumbnails(r),
+        thumbnails,
         subscribers: runs_text(&r["subscriberCountText"]),
         handle: runs_text(&r["channelHandleText"]),
         description: runs_text(&r["descriptionSnippet"]),
@@ -953,6 +1001,12 @@ mod tests {
         assert_eq!(parse_count("No views"), None);
         assert_eq!(parse_count(""), None);
         assert_eq!(parse_count("Liked"), None);
+        // Punctuation around the count, and decimal-comma locales.
+        assert_eq!(parse_count("(342K)"), Some(342_000));
+        assert_eq!(parse_count("342K."), Some(342_000));
+        assert_eq!(parse_count("1,2M views"), Some(1_200_000));
+        assert_eq!(parse_count("12,345 likes"), Some(12_345));
+        assert_eq!(parse_count("like this video along with 17,123,456 other people"), Some(17_123_456));
     }
 
     #[test]
@@ -966,6 +1020,9 @@ mod tests {
         assert_eq!(best_thumb(&t, 600), "https://i.ytimg.com/vi/x/sd.jpg");
         assert_eq!(best_thumb(&[], 100), "");
         assert!(thumbnails(&json!({})).is_empty());
+        // String dimensions still read.
+        let s = thumbnails(&json!({"thumbnails": [{"url": "https://a/b.jpg", "width": "88", "height": "88"}]}));
+        assert_eq!((s[0].width, s[0].height), (88, 88));
     }
 
     #[test]
@@ -1270,6 +1327,19 @@ mod tests {
         });
         let v = parse_video_renderer(&wrapped).unwrap();
         assert_eq!(v.channel_thumbnails[0].url, "https://yt3/wrapped.jpg");
+        // Avatar under a stack of unknown wrappers deeper than
+        // the old search cap.
+        let mut nested = json!({"avatarViewModel": {"image": {"sources": [{"url": "https://yt3/nested.jpg", "width": 68, "height": 68}]}}});
+        for _ in 0..11 {
+            nested = json!({"wrapper": nested});
+        }
+        let deep_item = json!({
+            "videoId": "nested12345",
+            "title": {"simpleText": "N"},
+            "thumbnail": {"thumbnails": [{"url": "https://i/n.jpg", "width": 336, "height": 188}]},
+            "owner": nested
+        });
+        assert_eq!(parse_video_renderer(&deep_item).unwrap().channel_thumbnails[0].url, "https://yt3/nested.jpg");
         // The video thumbnail itself is never taken as the avatar.
         let no_avatar = json!({
             "videoId": "noavatar123",

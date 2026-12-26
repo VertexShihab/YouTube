@@ -541,10 +541,19 @@ export function readDiskCache(store, key, opts = {}) {
   return data;
 }
 
-/** Writes a disk entry under the size cap; quota-safe. */
+/**
+ * Writes a disk entry under the size cap; quota-safe. An explicit
+ * null (the trimmed copy is empty now) or an oversized value
+ * removes the old entry: leaving it would keep painting deleted
+ * history/library rows offline.
+ */
 export function writeDiskCache(store, key, value, opts = {}) {
+  if (!store) return false;
   const text = serializeDisk(value, opts);
-  if (!text || !store) return false;
+  if (!text) {
+    try { store.removeItem(key); } catch { /* ignore */ }
+    return false;
+  }
   try {
     store.setItem(key, text);
     return true;
@@ -730,6 +739,16 @@ export const LOCAL_CACHE_KEYS = [
   ...DISK_KEYS,
   "youtube.continue-disk.v1",
   "youtube.account-disk.v1",
+  // Derived/measured copies, not settings: avatar + backdrop
+  // caches, the update-check stamp, QoE ring, Shorts launch
+  // memory and the measured bandwidth estimate.
+  "youtube.channel-avatars.v1",
+  "youtube.accent.bg",
+  "youtube.accent.meta",
+  "youtube.update-check.v1",
+  "yt.qoe",
+  "yt.shorts-launch.v1",
+  "yt.bandwidth",
 ];
 
 function utf8Bytes(text) {
@@ -751,9 +770,9 @@ export function localCacheBytes(store) {
   return total;
 }
 
-/** Removes every local disk cache; returns the bytes freed. */
+/** Removes every local disk cache; returns bytes actually freed. */
 export function clearLocalCaches(store) {
-  const freed = localCacheBytes(store);
+  const before = localCacheBytes(store);
   for (const key of LOCAL_CACHE_KEYS) clearDiskCache(store, key);
-  return freed;
+  return Math.max(0, before - localCacheBytes(store));
 }

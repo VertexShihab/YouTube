@@ -17,7 +17,11 @@
   right: 0;
   bottom: 0;
   left: 0;
-  z-index: 90;
+  /* Above the player root (100) so Ctrl+, over a watch page shows
+     the sheet instead of registering an invisible layer; below
+     modal/toast (200). The title bar is outside the overlay, so
+     window controls stay reachable. */
+  z-index: 110;
   display: grid;
   place-items: center;
   padding: 0 32px 20px;
@@ -29,7 +33,9 @@
 }
 .stg-scrim {
   position: absolute;
-  inset: calc(-1 * var(--topbar-h, 56px)) 0 0 0;
+  /* Below the title bar only: extending the scrim over it dimmed
+     the window controls and turned their clicks into a close. */
+  inset: 0;
   background: rgba(0, 0, 0, 0.45);
   opacity: 0;
   transition: opacity 160ms linear;
@@ -917,13 +923,17 @@ body.reduce-motion .thm-card:hover { transform: none; }
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
+  width: max-content;
   max-width: 88%;
   padding: 2px 10px;
   border-radius: 6px;
   font-weight: 600;
   line-height: 1.35;
   text-align: center;
-  white-space: nowrap;
+  /* Wrap like a real cue: nowrap clipped the XL preview at both
+     ends of the frame. */
+  white-space: normal;
+  overflow-wrap: break-word;
   transition: bottom var(--fast) var(--ease), font-size var(--fast) var(--ease);
 }
 
@@ -981,3 +991,21 @@ body.reduce-motion .stg .btn:active { transform: none; }
 .yt-dl-path { word-break: break-all; }
 .stg-row.stack .stg-ctl.yt-dl-actions { flex-direction: row; flex-wrap: wrap; gap: 8px; }
 .stg-ctl .stg-value + .btn { margin-left: 12px; }
+
+/* Search jump landing row: a brief marker wash, same periwinkle
+   as the nav marker, gone after the jump settles. */
+.stg-flash {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--stg-mark) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--stg-mark) 45%, transparent);
+  transition: background-color 300ms var(--ease);
+}
+.stg-section-head.stg-flash { padding: 6px 10px; margin-left: -8px; margin-right: -8px; }
+
+/* Selects/inputs get the same visible focus as buttons. */
+.stg .yt-stg-select:focus-visible,
+.stg .yt-stg-input:focus-visible,
+.stg #yt-accent-custom:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--stg-mark) 65%, transparent);
+  outline-offset: 2px;
+}

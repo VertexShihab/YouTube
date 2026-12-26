@@ -690,14 +690,20 @@ body.reduce-motion .yt-preview-video { transition: none; }
 }
 .yt-card-thumb img.img-fade,
 .yt-short-thumb img.img-fade,
-.yt-chan-ava.img-fade {
+.yt-chan-ava.img-fade,
+/* The profile picture (hero + account-menu header) likewise: an
+   animated GIF/JPG/PNG avatar is never fade-hidden. */
+.yt-profile-photo.img-fade,
+.yt-menu-head-ava.img-fade {
   opacity: 1;
   animation: none;
   transition: none;
 }
 body.reduce-motion .yt-card-thumb img.img-fade,
 body.reduce-motion .yt-short-thumb img.img-fade,
-body.reduce-motion .yt-chan-ava.img-fade { animation: none; }
+body.reduce-motion .yt-chan-ava.img-fade,
+body.reduce-motion .yt-profile-photo.img-fade,
+body.reduce-motion .yt-menu-head-ava.img-fade { animation: none; }
 .yt-short-thumb img { display: block; }
 .yt-card-spacer {
   min-width: 0;

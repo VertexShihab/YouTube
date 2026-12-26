@@ -925,3 +925,28 @@ body.reduce-motion .yt-watch-load { transition: none; }
    +/- tick on toggle does not shift the pill width. */
 .yt-like-count { font-variant-numeric: tabular-nums; }
 .yt-like-count[hidden] { display: none; }
+
+/* Comments: author links to the channel, URLs/timestamps in the
+   text are live (yt-comments.js linkifyCommentText). */
+.yt-cmt-author { color: inherit; text-decoration: none; }
+.yt-cmt-author:hover { text-decoration: underline; }
+.yt-cmt-link { color: var(--accent-soft, var(--accent)); text-decoration: none; word-break: break-all; }
+.yt-cmt-link:hover { text-decoration: underline; }
+.yt-cmt-ts {
+  border: 0; background: none; padding: 0 2px; border-radius: 4px;
+  font: inherit; font-weight: 650; cursor: pointer;
+  color: var(--accent-soft, var(--accent));
+}
+.yt-cmt-ts:hover { background: var(--ov-2); }
+
+/* Keyboard focus on the watch page's own controls (pills already
+   had it; queue/chapter/save/comment rows did not). */
+.yt-queue-toggle:focus-visible, .yt-queue-btn:focus-visible,
+.yt-queue-main:focus-visible, .yt-chapter-row:focus-visible,
+.yt-save-row:focus-visible, .yt-save-close:focus-visible,
+.yt-description-toggle:focus-visible, .yt-desc-ts:focus-visible,
+.yt-cmt-ts:focus-visible, .yt-cmt-author:focus-visible,
+.yt-comment-sort:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

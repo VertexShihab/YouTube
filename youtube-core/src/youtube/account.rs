@@ -141,7 +141,16 @@ pub fn parse_channels(resp: &Value, current_page_id: Option<&str>) -> Vec<Accoun
 
 /// The largest/last `accountPhoto` thumbnail URL of a header or account item.
 fn photo_of(node: &Value) -> Option<String> {
-    parse::thumbnails(&node["accountPhoto"]).last().map(|t| t.url.clone()).filter(|u| !u.is_empty())
+    let mut thumbs = parse::thumbnails(&node["accountPhoto"]);
+    if thumbs.is_empty() {
+        thumbs = parse::avatar_node_thumbnails(&node["accountPhoto"]);
+    }
+    // Largest by width, not merely last: order is not guaranteed.
+    thumbs
+        .iter()
+        .max_by_key(|t| t.width)
+        .map(|t| t.url.clone())
+        .filter(|u| !u.is_empty())
 }
 
 /// Trimmed text of a text node, `None` when empty.

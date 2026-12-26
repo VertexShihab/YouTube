@@ -254,3 +254,26 @@ test("playback diagnostics (truth line) is hidden by default, opt-in only", () =
   assert.equal(on({ playbackDiagnostics: "on" }), false);
   assert.equal(on({ playbackDiagnostics: true }), true);
 });
+
+test("slimPipPayload trims queue/storyboard under cap, keeps streams", () => {
+  const big = {
+    streams: [{ url: "x".repeat(5000) }],
+    subtitles: [{ url: "y".repeat(2000) }],
+    storyboard: { spec: "z".repeat(60000) },
+    heatmap: { points: "h".repeat(60000) },
+    chapters: [{ title: "c".repeat(60000) }],
+    queue: Array.from({ length: 200 }, (_, i) => ({ id: String(i), title: "t".repeat(2000) })),
+  };
+  const out = chrome.slimPipPayload(big, 240 * 1024);
+  assert.ok(JSON.stringify(out).length <= 240 * 1024);
+  assert.equal(out.streams.length, 1);
+  assert.equal(out.subtitles.length, 1);
+  const small = { queue: [{ id: "a" }], storyboard: { spec: "s" } };
+  assert.deepEqual(chrome.slimPipPayload(small), small);
+});
+
+test("withTimeout rejects a hung pip_open and passes a fast one", async () => {
+  await assert.rejects(chrome.withTimeout(new Promise(() => {}), 20, "PiP"), /PiP timed out/);
+  assert.equal(await chrome.withTimeout(Promise.resolve(7), 1000, "PiP"), 7);
+  await assert.rejects(chrome.withTimeout(Promise.reject(new Error("boom")), 1000, "PiP"), /boom/);
+});

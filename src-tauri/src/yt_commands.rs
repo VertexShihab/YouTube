@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,7 +23,7 @@ use youtube_core::youtube::innertube::InnertubeClient;
 use youtube_core::youtube::jsc::{Script, Solver};
 use youtube_core::youtube::login::{Outcome, FLAG as LOGIN_FLAG};
 use youtube_core::youtube::models::{
-    AccountInfo, ChannelPage, Comment, CommentsPage, DearrowBranding, DownloadItem, HomePage,
+    AccountInfo, ChannelPage, Comment, CommentsPage, DearrowBranding, HomePage,
     LibraryPage, LibrarySectionPage, NotificationPreferenceResult, Playlist, PlaylistPage, SearchFilters, SearchPage,
     ShortItem, ShortsFeed, SponsorSegment, StreamChoice, StreamResolution, SubscribedChannelsPage, SubscriptionsExport,
     SubscriptionsFeed, SubscriptionsImport, Video, WatchPage, YtStatus,
@@ -72,10 +72,15 @@ pub struct YtState {
     pub login_cancel: Mutex<Option<Arc<AtomicBool>>>,
     /// Bumped whenever the session changes (sign in / sign out), to drop stale caches.
     pub session_epoch: Arc<AtomicBool>,
-    /// Cancel flags for in-flight offline downloads, keyed by video id
-    /// (round 7). The core download loop polls the flag; there is no
-    /// pause/resume because the file download has no Range resume.
-    pub download_cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    /// Pause/cancel controls for in-flight offline downloads, keyed
+    /// by video id (AniFam port: DL_RUN/DL_PAUSE/DL_CANCEL; pause
+    /// keeps the `.part` files for a Range resume).
+    pub download_cancels: Arc<Mutex<HashMap<String, Arc<AtomicU8>>>>,
+    /// At most two transfers at once, FIFO queue for the rest.
+    pub download_gate: Arc<youtube_core::youtube::downloads::DownloadGate>,
+    /// Last progress payload per active download (pause restatement
+    /// and the Downloads list live-state overlay).
+    pub download_progress: Arc<Mutex<HashMap<String, serde_json::Value>>>,
 }
 
 impl YtState {
@@ -125,6 +130,10 @@ impl YtState {
             login_cancel: Mutex::new(None),
             session_epoch: Arc::new(AtomicBool::new(false)),
             download_cancels: Arc::new(Mutex::new(HashMap::new())),
+            download_gate: Arc::new(youtube_core::youtube::downloads::DownloadGate::new(
+                youtube_core::youtube::downloads::MAX_CONCURRENT_DOWNLOADS,
+            )),
+            download_progress: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -777,14 +786,67 @@ pub fn yt_probe_report() -> ProbeReport {
     youtube_core::youtube::probe_report::report_json()
 }
 
-/// Starts an offline download in the background.
+/// Starts an offline download in the background (AniFam port:
+/// at most two transfers at once, FIFO queue, pause/resume with
+/// Range, retry, audio-only and a saved subtitle track).
+/// `subtitle_lang`: `None` = default track (English/manual first),
+/// `Some("")` = no subtitles, `Some(lang)` = that language.
 #[tauri::command]
-pub async fn yt_download_start(app: AppHandle, state: State<'_, YtState>, video_id: String, max_height: Option<u32>) -> Result<String, String> {
+pub async fn yt_download_start(
+    app: AppHandle,
+    state: State<'_, YtState>,
+    video_id: String,
+    max_height: Option<u32>,
+    audio_only: Option<bool>,
+    subtitle_lang: Option<String>,
+) -> Result<String, String> {
+    start_download(
+        &app,
+        &state,
+        video_id,
+        max_height.unwrap_or(0),
+        audio_only.unwrap_or(false),
+        subtitle_lang,
+    )
+}
+
+/// Resumes a parked (paused / failed / interrupted) download from
+/// its saved partials at the stored quality/mode. Fresh stream URLs
+/// are resolved, so an expired URL never blocks a resume.
+#[tauri::command]
+pub async fn yt_download_resume(app: AppHandle, state: State<'_, YtState>, id: String) -> Result<bool, String> {
+    let dir = state.downloads_dir();
+    let Some(meta) = youtube_core::youtube::downloads::load_meta(&dir, &id) else {
+        return Ok(false);
+    };
+    if meta.state == "complete" {
+        return Ok(false);
+    }
+    let subtitle_lang = if meta.subtitle_lang.is_empty() {
+        None
+    } else {
+        Some(meta.subtitle_lang.clone())
+    };
+    start_download(&app, &state, id, meta.quality, meta.audio_only, subtitle_lang)?;
+    Ok(true)
+}
+
+fn start_download(
+    app: &AppHandle,
+    state: &YtState,
+    video_id: String,
+    max_height: u32,
+    audio_only: bool,
+    subtitle_lang: Option<String>,
+) -> Result<String, String> {
+    use youtube_core::youtube::downloads as dl;
     let session = state.session();
     let http = state.stream_http.clone();
     let client = Arc::clone(&state.client);
     let solver = Arc::clone(&state.solver);
-    let cancel = Arc::new(AtomicBool::new(false));
+    let gate = Arc::clone(&state.download_gate);
+    let progress_map = Arc::clone(&state.download_progress);
+    let control = Arc::new(AtomicU8::new(dl::DL_RUN));
     // Claim the folder for this download under the folder-change
     // lock: either the change sees this download running, or this
     // download sees the change in progress and waits.
@@ -794,8 +856,16 @@ pub async fn yt_download_start(app: AppHandle, state: State<'_, YtState>, video_
             return Err("The downloads folder is changing. Wait for it to finish, then download.".to_owned());
         }
         let dir = state.downloads_dir();
-        if let Ok(mut g) = state.download_cancels.lock() {
-            g.insert(video_id.clone(), Arc::clone(&cancel));
+        match state.download_cancels.lock() {
+            Ok(mut g) => {
+                // A second start for the same video would race the
+                // first on the same files and overwrite its control.
+                if g.contains_key(&video_id) {
+                    return Err("That video is already downloading.".to_owned());
+                }
+                g.insert(video_id.clone(), Arc::clone(&control));
+            }
+            Err(_) => return Err("download state unavailable".to_owned()),
         }
         dir
     };
@@ -804,24 +874,101 @@ pub async fn yt_download_start(app: AppHandle, state: State<'_, YtState>, video_
     let return_id = video_id.clone();
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
-        let result = run_download(&app2, &client, &http, &solver, &video_id, max_height.unwrap_or(0), session.as_ref(), &dir, cancel).await;
+        let result = run_download(
+            &app2, &client, &http, &solver, &gate, &progress_map, &video_id,
+            max_height, audio_only, subtitle_lang, session.as_ref(), &dir, &control,
+        )
+        .await;
         if let Ok(mut g) = cancels.lock() {
+            g.remove(&video_id);
+        }
+        if let Ok(mut g) = progress_map.lock() {
             g.remove(&video_id);
         }
         match result {
             Ok(item) => {
                 let _ = app2.emit("yt-download-done", item);
             }
+            Err(e) if dl::is_pause_error(&e) => {
+                // The core already emitted the paused progress
+                // restatement; a pause is not a failure toast.
+            }
+            Err(e) if dl::is_cancel_error(&e) => {
+                let _ = app2.emit(
+                    "yt-download-error",
+                    serde_json::json!({ "videoId": id, "error": "cancelled", "cancelled": true }),
+                );
+            }
             Err(e) => {
-                let _ = app2.emit("yt-download-error", serde_json::json!({ "videoId": id, "error": e }));
+                let _ = app2.emit(
+                    "yt-download-error",
+                    serde_json::json!({ "videoId": id, "error": err_string(e) }),
+                );
             }
         }
     });
     Ok(return_id)
 }
 
-async fn run_download(app: &AppHandle, client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, max_height: u32, session: Option<&Session>, dir: &Path, cancel: Arc<AtomicBool>) -> Result<DownloadItem, String> {
-    let info = youtube_core::youtube::player::resolve_stream(client, http, solver, video_id, session, if max_height == 0 { 1080 } else { max_height }).await.map_err(err_string)?;
+/// Picks the subtitle track to save: the requested language, else
+/// English manual, else the default track, else manual, else ASR.
+/// Never an auto-translated variant when an original exists.
+fn pick_subtitle<'a>(
+    subs: &'a [youtube_core::youtube::models::Subtitle],
+    want: Option<&str>,
+) -> Option<&'a youtube_core::youtube::models::Subtitle> {
+    let lang = want?;
+    if lang.is_empty() {
+        return None;
+    }
+    if lang != "auto" {
+        if let Some(s) = subs.iter().find(|s| s.language_code == lang && s.kind != "asr-translated") {
+            return Some(s);
+        }
+    }
+    subs.iter()
+        .find(|s| s.language_code.starts_with("en") && !s.is_auto_generated && s.kind != "asr-translated")
+        .or_else(|| subs.iter().find(|s| s.is_default && s.kind != "asr-translated"))
+        .or_else(|| subs.iter().find(|s| !s.is_auto_generated && s.kind != "asr-translated"))
+        .or_else(|| subs.iter().find(|s| s.kind != "asr-translated"))
+        .or_else(|| subs.first())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_download(
+    app: &AppHandle,
+    client: &InnertubeClient,
+    http: &reqwest::Client,
+    solver: &Solver,
+    gate: &Arc<youtube_core::youtube::downloads::DownloadGate>,
+    progress_map: &Arc<Mutex<HashMap<String, serde_json::Value>>>,
+    video_id: &str,
+    max_height: u32,
+    audio_only: bool,
+    subtitle_lang: Option<String>,
+    session: Option<&Session>,
+    dir: &Path,
+    control: &Arc<AtomicU8>,
+) -> Result<youtube_core::youtube::downloads::DownloadListItem, YtError> {
+    use youtube_core::youtube::downloads as dl;
+    let quality = if max_height == 0 { 1080 } else { max_height };
+    let existing = dl::load_meta(dir, video_id);
+    // Already complete at this quality/mode: nothing to fetch.
+    if let Some(m) = &existing {
+        if m.state == "complete" && m.quality == quality && m.audio_only == audio_only {
+            if let Some(item) = dl::list_all_downloads(dir).into_iter().find(|i| i.id == video_id) {
+                return Ok(item);
+            }
+        }
+    }
+    let resume = existing
+        .as_ref()
+        .map(|m| m.state != "complete" && m.quality == quality && m.audio_only == audio_only)
+        .unwrap_or(false);
+
+    // Resolve first (fresh URLs), so the queued entry already has
+    // its title/channel/quality persisted before it waits.
+    let info = youtube_core::youtube::player::resolve_stream(client, http, solver, video_id, session, quality).await?;
     // Prefer the best H.264 dash_pair (the ladder now leads with VP9
     // WebM per height, which must not land in an .mp4 download),
     // else any dash_pair, else progressive.
@@ -832,25 +979,123 @@ async fn run_download(app: &AppHandle, client: &InnertubeClient, http: &reqwest:
         .or_else(|| info.streams.iter().find(|s| s.kind == "dash_pair"))
         .or_else(|| info.streams.iter().find(|s| s.kind == "progressive"))
         .cloned()
-        .ok_or_else(|| err_string(YtError::NoPlayableFormat("no downloadable stream".into())))?;
-    let details = info.details.unwrap_or_default();
-    let meta = youtube_core::youtube::downloads::DownloadMeta {
+        .ok_or_else(|| YtError::NoPlayableFormat("no downloadable stream".into()))?;
+    let details = info.details.clone().unwrap_or_default();
+    let want_lang = subtitle_lang.as_deref().map(|l| if l.is_empty() { "" } else { l }).unwrap_or("auto");
+    let subtitle = pick_subtitle(&info.subtitles, Some(want_lang)).map(|s| dl::SubtitleChoice {
+        url: s.url.clone(),
+        language_code: s.language_code.clone(),
+        name: s.name.clone(),
+    });
+    let mut meta = dl::DownloadMeta {
         id: video_id.to_owned(),
         title: details.title.clone(),
         channel: details.channel_name.clone(),
         duration_secs: details.duration_secs,
         audio: stream.audio_url.is_some(),
         thumbnail_url: best_thumb_url(&details.thumbnails),
-        downloaded_at: 0,
+        downloaded_at: existing.as_ref().map(|m| m.downloaded_at).unwrap_or(0),
+        quality,
+        state: "queued".into(),
+        error: String::new(),
+        total_bytes: existing.as_ref().map(|m| m.total_bytes).unwrap_or(0),
+        done_bytes: existing.as_ref().map(|m| m.done_bytes).unwrap_or(0),
+        audio_only,
+        subtitle_lang: subtitle.as_ref().map(|s| s.language_code.clone()).unwrap_or_default(),
+        subtitle_name: subtitle.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
     };
+    dl::write_meta(dir, &meta);
+
+    let emit = |app: &AppHandle, map: &Arc<Mutex<HashMap<String, serde_json::Value>>>, p: &dl::DownloadProgress| {
+        let payload = serde_json::json!({
+            "videoId": p.video_id,
+            "done": p.done,
+            "total": p.total,
+            "speedBps": p.speed_bps,
+            "state": p.state,
+            "queuePos": p.queue_pos,
+            "title": meta.title,
+            "channel": meta.channel,
+            "quality": quality,
+            "audioOnly": audio_only,
+        });
+        if let Ok(mut g) = map.lock() {
+            g.insert(p.video_id.clone(), payload.clone());
+        }
+        let _ = app.emit("yt-download-progress", payload);
+    };
+
+    // FIFO queue: at most two transfers at once.
+    let app_q = app.clone();
+    let map_q = Arc::clone(progress_map);
+    let meta_q = meta.clone();
+    let permit = gate
+        .acquire(video_id, control, move |pos| {
+            let payload = serde_json::json!({
+                "videoId": video_id,
+                "done": meta_q.done_bytes,
+                "total": meta_q.total_bytes,
+                "speedBps": 0,
+                "state": "queued",
+                "queuePos": pos,
+                "title": meta_q.title,
+                "channel": meta_q.channel,
+                "quality": quality,
+                "audioOnly": audio_only,
+            });
+            if let Ok(mut g) = map_q.lock() {
+                g.insert(video_id.to_owned(), payload.clone());
+            }
+            let _ = app_q.emit("yt-download-progress", payload);
+        })
+        .await;
+    let Some(_permit) = permit else {
+        // Paused or cancelled while queued.
+        let s = control.load(Ordering::Relaxed);
+        if s == dl::DL_PAUSE {
+            meta.state = "paused".into();
+            dl::write_meta(dir, &meta);
+            emit(app, progress_map, &dl::DownloadProgress {
+                video_id: video_id.to_owned(),
+                done: meta.done_bytes,
+                total: meta.total_bytes,
+                speed_bps: 0,
+                state: "paused".into(),
+                queue_pos: 0,
+            });
+            return Err(YtError::Other("download paused".into()));
+        }
+        dl::remove_partial(dir, video_id);
+        return Err(YtError::Other("download cancelled".into()));
+    };
+
     let app2 = app.clone();
-    let vid = video_id.to_owned();
-    let progress = move |done: u64, total: u64| {
-        let _ = app2.emit("yt-download-progress", serde_json::json!({ "videoId": vid, "done": done, "total": total }));
+    let map2 = Arc::clone(progress_map);
+    let meta2 = meta.clone();
+    let progress = move |p: dl::DownloadProgress| {
+        let payload = serde_json::json!({
+            "videoId": p.video_id,
+            "done": p.done,
+            "total": p.total,
+            "speedBps": p.speed_bps,
+            "state": p.state,
+            "queuePos": p.queue_pos,
+            "title": meta2.title,
+            "channel": meta2.channel,
+            "quality": quality,
+            "audioOnly": audio_only,
+        });
+        if let Ok(mut g) = map2.lock() {
+            g.insert(p.video_id.clone(), payload.clone());
+        }
+        let _ = app2.emit("yt-download-progress", payload);
     };
-    let path = youtube_core::youtube::downloads::download_video(http, video_id, &stream, meta, dir, cancel, progress).await.map_err(err_string)?;
-    let items = youtube_core::youtube::downloads::list_downloads(dir);
-    items.into_iter().find(|i| i.id == video_id).ok_or_else(|| format!("download finished but {video_id} was not listed ({})", path.display()))
+    let options = dl::DownloadOptions { audio_only, subtitle, resume };
+    let path = dl::download_video_ex(http, video_id, &stream, meta, dir, Arc::clone(control), options, progress).await?;
+    dl::list_all_downloads(dir)
+        .into_iter()
+        .find(|i| i.id == video_id)
+        .ok_or_else(|| YtError::Other(format!("download finished but {video_id} was not listed ({})", path.display())))
 }
 
 /// Picks the thumbnail closest to 720 px wide, or the last one.
@@ -865,33 +1110,97 @@ pub fn best_thumb_url(thumbs: &[youtube_core::youtube::models::Thumbnail]) -> St
         .unwrap_or_default()
 }
 
-/// Lists offline downloads.
+/// Lists offline downloads, complete and parked, with live state
+/// overlaid for downloads actually running/queued.
 #[tauri::command]
-pub fn yt_download_list(state: State<'_, YtState>) -> Vec<DownloadItem> {
-    youtube_core::youtube::downloads::list_downloads(&state.downloads_dir())
+pub fn yt_download_list(state: State<'_, YtState>) -> Vec<youtube_core::youtube::downloads::DownloadListItem> {
+    let mut items = youtube_core::youtube::downloads::list_all_downloads(&state.downloads_dir());
+    if let Ok(progress) = state.download_progress.lock() {
+        for item in &mut items {
+            if let Some(p) = progress.get(&item.id) {
+                if let Some(s) = p.get("state").and_then(|v| v.as_str()) {
+                    item.state = s.to_owned();
+                    item.complete = false;
+                }
+                if let Some(done) = p.get("done").and_then(|v| v.as_u64()) {
+                    item.bytes = done;
+                }
+                if let Some(total) = p.get("total").and_then(|v| v.as_u64()) {
+                    if total > 0 {
+                        item.total_bytes = total;
+                    }
+                }
+            }
+        }
+    }
+    items
 }
 
-/// Removes an offline download.
+/// Removes an offline download (all files). A running download
+/// must be cancelled first, so a delete cannot race its writer.
 #[tauri::command]
 pub fn yt_download_remove(state: State<'_, YtState>, id: String) -> Result<(), String> {
+    if state.download_cancels.lock().map(|g| g.contains_key(&id)).unwrap_or(false) {
+        return Err("Cancel the download first, then delete it.".to_owned());
+    }
     youtube_core::youtube::downloads::remove_download(&state.downloads_dir(), &id).map_err(err_string)
 }
 
-/// Cancels an in-flight offline download (round 7). The core loop
-/// polls the flag and removes the partial file. Returns whether a
-/// running download was found.
+/// Pauses an in-flight download: the transfer stops, partials and
+/// state stay on disk for a Range resume. Returns whether a running
+/// download was found.
 #[tauri::command]
-pub fn yt_download_cancel(state: State<'_, YtState>, id: String) -> bool {
-    match state.download_cancels.lock() {
+pub fn yt_download_pause(app: AppHandle, state: State<'_, YtState>, id: String) -> bool {
+    use youtube_core::youtube::downloads as dl;
+    let found = match state.download_cancels.lock() {
         Ok(g) => match g.get(&id) {
             Some(flag) => {
-                flag.store(true, Ordering::SeqCst);
+                flag.store(dl::DL_PAUSE, Ordering::SeqCst);
                 true
             }
             None => false,
         },
         Err(_) => false,
+    };
+    if found {
+        // Restate the last progress as paused at once (AniFam), so
+        // the card flips before the transfer winds down.
+        if let Ok(progress) = state.download_progress.lock() {
+            if let Some(mut p) = progress.get(&id).cloned() {
+                p["state"] = serde_json::json!("paused");
+                p["speedBps"] = serde_json::json!(0);
+                let _ = app.emit("yt-download-progress", p);
+            }
+        }
     }
+    found
+}
+
+/// Cancels a download: a running one stops and its partials are
+/// removed; a parked one loses its partials/state (a completed copy
+/// from before survives). Returns whether anything was cancelled.
+#[tauri::command]
+pub fn yt_download_cancel(state: State<'_, YtState>, id: String) -> bool {
+    use youtube_core::youtube::downloads as dl;
+    let running = match state.download_cancels.lock() {
+        Ok(g) => match g.get(&id) {
+            Some(flag) => {
+                flag.store(dl::DL_CANCEL, Ordering::SeqCst);
+                true
+            }
+            None => false,
+        },
+        Err(_) => false,
+    };
+    if running {
+        return true;
+    }
+    let dir = state.downloads_dir();
+    if dl::load_meta(&dir, &id).is_some() {
+        dl::remove_partial(&dir, &id);
+        return true;
+    }
+    false
 }
 
 /// Opens the offline downloads folder in the OS file manager
@@ -1026,9 +1335,27 @@ fn validate_downloads_dir(candidate: &Path, app_data: &Path, session_dir: &Path)
     if !candidate.is_dir() {
         return Err("That is not a folder.".to_owned());
     }
-    let probe = candidate.join(".youtube-downloads-write-test");
-    std::fs::write(&probe, b"ok")
-        .map_err(|e| format!("That folder is not writable: {e}"))?;
+    // Unique probe name with create_new: a fixed name would
+    // overwrite (then delete) a user's own file of that name,
+    // and two validations of one folder would race on it.
+    let probe = candidate.join(format!(
+        ".youtube-downloads-write-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)
+            .map_err(|e| format!("That folder is not writable: {e}"))?;
+        file.write_all(b"ok")
+            .map_err(|e| format!("That folder is not writable: {e}"))?;
+    }
     let _ = std::fs::remove_file(&probe);
     Ok(candidate.to_path_buf())
 }
@@ -1038,8 +1365,9 @@ fn validate_downloads_dir(candidate: &Path, app_data: &Path, session_dir: &Path)
 /// stem keeps a folder change from sweeping up unrelated files
 /// that happen to share a suffix.
 fn is_download_file(name: &str) -> bool {
-    const SUFFIXES: [&str; 6] = [
+    const SUFFIXES: [&str; 8] = [
         ".video.mp4", ".audio.m4a", ".thumb.jpg", ".video.part", ".audio.part", ".json",
+        ".sub.vtt", ".sub.part",
     ];
     for suffix in SUFFIXES {
         if let Some(stem) = name.strip_suffix(suffix) {
@@ -1117,7 +1445,7 @@ fn downloads_bytes(dir: &Path) -> u64 {
         .filter_map(|e| e.metadata().ok())
         .filter(|m| m.is_file())
         .map(|m| m.len())
-        .sum()
+        .fold(0u64, u64::saturating_add)
 }
 
 /// The prepared-player cache directory (`Solver`'s home).
@@ -1133,7 +1461,10 @@ fn clear_backend_cache(app_data: &Path) -> u64 {
     if dir.exists() {
         let _ = std::fs::remove_dir_all(&dir);
     }
-    bytes
+    // Report what actually went: a locked file (solver mid-play)
+    // survives remove_dir_all, and claiming its bytes as freed
+    // made Settings announce space that was never reclaimed.
+    bytes.saturating_sub(dir_size(&dir))
 }
 
 /// Lets the webview read download files from `dir` over the asset
@@ -1207,7 +1538,7 @@ pub async fn yt_clear_cache(state: State<'_, YtState>) -> Result<serde_json::Val
     let app_data = state.app_data_dir.clone();
     let cleared = tauri::async_runtime::spawn_blocking(move || clear_backend_cache(&app_data))
         .await
-        .unwrap_or(0);
+        .map_err(|e| e.to_string())?;
     Ok(serde_json::json!({ "clearedBytes": cleared }))
 }
 

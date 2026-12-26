@@ -179,7 +179,7 @@ export function renderPlayerPrefsSection(prefs) {
     audioOptions.push([p.audioPref, p.audioPref]);
   }
   const positions = [...new Set([...PREF_SUB_POSITIONS, p.subPos])].sort((a, b) => a - b)
-    .map((v) => [v, v === 84 ? "Default (84%)" : `${v}%`]);
+    .map((v) => [v, v === 84 ? "Default (84%)" : v < 84 ? `${v}% (higher)` : `${v}% (lower)`]);
   return (
     `<section class="stg-section"><div class="stg-section-head"><h3>Player</h3></div>` +
     `<div class="stg-card">` +
@@ -209,7 +209,7 @@ export function renderPlayerPrefsSection(prefs) {
     row("Subtitle backdrop", "", select("yt-pp-sub-bg", "Subtitle backdrop",
       PREF_SUB_BGS.map(([v, t]) => [v, t]), p.subStyle.bg)) +
     `<div class="stg-divider"></div>` +
-    row("Subtitle position", "Higher moves the line up the picture.",
+    row("Subtitle position", "The percentage is measured from the top: lower percentages move the line up the picture.",
       select("yt-pp-sub-pos", "Subtitle position", positions, p.subPos)) +
     `<div class="stg-sub-preview-row"><div class="stg-sub-preview" id="yt-pp-preview">` +
     `<span class="stg-sub-preview-tag">Subtitle preview</span>` +

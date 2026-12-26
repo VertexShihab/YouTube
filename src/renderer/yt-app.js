@@ -46,6 +46,7 @@ import {
   getPref,
   PREF_KEYS,
   initialDisc,
+  profilePhotoUrl,
   paintPage,
   autoCheckForUpdates,
   confirmModal,
@@ -72,6 +73,10 @@ function loadSettingsMod() {
     settingsLoading = import("./yt-settings.js").then((mod) => {
       settingsMod = mod;
       return mod;
+    }).catch((err) => {
+      // A failed load must not poison every later click.
+      settingsLoading = null;
+      throw err;
     });
   }
   return settingsLoading;
@@ -121,11 +126,34 @@ function paintAccount() {
   const signedIn = !!state.signedIn;
   const info = state.account;
   account.classList.toggle("on", signedIn);
-  if (signedIn && info?.photo) {
-    account.innerHTML = `<img class="ac-mini" src="${escapeHtml(info.photo)}" alt="" />`;
+  if (signedIn && info?.photo && account.dataset.failedPhoto !== info.photo) {
+    // The picture as uploaded (animated GIF / JPG / PNG): a plain
+    // <img> with Google's animation/format-stripping params
+    // removed — no canvas first-frame or poster swap. Repainting
+    // the same photo keeps the live node, so a refresh does not
+    // restart the animation or flicker the notch.
+    const src = profilePhotoUrl(info.photo);
+    const current = account.querySelector("img.ac-mini");
+    if (!current || current.dataset.photo !== info.photo) {
+      account.innerHTML =
+        `<img class="ac-mini" src="${escapeHtml(src)}" alt="" decoding="async" referrerpolicy="no-referrer" />`;
+      const img = account.querySelector("img.ac-mini");
+      img.dataset.photo = info.photo;
+      img.addEventListener("error", () => {
+        // Cleaned URL failed: retry the served URL once, then the
+        // initial disc (remembered, so repaints don't loop).
+        if (src !== info.photo && img.getAttribute("src") !== info.photo) {
+          img.src = info.photo;
+          return;
+        }
+        account.dataset.failedPhoto = info.photo;
+        account.innerHTML = initialDisc(info?.name || "YouTube", "ac-mini fallback");
+      });
+    }
   } else if (signedIn) {
     account.innerHTML = initialDisc(info?.name || "YouTube", "ac-mini fallback");
   } else {
+    delete account.dataset.failedPhoto;
     account.innerHTML = `<span class="ac-mini guest">${icon("user", 16)}</span>`;
   }
   account.title = signedIn ? info?.name || "Account" : "Sign in";
@@ -338,6 +366,30 @@ function openSettingsSheet(page) {
     .then((mod) => mod.openSettings(settingsDeps(), page))
     .catch(() => toast("Settings could not load"));
 }
+
+/* The gear is wired here, at module top level — not inside
+   wireShell() at the end of bootstrap. The button is painted by
+   index.html before this module runs, and a click landing while
+   the shell/home modules load (or after any later bootstrap step
+   throws) used to be lost, so the gear read as dead on first
+   click. Hover/focus/pointerdown also preload the settings
+   module, so the first click opens instead of waiting on the
+   dynamic import. Idempotent: wireShell() calls it again as a
+   safety net. */
+function wireSettingsButton() {
+  const btn = document.getElementById("settings-btn");
+  if (!btn || btn.dataset.wired) return;
+  btn.dataset.wired = "1";
+  const preload = () => { loadSettingsMod().catch(() => {}); };
+  btn.addEventListener("pointerenter", preload);
+  btn.addEventListener("pointerdown", preload);
+  btn.addEventListener("focus", preload);
+  btn.addEventListener("click", () => {
+    if (isSettingsOpen()) closeSettings();
+    else openSettingsSheet();
+  });
+}
+wireSettingsButton();
 
 /* ------------------------------- router ----------------------------- */
 
@@ -721,10 +773,7 @@ function wireShell() {
   document.getElementById("sidebar-toggle")?.addEventListener("click", () => {
     setSidebarCollapsed(!document.documentElement.classList.contains("sidebar-collapsed"));
   });
-  document.getElementById("settings-btn")?.addEventListener("click", () => {
-    if (isSettingsOpen()) closeSettings();
-    else openSettingsSheet();
-  });
+  wireSettingsButton(); // already wired early; safety net only
   document.querySelector(".side-brand")?.addEventListener("click", () => {
     location.hash = "#/";
   });
@@ -885,21 +934,10 @@ function wireSearch() {
 
 /* ------------------------------- keyboard --------------------------- */
 
-// Settings data import also subscribes the account; report how
-// that half landed (the local half already toasted in Settings).
-window.addEventListener("yt:data-import-account", (e) => {
-  const r = e.detail || {};
-  if (r.skipped) {
-    if (r.skipped !== "signed out" && r.skipped !== "no channel ids") {
-      toast(`Subscriptions were not added to your account (${r.skipped})`);
-    }
-    return;
-  }
-  const failed = (r.failedChannelIds || []).length;
-  toast(failed
-    ? `Subscribed on your account: ${r.subscribed}, ${failed} failed`
-    : `Subscribed on your account: ${r.subscribed}`);
-});
+// Settings data import also subscribes the account; Settings
+// awaits that half and shows one combined toast. No listener
+// here — a second toast on the account event overwrote the
+// local-import message before it could be read.
 
 function wireKeyboard() {
   window.addEventListener("keydown", (e) => {

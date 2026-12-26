@@ -31,6 +31,16 @@ pub fn parse_channel_header(resp: &Value, channel_id: &str) -> Channel {
         ch.description = parse::text_of(&h["description"]);
         ch.handle = parse::text_of(&h["metadata"]["contentMetadataViewModel"]);
         ch.thumbnails = sources_to_thumbs(&h["image"]["decoratedAvatarViewModel"]["avatar"]["avatarViewModel"]["image"]["sources"]);
+        if ch.thumbnails.is_empty() {
+            // The header image is not always the decorated shape:
+            // a bare avatarViewModel, or a decorated avatar
+            // carrying the image directly, left the channel page
+            // with no avatar at all.
+            ch.thumbnails = parse::deep_channel_thumbnails(&h["image"], 0);
+        }
+        if ch.thumbnails.is_empty() {
+            ch.thumbnails = parse::avatar_node_thumbnails(&h["image"]);
+        }
         ch.subscribers = metadata_contains_subscribers(h);
         return ch;
     }
@@ -38,6 +48,9 @@ pub fn parse_channel_header(resp: &Value, channel_id: &str) -> Channel {
     if let Some(h) = resp.pointer("/header/c4TabbedHeaderRenderer") {
         ch.title = parse::runs_text(&h["title"]);
         ch.thumbnails = parse::thumbnails(&h["avatar"]);
+        if ch.thumbnails.is_empty() {
+            ch.thumbnails = parse::avatar_node_thumbnails(&h["avatar"]);
+        }
         ch.subscribers = parse::runs_text(&h["subscriberCountText"]);
         ch.handle = parse::runs_text(&h["channelHandleText"]);
         return ch;
@@ -52,20 +65,7 @@ pub fn parse_channel_header(resp: &Value, channel_id: &str) -> Channel {
 }
 
 fn sources_to_thumbs(sources: &Value) -> Vec<crate::youtube::models::Thumbnail> {
-    sources
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|t| {
-                    let url = parse::absolute_url(t.get("url")?.as_str()?);
-                    if url.is_empty() {
-                        return None;
-                    }
-                    Some(crate::youtube::models::Thumbnail { url, width: t["width"].as_u64().unwrap_or(0) as u32, height: t["height"].as_u64().unwrap_or(0) as u32 })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    parse::sources_thumbnails(sources)
 }
 
 /// The first metadata part containing "subscriber" (or a local number) in a page header.

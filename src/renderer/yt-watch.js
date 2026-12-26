@@ -74,28 +74,53 @@ export function renderWatchActions(details) {
 export function renderWatchHeader(details) {
   const d = details || {};
   const avatar = bestThumbnail(d.channelThumbnails, 110);
-  return (
-    `<h1 class="wp-title">${escapeHtml(d.title || "")}</h1>` +
-    `<div class="wp-meta">${escapeHtml(watchMetaLine(d))}</div>` +
-    `<div class="yt-watch-channel-row">` +
-    `<a class="yt-channel-link" href="#/channel/${escapeHtml(d.channelId || "")}">` +
+  const channelInner =
     (avatar
       ? `<span class="yt-avatar yt-avatar-sm"><img src="${escapeHtml(avatar)}" alt="" loading="lazy" /></span>`
       : initialDisc(d.channelName || "?", "yt-initial")) +
     `<span class="yt-channel-text"><span class="yt-channel-name">${escapeHtml(d.channelName || "")}</span>` +
     `<span class="yt-channel-subs">${escapeHtml(d.subscriberCount || "")}</span>` +
-    `</span></a>` +
+    `</span>`;
+  return (
+    `<h1 class="wp-title">${escapeHtml(d.title || "")}</h1>` +
+    `<div class="wp-meta">${escapeHtml(watchMetaLine(d))}</div>` +
+    `<div class="yt-watch-channel-row">` +
+    // No channel id, no link: "#/channel/" routed to a broken
+    // channel page (the loading header already did this).
+    (d.channelId
+      ? `<a class="yt-channel-link" href="#/channel/${escapeHtml(d.channelId)}">${channelInner}</a>`
+      : `<span class="yt-channel-link">${channelInner}</span>`) +
     renderWatchActions(d) +
     `</div>` +
     `<span class="yt-dl-progress" id="yt-dl-progress"></span>`
   );
 }
 
-/** Seconds for a "1:23" / "1:02:03" timestamp, or null. */
+/**
+ * Seconds for a "1:23" / "90:00" / "1:02:03" timestamp, or null.
+ * Two-part timestamps are minutes:seconds with minutes unbounded —
+ * long videos write chapter marks as 90:00 / 123:45, which the old
+ * [0-5]?\d minutes rule silently left unlinked.
+ */
 export function timestampSeconds(text) {
-  const m = String(text || "").match(/^(?:(\d+):)?([0-5]?\d):([0-5]\d)$/);
-  if (!m) return null;
-  return (Number(m[1]) || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  const s = String(text || "");
+  const hms = s.match(/^(\d+):([0-5]\d):([0-5]\d)$/);
+  if (hms) return Number(hms[1]) * 3600 + Number(hms[2]) * 60 + Number(hms[3]);
+  const ms = s.match(/^(\d+):([0-5]\d)$/);
+  if (ms) return Number(ms[1]) * 60 + Number(ms[2]);
+  return null;
+}
+
+/**
+ * A seek target from a description/chapter/comment timestamp,
+ * clamped inside the video: a mark past the end (9:59 on a 95s
+ * video) must land near the end, not fire `ended` and autoplay
+ * into the next video. Unknown duration leaves the target as-is.
+ */
+export function clampSeekTarget(secs, duration) {
+  const t = Math.max(0, Number(secs) || 0);
+  const d = Number(duration) || 0;
+  return d > 0 && Number.isFinite(d) ? Math.min(t, Math.max(0, d - 0.25)) : t;
 }
 
 /**
@@ -105,16 +130,28 @@ export function timestampSeconds(text) {
  */
 export function linkifyDescription(text) {
   const raw = String(text || "");
-  const token = /(https?:\/\/[^\s<>"')\]]+)|(?<![\w:])(?:\d+:)?[0-5]?\d:[0-5]\d(?![\w:])/g;
+  const token = /(https?:\/\/[^\s<>"']+)|(?<![\w:])(?:\d+:[0-5]\d:[0-5]\d|\d+:[0-5]\d)(?![\w:])/g;
   let out = "";
   let last = 0;
   for (const m of raw.matchAll(token)) {
     out += escapeHtml(raw.slice(last, m.index));
     const hit = m[0];
     if (m[1]) {
-      const url = hit.replace(/[.,;:!?]+$/, "");
+      // Trailing sentence punctuation is not part of the URL, and
+      // a closing paren/bracket only belongs to it when balanced
+      // (en.wikipedia.org/wiki/X_(disambiguation) keeps its pair,
+      // "(see https://example.com/a)" drops the outer one).
+      let url = hit.replace(/[.,;:!?]+$/, "");
+      for (const [open, close] of [["(", ")"], ["[", "]"]]) {
+        while (url.endsWith(close) &&
+               url.split(close).length > url.split(open).length) {
+          url = url.slice(0, -1).replace(/[.,;:!?]+$/, "");
+        }
+      }
       const trail = hit.slice(url.length);
-      const watch = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{6,})/);
+      const watch = url.match(/(?:youtube\.com\/(?:watch\?v=|live\/)|youtu\.be\/)([\w-]{6,})/);
+      const shorts = url.match(/youtube\.com\/shorts\/([\w-]{6,})/);
+      const playlist = url.match(/youtube\.com\/playlist\?list=([\w-]+)/);
       const channel = url.match(/youtube\.com\/channel\/([\w-]+)/);
       if (watch) {
         const tParam = (url.match(/[?&]t=([0-9hms]+)/) || [])[1] || "";
@@ -123,8 +160,13 @@ export function linkifyDescription(text) {
           : (Number((tParam.match(/(\d+)h/) || [])[1]) || 0) * 3600 +
             (Number((tParam.match(/(\d+)m/) || [])[1]) || 0) * 60 +
             (Number((tParam.match(/(\d+)s/) || [])[1]) || 0);
-        out += `<a class="yt-desc-link" href="#/watch/${escapeHtml(watch[1])}${tSecs > 0 ? `?t=${tSecs}` : ""}">${escapeHtml(url)}</a>`;
+        const list = (url.match(/[?&]list=([\w-]+)/) || [])[1] || "";
+        const query = [tSecs > 0 ? `t=${tSecs}` : "", list ? `list=${list}` : ""]
+          .filter(Boolean).join("&");
+        out += `<a class="yt-desc-link" href="#/watch/${escapeHtml(watch[1])}${query ? `?${escapeHtml(query)}` : ""}">${escapeHtml(url)}</a>`;
       }
+      else if (shorts) out += `<a class="yt-desc-link" href="#/shorts/${escapeHtml(shorts[1])}">${escapeHtml(url)}</a>`;
+      else if (playlist) out += `<a class="yt-desc-link" href="#/playlist/${escapeHtml(playlist[1])}">${escapeHtml(url)}</a>`;
       else if (channel) out += `<a class="yt-desc-link" href="#/channel/${escapeHtml(channel[1])}">${escapeHtml(url)}</a>`;
       else out += `<a class="yt-desc-link" href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(url)}</a>`;
       out += escapeHtml(trail);
@@ -240,6 +282,23 @@ export function prefetchNextVideo(api, videoId, { maxHeight, sponsorBlock, seen 
 }
 
 
+/**
+ * Queue for a mini-surface switch to `id`: the previous session's
+ * queue when it already contains the target (playlist/queue order
+ * survives the switch), else the target followed by its related
+ * list. `prevSession` is the session navigate() was called with —
+ * loadIntoMini must receive it explicitly; reading it from a
+ * navigate-only parameter name threw a ReferenceError on every
+ * mini switch, and the catch bounced to the watch hash over a
+ * black, still-audible player.
+ */
+export function miniSwitchQueue(prevSession, id, title, relatedNext) {
+  const prevQueue = Array.isArray(prevSession?.queue) ? prevSession.queue : [];
+  return prevQueue.some((v) => v && v.id === id)
+    ? prevQueue
+    : [{ id, title: title || "" }, ...(Array.isArray(relatedNext) ? relatedNext : [])];
+}
+
 /* ---------------- queue (Feature 6, UI part) ----------------
    The canonical queue is yt-state's window.youtubeQueue (item
    {id,title,channelName,channelId,thumb,durationSecs,isShort},
@@ -272,6 +331,40 @@ export function effectiveQueue(current, queueState, related) {
   push(current);
   upcoming.forEach(push);
   (related || []).forEach(push);
+  if (q.repeat === "all") {
+    items.forEach((v) => { if (v && v.id && v.id !== current?.id) out.push(v); });
+  }
+  return out;
+}
+
+/**
+ * Session queue when a base list (a playlist) owns the order:
+ * playlist items before the current video (so Previous walks the
+ * playlist), current, explicitly queued items, then the rest of
+ * the playlist. A queue edit mid-playlist used to refold the
+ * session queue from related only, silently dropping the playlist
+ * order autoplay was walking.
+ */
+export function mergeSessionQueue(current, queueState, baseList) {
+  const base = Array.isArray(baseList) ? baseList : [];
+  const q = queueState || { items: [], repeat: "off" };
+  const items = Array.isArray(q.items) ? q.items : [];
+  const atBase = base.findIndex((v) => v && current && v.id === current.id);
+  const before = atBase >= 0 ? base.slice(0, atBase) : [];
+  const after = atBase >= 0 ? base.slice(atBase + 1) : base;
+  const atQueue = items.findIndex((v) => v && current && v.id === current.id);
+  const upcoming = atQueue >= 0 ? items.slice(atQueue + 1) : items;
+  const seen = new Set();
+  const out = [];
+  const push = (v) => {
+    if (!v || !v.id || seen.has(v.id)) return;
+    seen.add(v.id);
+    out.push(v);
+  };
+  before.forEach(push);
+  push(current);
+  upcoming.forEach(push);
+  after.forEach(push);
   if (q.repeat === "all") {
     items.forEach((v) => { if (v && v.id && v.id !== current?.id) out.push(v); });
   }
@@ -1126,10 +1219,14 @@ export async function mountWatch(root, videoId, deps = {}) {
   // otherwise folded into the session when it lands), else
   // [previous history..., current, ...related] so prev/next and
   // auto-next walk the Up next list.
-  let queue = playlistVideos;
+  let queue = null;
   // Canonical queue: if this video is queued, it is the current one.
   if (youtubeQueue.list().some((v) => v.id === videoId)) youtubeQueue.setCurrent(videoId);
   const userQueue = youtubeQueue.getState();
+  if (playlistVideos) {
+    queue = mergeSessionQueue(
+      { id: videoId, title: details.title || "" }, userQueue, playlistVideos);
+  }
   if (!queue) {
     const hist = incognitoNow() ? []
       : state.watchHistory.slice(0, -1).slice(-1).map((id) => ({ id, title: "Previous video" }));
@@ -1191,12 +1288,12 @@ export async function mountWatch(root, videoId, deps = {}) {
     mountWatch(root, videoId, { ...deps, keepPosition: true });
   });
 
-  const navigate = (id, _session, opts = {}) => {
+  const navigate = (id, prevSession, opts = {}) => {
     // Internal switch while mini is the surface: load into the
     // mini card, no watch page behind it. Card clicks / watch
     // opens carry no surface intent and go to the watch page.
     if (opts.surface === "mini") {
-      loadIntoMini(id, opts).catch(() => {
+      loadIntoMini(id, prevSession, opts).catch(() => {
         location.hash = `#/watch/${id}`;
       });
       return;
@@ -1204,12 +1301,11 @@ export async function mountWatch(root, videoId, deps = {}) {
     const t = opts.startAt ? `?t=${Math.floor(opts.startAt)}` : deps.listId ? `?list=${encodeURIComponent(deps.listId)}` : "";
     location.hash = `#/watch/${id}${t}`;
   };
-  const loadIntoMini = async (id, opts = {}) => {
+  const loadIntoMini = async (id, prevSession, opts = {}) => {
     const watchData = await api.watch(id, state.maxHeight, state.sponsorBlock);
     const d = watchData.details || {};
     const relatedNext = (Array.isArray(watchData.related) ? watchData.related : [])
       .filter((v, i, a) => v?.id && v.id !== id && a.findIndex((x) => x.id === v.id) === i);
-    const prevQueue = _session?.queue || [];
     const miniSession = {
       videoId: id,
       details: d,
@@ -1221,9 +1317,7 @@ export async function mountWatch(root, videoId, deps = {}) {
       storyboard: watchData.storyboard || watchData.storyboardSpec || null,
       chapters: normalizeChapters(watchData.chapters || d.chapters, d.durationSecs || 0),
       heatmap: watchData.heatmap || watchData.mostReplayed || null,
-      queue: prevQueue.some((v) => v.id === id)
-        ? prevQueue
-        : [{ id, title: d.title || "" }, ...relatedNext],
+      queue: miniSwitchQueue(prevSession, id, d.title, relatedNext),
       autoplayNext: autoplayPref(),
       startAt: opts.startAt || 0,
       resumePlay: opts.resumePlay !== false,
@@ -1281,12 +1375,18 @@ export async function mountWatch(root, videoId, deps = {}) {
   // becomes the autoplay queue when it lands.
   if (playlistPromise && !playlistVideos) {
     playlistPromise.then((videos) => {
-      if (videos && isCurrent()) session.queue = videos;
+      if (videos && isCurrent()) {
+        // Fold in any queue edits made while the playlist loaded;
+        // assigning the raw list dropped them.
+        session.queue = mergeSessionQueue(
+          { id: videoId, title: details.title || "" },
+          youtubeQueue.getState(), videos);
+      }
     });
   }
   // Actions/comments/queue fill in while the player attaches —
   // none of them wait on stream resolution.
-  wireActions(root, { api, details, videoId, streams: session.streams });
+  wireActions(root, { api, details, videoId, streams: session.streams, subtitles: session.subtitles });
   const commentsRoot = root.querySelector("#yt-comments-root");
   if (commentsRoot) {
     mountComments(commentsRoot, watch.commentsContinuation, {
@@ -1300,9 +1400,17 @@ export async function mountWatch(root, videoId, deps = {}) {
         top: watch.commentsContinuationTop || watch.commentsTopContinuation || null,
         newest: watch.commentsContinuationNewest || watch.commentsNewestContinuation || null,
       },
+      // Timestamp in a comment seeks this video (clamped, like
+      // description timestamps), never past the end into autoplay.
+      onSeek: (secs) => {
+        const v = playerVideo();
+        v.currentTime = clampSeekTarget(secs, v.duration);
+        v.play().catch(() => {});
+        slot.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      },
     });
   }
-  wireQueuePanel(root, session, related, videoId, details);
+  wireQueuePanel(root, session, related, videoId, details, () => playlistVideos);
 
   // Attach the AniFam player chrome. A hang/failure here swaps the
   // slot overlay for an error card with Retry — title, up next and
@@ -1388,7 +1496,9 @@ export async function mountWatch(root, videoId, deps = {}) {
         : (fn) => setTimeout(fn, 0);
       idle(() => {
         if (prefetchStopped || !autoplay) return;
-        const id = nextPrefetchId(queue, videoId);
+        // Live session queue, not the mount-time list: queue edits
+        // and a late playlist change what plays next.
+        const id = nextPrefetchId(session.queue, videoId);
         if (id) runPrefetch(id);
       });
     }, 4000);
@@ -1456,7 +1566,7 @@ export async function mountWatch(root, videoId, deps = {}) {
     text.addEventListener("click", (e) => {
       const btn = e.target.closest?.("[data-seek]");
       if (!btn) return;
-      videoEl.currentTime = Number(btn.dataset.seek) || 0;
+      videoEl.currentTime = clampSeekTarget(btn.dataset.seek, videoEl.duration);
       videoEl.play().catch(() => {});
       slot.scrollIntoView({ block: "nearest", behavior: "smooth" });
     });
@@ -1482,7 +1592,7 @@ export async function mountWatch(root, videoId, deps = {}) {
 }
 
 /** Like/dislike/subscribe/share/save/download with real toggle state. */
-export function wireActions(root, { api, details, videoId, streams = [] }) {
+export function wireActions(root, { api, details, videoId, streams = [], subtitles }) {
   const likeBtn = root.querySelector("#yt-like");
   const dislikeBtn = root.querySelector("#yt-dislike");
   const subBtn = root.querySelector("#yt-subscribe");
@@ -1535,7 +1645,13 @@ export function wireActions(root, { api, details, videoId, streams = [] }) {
     paintLikeCount();
     paint(dislikeBtn, disliked);
   };
+  // One action in flight at a time: a rapid second click used to
+  // capture stale prev state (a late failure then reverted the
+  // newer toggle) and double-send subscribe.
+  let actionPending = false;
   likeBtn?.addEventListener("click", async () => {
+    if (actionPending) return;
+    actionPending = true;
     const prev = { liked, disliked };
     setLikeState(!liked, false);
     if (liked) pop(likeBtn);
@@ -1544,9 +1660,11 @@ export function wireActions(root, { api, details, videoId, streams = [] }) {
     } catch {
       setLikeState(prev.liked, prev.disliked);
       shellToast("Sign in to like videos");
-    }
+    } finally { actionPending = false; }
   });
   dislikeBtn?.addEventListener("click", async () => {
+    if (actionPending) return;
+    actionPending = true;
     const prev = { liked, disliked };
     // Backend has dislike + removeLike; removing a dislike is the
     // same removelike endpoint in InnerTube. YouTube serves no
@@ -1558,16 +1676,21 @@ export function wireActions(root, { api, details, videoId, streams = [] }) {
     } catch {
       setLikeState(prev.liked, prev.disliked);
       shellToast("Sign in to dislike videos");
-    }
+    } finally { actionPending = false; }
   });
   subBtn?.addEventListener("click", async () => {
+    if (actionPending) return;
+    if (!details.channelId) { shellToast("Channel is not available for this video"); return; }
+    actionPending = true;
     try {
       await api.action({ kind: subscribed ? "unsubscribe" : "subscribe", channelId: details.channelId });
       subscribed = !subscribed;
       subBtn.textContent = subscribed ? "Subscribed" : "Subscribe";
       subBtn.classList.toggle("on", subscribed);
+      subBtn.setAttribute("aria-pressed", String(subscribed));
       shellToast(subscribed ? `Subscribed to ${details.channelName || "channel"}` : "Unsubscribed");
     } catch { shellToast("Sign in to subscribe"); }
+    finally { actionPending = false; }
   });
   root.querySelector("#yt-share")?.addEventListener("click", async () => {
     const url = `https://www.youtube.com/watch?v=${videoId}`;
@@ -1577,10 +1700,17 @@ export function wireActions(root, { api, details, videoId, streams = [] }) {
     } catch { shellToast(url); }
   });
   saveBtn?.addEventListener("click", () => {
-    if (root.querySelector(".yt-save-picker")) {
-      root.querySelector(".yt-save-picker").remove();
+    const openPicker = root.querySelector(".yt-save-picker");
+    if (openPicker) {
+      // Through the picker's own close: a bare remove() leaked its
+      // shell layer, and chrome then ignored player keys (layer
+      // open) until an Esc happened to clear the stale layer.
+      if (openPicker._ytClose) openPicker._ytClose();
+      else openPicker.remove();
+      saveBtn.setAttribute("aria-expanded", "false");
       return;
     }
+    saveBtn.setAttribute("aria-expanded", "true");
     openSavePicker(root, saveBtn, {
       api,
       videoId,
@@ -1599,6 +1729,9 @@ export function wireActions(root, { api, details, videoId, streams = [] }) {
       videoId,
       details,
       streams,
+      // The watch tracks, so the modal offers the real subtitle
+      // choices instead of a generic default-or-none.
+      subtitles,
       onStarted: () => paint(dlBtn, true, "Downloading…"),
     });
   });
@@ -1606,16 +1739,20 @@ export function wireActions(root, { api, details, videoId, streams = [] }) {
 
 /** Queue panel wiring: reorder/remove/clear/repeat/shuffle, and
  *  keeping the live session queue in step with window.youtubeQueue. */
-function wireQueuePanel(root, session, related, videoId, details) {
+function wireQueuePanel(root, session, related, videoId, details, getPlaylist = () => null) {
   const host = root.querySelector("#yt-queue-host");
   if (!host) return;
   const repaint = () => {
     const q = youtubeQueue.getState();
     host.innerHTML = renderQueuePanel(q);
     // Autoplay walks the session queue: refold it in place so a
-    // queue edit mid-video changes what plays next.
-    session.queue = effectiveQueue(
-      { id: videoId, title: details.title || "" }, q, related);
+    // queue edit mid-video changes what plays next. A playlist
+    // base keeps its order (merge), it is not replaced by related.
+    const current = { id: videoId, title: details.title || "" };
+    const playlist = getPlaylist();
+    session.queue = playlist
+      ? mergeSessionQueue(current, q, playlist)
+      : effectiveQueue(current, q, related);
   };
   if (root._ytQueueUnsub) root._ytQueueUnsub();
   root._ytQueueUnsub = youtubeQueue.subscribe(repaint);
@@ -1646,7 +1783,7 @@ function wireChapters(root, chapters, videoEl) {
   host.addEventListener("click", (e) => {
     const row = e.target.closest?.("[data-chapter-start]");
     if (!row) return;
-    videoEl.currentTime = Number(row.dataset.chapterStart) + 0.01;
+    videoEl.currentTime = clampSeekTarget(Number(row.dataset.chapterStart) + 0.01, videoEl.duration);
     videoEl.play().catch(() => {});
     root.querySelector("#yt-player-slot")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   });
@@ -1710,7 +1847,9 @@ async function createPlaylistVia(api, name, videoId) {
 
 /** Opens the picker anchored under the Save pill. */
 function openSavePicker(root, saveBtn, { api, videoId, onSaved }) {
-  root.querySelector(".yt-save-picker")?.remove();
+  const stale = root.querySelector(".yt-save-picker");
+  if (stale?._ytClose) stale._ytClose();
+  else stale?.remove();
   const picker = document.createElement("div");
   picker.className = "yt-save-picker";
   picker.setAttribute("role", "dialog");
@@ -1721,8 +1860,10 @@ function openSavePicker(root, saveBtn, { api, videoId, onSaved }) {
   const close = () => {
     unregister();
     picker.remove();
+    saveBtn.setAttribute("aria-expanded", "false");
     document.removeEventListener("pointerdown", onOutside, true);
   };
+  picker._ytClose = close;
   const onOutside = (e) => {
     if (!picker.contains(e.target) && e.target !== saveBtn && !saveBtn.contains(e.target)) close();
   };

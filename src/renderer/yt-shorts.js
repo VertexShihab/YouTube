@@ -751,7 +751,7 @@ export function renderShortSlide(item, { active = false, eager = active } = {}) 
     `</div>` +
     `<div class="yt-short-title" data-short-title>${escapeHtml(it.title)}</div>` +
     `</div>` +
-    `<div class="yt-short-progress" data-short-progress role="slider" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>` +
+    `<div class="yt-short-progress" data-short-progress role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>` +
     `</div>` +
     `<div class="yt-short-rail">` +
     railButton("like", "thumbUp", "Like", formatCountLabel(it.likeCount)) +
@@ -1469,6 +1469,20 @@ export async function mountShortsPlayer(root, deps = {}) {
   let destroyed = false;
   let tornDown = false;
   let loadingMore = false;
+  // A next-step asked for while a page (or the first feed) is
+  // still loading: honoured when the page lands instead of
+  // being dropped, which left the user stuck on the tail Short.
+  let pendingAdvance = false;
+  // Destination of a programmatic smooth scroll. The observer /
+  // scroll handler must not activate slides passed on the way
+  // (or the slide just left, whose observer entry can arrive
+  // after setActive) — that reverted End/Home jumps.
+  let programmaticTarget = null;
+  let programmaticTimer = null;
+  // Like/save/subscribe actions serialise per Short: a fast
+  // double-click used to read the same pre-click state twice
+  // and send "like" twice instead of toggling off.
+  const actionChains = new Map();
   let commentsOpen = false;
   let muted = false;
   try { muted = localStorage.getItem(MUTE_KEY) === "1"; } catch { /* default sound on */ }
@@ -1553,6 +1567,14 @@ export async function mountShortsPlayer(root, deps = {}) {
       if (video) video.muted = muted || slide.dataset.frameGate !== "open";
       if (audio) audio.muted = muted;
     });
+  }
+
+  // One mute path: the M key used to toggle without persisting,
+  // so the button and the key disagreed after a reopen.
+  function setMuted(next) {
+    muted = next;
+    try { localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch { /* ignore */ }
+    paintMute();
   }
 
   function paintNav() {
@@ -1721,7 +1743,16 @@ export async function mountShortsPlayer(root, deps = {}) {
       if (isProxyMediaUrl(entry.videoUrl)) targetVideo.crossOrigin = "anonymous";
       else targetVideo.removeAttribute("crossorigin");
       targetVideo.preload = "auto";
-      if (targetVideo.getAttribute("src") !== entry.videoUrl) targetVideo.src = entry.videoUrl;
+      if (targetVideo.getAttribute("src") !== entry.videoUrl) {
+        // A new source has presented no frame yet (error
+        // re-resolve, expired URL): poster back up and the audio
+        // gate re-closed, or the stage sat transparent with the
+        // audio running ahead of the picture.
+        targetSlide.dataset.frameGate = "closed";
+        targetSlide.classList.remove("has-frame");
+        targetAudio.pause();
+        targetVideo.src = entry.videoUrl;
+      }
       targetVideo.muted = muted || targetSlide.dataset.frameGate !== "open";
       if (entry.audioUrl && entry.kind === "dash_pair") {
         targetAudio.dataset.directSrc = entry.directAudioSrc;
@@ -1921,8 +1952,24 @@ export async function mountShortsPlayer(root, deps = {}) {
     return out;
   }
 
+  /** Honour a next-step queued while loading, if a next Short
+   *  now exists. Returns true when it advanced. */
+  function consumePendingAdvance() {
+    if (!pendingAdvance || destroyed) return false;
+    if (activeIndex < items.length - 1) {
+      pendingAdvance = false;
+      goTo(activeIndex + 1);
+      return true;
+    }
+    return false;
+  }
+
   async function loadMore({ advance = false } = {}) {
-    if (loadingMore || destroyed || feedPending) return;
+    if (destroyed) return;
+    if (loadingMore || feedPending) {
+      if (advance) pendingAdvance = true;
+      return;
+    }
     loadingMore = true;
     if (endEl) endEl.hidden = true;
     try {
@@ -1936,8 +1983,10 @@ export async function mountShortsPlayer(root, deps = {}) {
         appendSlides(result.added, firstNew);
         syncFeedCache();
         preloadAround(activeIndex);
-        if (advance && activeIndex < items.length - 1) goTo(activeIndex + 1);
+        if (advance) pendingAdvance = true;
+        consumePendingAdvance();
       } else if (!destroyed && endEl) {
+        pendingAdvance = false;
         // Every source came back duplicate/empty this round. Not
         // the end of Shorts: a retry button (fresh seeds), never
         // "You are all caught up".
@@ -1950,6 +1999,7 @@ export async function mountShortsPlayer(root, deps = {}) {
         }, { once: true });
       }
     } catch {
+      pendingAdvance = false;
       // Keep tokens/seeds: scrolling or the button retries.
       toast("More Shorts could not load — scroll to retry");
       if (!destroyed && endEl) {
@@ -1972,6 +2022,7 @@ export async function mountShortsPlayer(root, deps = {}) {
   function setActive(i, { scroll = false } = {}) {
     const next = Math.max(0, Math.min(i, items.length - 1));
     const changed = next !== activeIndex;
+    const prevIndex = activeIndex;
     activeIndex = next;
     slides().forEach((slide, idx) => {
       slide.classList.toggle("active", idx === next);
@@ -1982,7 +2033,46 @@ export async function mountShortsPlayer(root, deps = {}) {
     if (session.feed && items[next]?.id) session.feed.activeId = items[next].id;
     if (scroll) {
       const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-      feedEl.scrollTo({ top: next * feedEl.clientHeight, behavior: reduce ? "auto" : "smooth" });
+      programmaticTarget = next;
+      clearTimeout(programmaticTimer);
+      // Settle check: a long smooth scroll (End/Home across many
+      // slides, or a janky frame budget) can outlast a flat
+      // timeout while still travelling — reverting then stole
+      // the jump back to the start slide. Only settle once the
+      // feed rests on a snap point; while it is mid-travel,
+      // keep waiting (bounded). A native swipe interrupting the
+      // scroll rests on its own snap point and settles there.
+      let settleChecks = 0;
+      let lastPos = null;
+      let stableChecks = 0;
+      const settle = () => {
+        if (destroyed || programmaticTarget !== next) return;
+        const h = feedEl.clientHeight;
+        if (!h) { programmaticTarget = null; return; }
+        const pos = feedEl.scrollTop / h;
+        const landed = Math.round(pos);
+        const aligned = Math.abs(pos - landed) * h < 3;
+        const stable = lastPos !== null && Math.abs(pos - lastPos) * h < 1;
+        stableChecks = stable ? stableChecks + 1 : 0;
+        lastPos = pos;
+        // Mid-travel, or resting somewhere that is not the
+        // target but may not have started travelling yet: wait
+        // for a stable snap point before settling.
+        if ((!aligned || (landed !== next && stableChecks < 2)) && settleChecks++ < 12) {
+          programmaticTimer = setTimeout(settle, 450);
+          return;
+        }
+        programmaticTarget = null;
+        if (landed !== activeIndex && landed >= 0 && landed < items.length) setActive(landed);
+      };
+      programmaticTimer = setTimeout(settle, 900);
+      // Multi-slide jumps go instant: scroll-snap-stop:always
+      // stops a smooth scroll at the first snap point it
+      // crosses, so End/Home landed one slide away with the
+      // destination Short playing offscreen. Adjacent moves
+      // keep the smooth snap.
+      const far = Math.abs(next - prevIndex) > 1;
+      feedEl.scrollTo({ top: next * feedEl.clientHeight, behavior: reduce || far ? "auto" : "smooth" });
     }
     if (items[next]?.id) {
       try {
@@ -2009,7 +2099,12 @@ export async function mountShortsPlayer(root, deps = {}) {
 
   const goTo = (i) => {
     if (i > items.length - 1) { loadMore({ advance: true }); return; }
-    setActive(i, { scroll: true });
+    const next = Math.max(0, i);
+    // ArrowUp at the top / Home on the first Short is not a
+    // play command: it used to resume a paused Short (and
+    // re-claim audio from the mini).
+    if (next === activeIndex) return;
+    setActive(next, { scroll: true });
   };
 
   /* ------------------------- feed resolution ----------------------- */
@@ -2066,6 +2161,7 @@ export async function mountShortsPlayer(root, deps = {}) {
         if (!cached) syncFeedCache();
         paintNav();
         preloadAround(activeIndex);
+        if (!consumePendingAdvance() && pendingAdvance) loadMore({ advance: true });
         return;
       }
       teardown();
@@ -2092,6 +2188,7 @@ export async function mountShortsPlayer(root, deps = {}) {
       }
       syncFeedCache();
       setActive(0);
+      consumePendingAdvance();
       return;
     }
     // Seed or cached paint: refresh the seed's metadata from the
@@ -2119,7 +2216,7 @@ export async function mountShortsPlayer(root, deps = {}) {
     // first paint. Deduped when ambient already painted.
     ambient.show(items[activeIndex]);
     ambient.preload(items[activeIndex + 1]);
-    if (activeIndex >= items.length - SHORTS_PREFETCH_AHEAD) loadMore();
+    if (!consumePendingAdvance() && activeIndex >= items.length - SHORTS_PREFETCH_AHEAD) loadMore();
   }
 
   /* ---------------------------- comments --------------------------- */
@@ -2173,10 +2270,15 @@ export async function mountShortsPlayer(root, deps = {}) {
   function paintRailState(slide, item) {
     if (!slide || !item) return;
     const stateFor = liked.get(item.id) || null;
-    slide.querySelector('[data-short-action="like"]')?.classList.toggle("on", stateFor === "like");
-    slide.querySelector('[data-short-action="dislike"]')?.classList.toggle("on", stateFor === "dislike");
+    const likeBtn = slide.querySelector('[data-short-action="like"]');
+    likeBtn?.classList.toggle("on", stateFor === "like");
+    likeBtn?.setAttribute("aria-pressed", String(stateFor === "like"));
+    const dislikeBtn = slide.querySelector('[data-short-action="dislike"]');
+    dislikeBtn?.classList.toggle("on", stateFor === "dislike");
+    dislikeBtn?.setAttribute("aria-pressed", String(stateFor === "dislike"));
     const saveBtn = slide.querySelector('[data-short-action="save"]');
     saveBtn?.classList.toggle("on", saved.has(item.id));
+    saveBtn?.setAttribute("aria-pressed", String(saved.has(item.id)));
     const saveCount = slide.querySelector('[data-count="save"]');
     if (saveCount) saveCount.textContent = saved.has(item.id) ? "Saved" : "Save";
   }
@@ -2186,9 +2288,7 @@ export async function mountShortsPlayer(root, deps = {}) {
     const item = items[i];
     if (!item) return;
     if (action === "mute") {
-      muted = !muted;
-      try { localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch { /* ignore */ }
-      paintMute();
+      setMuted(!muted);
       return;
     }
     if (!item.id) return; // skeleton: nothing to act on yet
@@ -2222,52 +2322,110 @@ export async function mountShortsPlayer(root, deps = {}) {
       }
       return;
     }
+    // State-changing rail actions serialise per Short and read
+    // their current state inside the queue, so a fast
+    // double-click toggles (like -> removeLike) instead of
+    // sending the same action twice off stale state.
+    const queue = (fn) => {
+      const prev = actionChains.get(item.id) || Promise.resolve();
+      const run = prev.then(fn, fn);
+      actionChains.set(item.id, run.catch(() => {}));
+      return run;
+    };
     if (action === "like" || action === "dislike") {
-      const current = liked.get(item.id) || null;
-      const next = current === action ? null : action;
-      const kind = next === null ? "removeLike" : next;
-      if (await act(kind, { videoId: item.id })) {
-        liked.set(item.id, next);
-        paintRailState(slide, item);
-      }
-      return;
+      return queue(async () => {
+        const current = liked.get(item.id) || null;
+        const next = current === action ? null : action;
+        const kind = next === null ? "removeLike" : next;
+        if (await act(kind, { videoId: item.id })) {
+          liked.set(item.id, next);
+          paintRailState(slide, item);
+        }
+      });
     }
     if (action === "save") {
-      const isSaved = saved.has(item.id);
-      const ok = await act(
-        isSaved ? "removeFromWatchLater" : "addToWatchLater",
-        { videoId: item.id },
-        isSaved ? "Removed from Watch later" : "Saved to Watch later"
-      );
-      if (ok) {
-        if (isSaved) saved.delete(item.id);
-        else saved.add(item.id);
-        paintRailState(slide, item);
-      }
-      return;
+      return queue(async () => {
+        const isSaved = saved.has(item.id);
+        const ok = await act(
+          isSaved ? "removeFromWatchLater" : "addToWatchLater",
+          { videoId: item.id },
+          isSaved ? "Removed from Watch later" : "Saved to Watch later"
+        );
+        if (ok) {
+          if (isSaved) saved.delete(item.id);
+          else saved.add(item.id);
+          paintRailState(slide, item);
+        }
+      });
     }
     if (action === "subscribe") {
-      if (!item.channelId) {
-        toast("Channel is still loading");
-        return;
-      }
-      if (item.subscribed) {
-        const ok = await confirmModal({
-          title: `Unsubscribe from ${item.channelName || item.channelHandle || "this channel"}?`,
-          confirmLabel: "Unsubscribe",
-          danger: true,
-        });
-        if (!ok) return;
-        if (await act("unsubscribe", { channelId: item.channelId }, "Unsubscribed")) {
-          item.subscribed = false;
-          paintSlideMeta(i);
+      return queue(async () => {
+        if (!item.channelId) {
+          toast("Channel is still loading");
+          return;
         }
-      } else if (await act("subscribe", { channelId: item.channelId }, "Subscribed")) {
-        item.subscribed = true;
-        paintSlideMeta(i);
-      }
+        if (item.subscribed) {
+          const ok = await confirmModal({
+            title: `Unsubscribe from ${item.channelName || item.channelHandle || "this channel"}?`,
+            confirmLabel: "Unsubscribe",
+            danger: true,
+          });
+          if (!ok) return;
+          if (await act("unsubscribe", { channelId: item.channelId }, "Unsubscribed")) {
+            item.subscribed = false;
+            paintSlideMeta(slides().indexOf(slide));
+          }
+        } else if (await act("subscribe", { channelId: item.channelId }, "Subscribed")) {
+          item.subscribed = true;
+          paintSlideMeta(slides().indexOf(slide));
+        }
+      });
     }
   }
+
+  /** Seek the slide's video (+ separate audio) to a progress-bar
+   *  x position; the bar paints at once so a drag tracks the
+   *  pointer even between timeupdate ticks. */
+  function seekToClientX(progress, slide, clientX) {
+    const video = slide?.querySelector(".yt-short-video");
+    const audio = slide?.querySelector(".yt-short-audio");
+    if (!video?.duration || !Number.isFinite(video.duration)) return;
+    const rect = progress.getBoundingClientRect();
+    if (!rect.width) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const target = Math.min(ratio * video.duration, Math.max(0, video.duration - 0.05));
+    if (Math.abs(target - video.currentTime) > 0.03) {
+      video.currentTime = target;
+      if (audio?.getAttribute("src")) {
+        try { audio.currentTime = target; } catch { /* ignore */ }
+      }
+    }
+    const bar = progress.querySelector("i");
+    if (bar) bar.style.width = `${ratio * 100}%`;
+    progress.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+  }
+
+  // Drag scrubbing: press-and-move on the progress bar seeks
+  // live (a plain click still seeks via the click handler).
+  let seekDrag = null;
+  feedEl.addEventListener("pointerdown", (e) => {
+    const progress = e.target.closest?.("[data-short-progress]");
+    const slide = e.target.closest?.(".yt-short-slide");
+    if (!progress || !slide) return;
+    e.preventDefault();
+    seekDrag = { progress, slide, pointerId: e.pointerId };
+    try { progress.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+    seekToClientX(progress, slide, e.clientX);
+  });
+  feedEl.addEventListener("pointermove", (e) => {
+    if (!seekDrag || e.pointerId !== seekDrag.pointerId) return;
+    seekToClientX(seekDrag.progress, seekDrag.slide, e.clientX);
+  });
+  const endSeekDrag = (e) => {
+    if (seekDrag && e.pointerId === seekDrag.pointerId) seekDrag = null;
+  };
+  feedEl.addEventListener("pointerup", endSeekDrag);
+  feedEl.addEventListener("pointercancel", endSeekDrag);
 
   feedEl.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-short-action]");
@@ -2279,14 +2437,7 @@ export async function mountShortsPlayer(root, deps = {}) {
     }
     const progress = e.target.closest("[data-short-progress]");
     if (progress && slide) {
-      const video = slide.querySelector(".yt-short-video");
-      const audio = slide.querySelector(".yt-short-audio");
-      if (video?.duration) {
-        const rect = progress.getBoundingClientRect();
-        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-        video.currentTime = ratio * video.duration;
-        if (audio?.getAttribute("src")) audio.currentTime = video.currentTime;
-      }
+      seekToClientX(progress, slide, e.clientX);
       return;
     }
     // Stage click toggles play/pause (not on links/buttons/bottom).
@@ -2323,6 +2474,9 @@ export async function mountShortsPlayer(root, deps = {}) {
     if (e.type === "playing") {
       slide.classList.add("has-frame");
       slide.classList.remove("loading");
+      // Playing again: a later stream expiry earns its own
+      // one re-resolve instead of wedging on the old flag.
+      delete slide.dataset.streamRetried;
       // Audio gate: rVFC opens it on the presented frame; this is
       // the bounded fallback (no rVFC, or it never fires), and the
       // stall-resume path (audio held on `waiting`).
@@ -2428,15 +2582,33 @@ export async function mountShortsPlayer(root, deps = {}) {
       const direct = el.dataset.directSrc;
       if (direct && el.getAttribute("src") !== direct) {
         // Proxy URL failed: direct URL, and direct must not carry
-        // crossOrigin (googlevideo has no CORS). Re-close the
-        // audio gate: the new source has presented no frame yet.
-        if (slide) {
-          slide.dataset.frameGate = "closed";
-          slide.querySelector(".yt-short-audio")?.pause();
-        }
+        // crossOrigin (googlevideo has no CORS).
         el.removeAttribute("crossorigin");
         el.src = direct;
-        if (slide?.classList.contains("active")) playSlide(slides().indexOf(slide));
+        if (el.classList.contains("yt-short-video")) {
+          // New video source has presented no frame yet: poster
+          // back up, audio gate re-closed, and re-arm the frame
+          // callback so the gate reopens on the presented frame
+          // (it was only registered in attach()).
+          if (slide) {
+            slide.dataset.frameGate = "closed";
+            slide.classList.remove("has-frame");
+            slide.querySelector(".yt-short-audio")?.pause();
+            watchFirstFrame(slide, el, item?.id);
+          }
+          if (slide?.classList.contains("active")) playSlide(slides().indexOf(slide));
+        } else if (slide?.classList.contains("active") && slide.dataset.frameGate === "open") {
+          // Audio-only fallback: the picture never stopped, so
+          // the gate stays open — closing it muted the Short
+          // for good (no new frame/playing event reopens it).
+          // Restart the audio at the video's timestamp.
+          const video = slide.querySelector(".yt-short-video");
+          el.muted = muted;
+          if (video && !video.paused) {
+            try { el.currentTime = video.currentTime || 0; } catch { /* ignore */ }
+            el.play().catch(() => {});
+          }
+        }
         return;
       }
       // Direct (or cached) URL failed too: drop the cached
@@ -2476,6 +2648,16 @@ export async function mountShortsPlayer(root, deps = {}) {
     scrollTimer = setTimeout(() => {
       if (destroyed || !feedEl.clientHeight) return;
       const i = Math.round(feedEl.scrollTop / feedEl.clientHeight);
+      // Mid programmatic scroll the feed passes other slides;
+      // only the destination may activate (the guard timer in
+      // setActive settles wherever it actually landed).
+      if (programmaticTarget !== null) {
+        if (i === programmaticTarget) {
+          programmaticTarget = null;
+          clearTimeout(programmaticTimer);
+        }
+        return;
+      }
       if (i !== activeIndex && i >= 0 && i < items.length) setActive(i);
     }, 90);
   };
@@ -2488,7 +2670,11 @@ export async function mountShortsPlayer(root, deps = {}) {
             for (const entry of entries) {
               if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
                 const i = slides().indexOf(entry.target);
-                if (i >= 0 && i !== activeIndex) setActive(i);
+                if (i < 0) continue;
+                // Stale/passed slides during a programmatic
+                // smooth scroll must not steal activation back.
+                if (programmaticTarget !== null && i !== programmaticTarget) continue;
+                if (i !== activeIndex) setActive(i);
               }
             }
           },
@@ -2522,9 +2708,21 @@ export async function mountShortsPlayer(root, deps = {}) {
       const video = slide?.querySelector(".yt-short-video");
       if (video?.paused) playSlide(activeIndex);
       else pauseSlide(slide);
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      // Seek ∓5s like youtube.com Shorts; up/down stay navigation.
+      const slide = slideAt(activeIndex);
+      const video = slide?.querySelector(".yt-short-video");
+      const audio = slide?.querySelector(".yt-short-audio");
+      if (video?.duration) {
+        e.preventDefault();
+        const delta = e.key === "ArrowRight" ? 5 : -5;
+        video.currentTime = Math.max(0, Math.min(video.duration - 0.05, video.currentTime + delta));
+        if (audio?.getAttribute("src")) {
+          try { audio.currentTime = video.currentTime; } catch { /* ignore */ }
+        }
+      }
     } else if (e.key === "m" || e.key === "M") {
-      muted = !muted;
-      paintMute();
+      setMuted(!muted);
     }
   };
   window.addEventListener("keydown", onKey);
@@ -2545,6 +2743,7 @@ export async function mountShortsPlayer(root, deps = {}) {
     observer?.disconnect();
     mutation?.disconnect();
     clearTimeout(scrollTimer);
+    clearTimeout(programmaticTimer);
     // Keep the session cache (feed/streams/crops) for reopen; only
     // this mount's media elements stop. Remember where we were.
     if (session.feed && items[activeIndex]?.id) {

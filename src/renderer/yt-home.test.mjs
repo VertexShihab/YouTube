@@ -89,6 +89,15 @@ test("renderPlaylistCard and renderChannelCard", () => {
   const c = search.renderChannelCard({ id: "UC2", title: "C2", handle: "@c2", subscribers: "5K", thumbnails: [] });
   assert.ok(c.includes('href="#/channel/UC2"'));
   assert.ok(c.includes("@c2"));
+  // Animated avatar: primary src drops the static -k-…-rj params,
+  // served URL stays as fallback, sized variant as retry.
+  const served = "https://yt3.googleusercontent.com/ytc/abc=s88-c-k-c0x00ffffff-no-rj";
+  const animated = search.renderChannelCard({
+    id: "UC3", title: "C3", thumbnails: [{ url: served, width: 88, height: 88 }],
+  });
+  assert.ok(animated.includes('src="https://yt3.googleusercontent.com/ytc/abc=s88-c-no"'), animated);
+  assert.ok(animated.includes(`data-ava-fallback="${served}"`));
+  assert.ok(animated.includes('data-avatar-retry="https://yt3.googleusercontent.com/ytc/abc=s176-c-no"'));
 });
 
 test("renderHomePage hero uses first shelf, max 8 slides, chips carry params", () => {
@@ -310,7 +319,7 @@ test("cards: srcset+sizes, first two rows eager (first row priority), rest lazy 
   assert.ok(lazy.includes('decoding="async"'));
   assert.ok(!lazy.includes("fetchpriority"));
 
-  const shelf = home.renderShelf({ title: "S", videos: Array(10).fill(v) }, 0, { eagerFirstRow: true });
+  const shelf = home.renderShelf({ title: "S", videos: Array.from({ length: 10 }, (_, i) => ({ ...v, id: `vid${i}XYZ_-` })) }, 0, { eagerFirstRow: true });
   // Thumb + channel avatar per card follow the same eager rule.
   assert.equal((shelf.match(/loading="eager"/g) || []).length, 16);
   assert.equal((shelf.match(/fetchpriority="high"/g) || []).length, 4);
@@ -1084,7 +1093,7 @@ test("channelAvatar: own avatar, cached borrow, disc last", () => {
   const html = home.channelAvatar(withAva);
   assert.ok(html.includes("yt-chan-ava"));
   assert.ok(html.includes("s176"), "backend size first");
-  assert.ok(html.includes('data-avatar-retry="https://yt3.googleusercontent.com/abc=s88-c-k-c0x00ffffff-no-rj"'));
+  assert.ok(html.includes('data-avatar-retry="https://yt3.googleusercontent.com/abc=s88-c-no"'));
   // Same channel without its own avatar (history/continue shape)
   // borrows the cached one instead of the initial disc.
   const borrowed = home.channelAvatar({ id: "a2", channelId: "UCava", channelName: "Ava Chan" });
@@ -1454,4 +1463,55 @@ test("long scroll 550+ cards: repeat 0, never ends, 60 seeded fault runs", () =>
   assert.deepEqual([a.emitted.length, a.fetches, a.buttons], [b.emitted.length, b.fetches, b.buttons]);
   assert.deepEqual([a.emitted.length, a.fetches], [c.emitted.length, c.fetches]);
   assert.equal(a.unique, a.emitted.length);
+});
+
+// --- feed audit 2026-12-27 regressions ---
+test("dedupeById: first wins, id-less kept", () => {
+  const out = home.dedupeById([{ id: "a" }, { id: "b" }, { id: "a" }, { title: "x" }, null]);
+  assert.deepEqual(out.map((x) => x?.id || "none"), ["a", "b", "none", "none"]);
+  assert.deepEqual(home.dedupeById(null), []);
+});
+
+test("routeHashMatches: stale feed mounts do not paint over a new route", () => {
+  assert.equal(home.routeHashMatches("#/search/test%20music", "search", "test music"), true);
+  assert.equal(home.routeHashMatches("#/library", "search", "test"), false);
+  assert.equal(home.routeHashMatches("#/channel/UC1?tab=shorts", "channel", "UC1"), true);
+  assert.equal(home.routeHashMatches("#/subscriptions/channels", "subscriptions", "channels"), true);
+  assert.equal(home.routeHashMatches("#/subscriptions", "subscriptions", "channels"), false);
+  assert.equal(home.routeHashMatches("", "search", "x"), true); // direct mount
+  assert.equal(home.routeHashMatches("#/", "home"), true);
+});
+
+test("viewCountText-only videos show views on cards, hero and search rows", () => {
+  const v = { ...video, viewCount: null, viewCountText: "1.2M views" };
+  assert.ok(home.renderVideoCard(v).includes("1.2M views"));
+  assert.ok(home.renderHeroInfo(v).includes("1.2M views"));
+  assert.ok(search.renderVideoRow(v).includes("1.2M views"));
+});
+
+test("renderShelf and Continue shelf drop duplicate ids", () => {
+  const shelf = home.renderShelf({ title: "S", videos: [video, video, { ...video, id: "other1" }] });
+  assert.equal((shelf.match(/data-video-id=/g) || []).length, 2);
+  const cont = home.renderContinueShelf([
+    { video, progress: 0.4, t: 10 }, { video, progress: 0.4, t: 10 },
+  ]);
+  assert.equal((cont.match(/data-video-id=/g) || []).length, 1);
+});
+
+test("search: dedupe within page, live filter uses watching text, age seconds", () => {
+  const page = {
+    videos: [video, video, { ...video, id: "live1", isLive: false, publishedTime: "1.2K watching" }],
+    channels: [{ id: "UC1", title: "A" }, { id: "UC1", title: "A" }],
+    playlists: [{ id: "PL1", title: "P" }, { id: "PL1", title: "P" }],
+    continuation: "tok",
+  };
+  const all = search.applySearchFilters(page, {});
+  assert.deepEqual(all.videos.map((v) => v.id), ["abc123", "live1"]);
+  assert.equal(all.channels.length, 1);
+  assert.equal(all.playlists.length, 1);
+  const live = search.applySearchFilters(page, { type: "live" });
+  assert.deepEqual(live.videos.map((v) => v.id), ["live1"]);
+  assert.ok(search.publishedAgeDays("30 seconds ago") < search.publishedAgeDays("2 minutes ago"));
+  const html = search.renderSearchPage(page, "q");
+  assert.equal((html.match(/data-video-id="abc123"/g) || []).length, 1);
 });

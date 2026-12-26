@@ -13,7 +13,7 @@ import {
   escapeHtml, isIncognito, saveLocalSubscriptions, saveLocalPlaylists, saveLocalPlaylistVideos, bestThumbnail,
 } from "./yt-state.js";
 import { readDiskCache, LIBRARY_DISK_KEY, SUBSCRIPTIONS_DISK_KEY } from "./yt-cache.js";
-import { offlineBannerHtml, applyDeArrow } from "./yt-home.js";
+import { offlineBannerHtml, applyDeArrow, dedupeById, feedRouteCurrent, sentinelNear, MAX_CHAIN_PAGES, wireCardMenus } from "./yt-home.js";
 import { renderVideoRow } from "./yt-search.js";
 import { renderVideoCard, renderShortCard, wireHoverPreview } from "./yt-home.js";
 import {
@@ -69,7 +69,7 @@ function sectionCount(library, key) {
 }
 
 /** One category box (VertexTV cat-box: cover disc, name, sub, chevron). */
-export function renderLibraryBox(library, section) {
+export function renderLibraryBox(library, section, opts = {}) {
   const s = typeof section === "string" ? sectionMeta(section) : section;
   if (!s) return "";
   const cover = sectionCover(library, s.key);
@@ -78,7 +78,7 @@ export function renderLibraryBox(library, section) {
   return (
     `<a class="yt-cat-box" style="--box-tint:${s.tint}" href="#/library?tab=${s.key}" data-library-section="${s.key}">` +
     (cover
-      ? `<span class="yt-cat-box-cover"><img src="${escapeHtml(cover)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-cover-icon="${s.iconName}" /><span class="yt-cat-box-badge">${icon(s.iconName, 14)}</span></span>`
+      ? `<span class="yt-cat-box-cover"><img src="${escapeHtml(cover)}" alt="" loading="${opts.eager ? "eager" : "lazy"}" decoding="async" referrerpolicy="no-referrer" data-cover-icon="${s.iconName}" /><span class="yt-cat-box-badge">${icon(s.iconName, 14)}</span></span>`
       : `<span class="yt-cat-box-cover yt-cat-box-icon">${icon(s.iconName, 26)}</span>`) +
     `<span class="yt-cat-box-main"><span class="yt-cat-box-name">${escapeHtml(s.label)}</span>` +
     `<span class="yt-cat-box-sub">${escapeHtml(countLabel(n, noun))} · ${escapeHtml(s.hint)}</span></span>` +
@@ -91,13 +91,13 @@ export function renderLibraryBoxes(library) {
   return (
     `<div class="yt-page yt-library">` +
     `<h1 class="yt-page-title">Library</h1>` +
-    `<div class="yt-cat-box-grid">${LIBRARY_SECTIONS.map((s) => renderLibraryBox(library, s)).join("")}</div>` +
+    `<div class="yt-cat-box-grid">${LIBRARY_SECTIONS.map((s) => renderLibraryBox(library, s, { eager: true })).join("")}</div>` +
     `</div>`
   );
 }
 
 /** One playlist as a dedicated box: stacked cover, count, title. */
-export function renderPlaylistBox(playlist) {
+export function renderPlaylistBox(playlist, opts = {}) {
   const p = playlist || {};
   const thumb = bestThumbnail(p.thumbnails, 720) || p.thumb || "";
   const n = Number(p.videoCount) || 0;
@@ -106,7 +106,7 @@ export function renderPlaylistBox(playlist) {
     `<a class="yt-playlist-box" href="#/playlist/${escapeHtml(p.id)}" data-playlist-id="${escapeHtml(p.id)}">` +
     `<span class="yt-playlist-cover">` +
     (thumb
-      ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-cover-empty="1" />`
+      ? `<img src="${escapeHtml(thumb)}" alt="" loading="${opts.eager ? "eager" : "lazy"}" decoding="async" referrerpolicy="no-referrer" data-cover-empty="1" />`
       : `<span class="yt-card-thumb-empty"></span>`) +
     `<span class="yt-playlist-count">${icon("listView", 14)} ${n ? escapeHtml(countLabel(n, "video")) : "Playlist"}</span>` +
     `</span>` +
@@ -116,19 +116,19 @@ export function renderPlaylistBox(playlist) {
   );
 }
 export const renderPlaylistBoxes = (playlists) =>
-  (Array.isArray(playlists) ? playlists : []).map(renderPlaylistBox).join("");
+  dedupeById(playlists).map((pl, i) => renderPlaylistBox(pl, { eager: i < 8 })).join("");
 
 /** One library section's body from an all-sections library object. */
 export function renderLibraryTab(library, tab) {
   const lib = library || {};
   const active = sectionMeta(tab) ? tab : "history";
   if (active === "playlists") {
-    const lists = Array.isArray(lib.playlists) ? lib.playlists : [];
+    const lists = dedupeById(lib.playlists);
     return lists.length
       ? `<div class="yt-grid" id="yt-section-grid">${renderPlaylistBoxes(lists)}</div>`
       : emptyState({ iconName: "listView", title: TAB_EMPTY.playlists[0], sub: TAB_EMPTY.playlists[1] });
   }
-  const videos = Array.isArray(lib[active]) ? lib[active] : [];
+  const videos = dedupeById(lib[active]);
   return videos.length
     ? `<div class="yt-grid" id="yt-section-grid">${videos.map((v, i) => renderVideoCard(v, { eager: i < 4, href: active === "history" ? historyResumeHref(v) : undefined })).join("")}</div>`
     : emptyState({ iconName: sectionMeta(active).iconName, title: TAB_EMPTY[active][0], sub: TAB_EMPTY[active][1] });
@@ -160,7 +160,7 @@ export function renderLibraryPage(library, tab = "") {
 
 /** A section with a heading and a grid of videos (kept for callers). */
 export function renderVideoSection(title, videos, emptyText = "Nothing here yet.") {
-  const list = Array.isArray(videos) ? videos : [];
+  const list = dedupeById(videos);
   const body = list.length
     ? `<div class="yt-grid">${list.map((v, i) => renderVideoCard(v, { eager: i < 4 })).join("")}</div>`
     : `<div class="yt-empty-small">${escapeHtml(emptyText)}</div>`;
@@ -234,7 +234,11 @@ function renderHistoryItem(video, removeTokens, eager) {
 
 export function renderHistoryGroups(groups, removeTokens = {}) {
   let i = 0;
-  return (groups || [])
+  const seen = new Set();
+  const clean = (groups || [])
+    .map((g) => ({ ...g, videos: (g.videos || []).filter((v) => v?.id && !seen.has(v.id) && seen.add(v.id)) }))
+    .filter((g) => g.videos.length);
+  return clean
     .map(
       (g) =>
         `<section class="yt-history-group" data-history-group="${escapeHtml(g.title || "")}">` +
@@ -272,10 +276,11 @@ export function renderHistoryPage(page, opts = {}) {
 /* ------------------------------ playlist ------------------------------ */
 
 /** A playlist page: cover, title, count, Play all, numbered rows. */
-export function renderPlaylistPage(page) {
+export function renderPlaylistPage(page, playlistId = "") {
   const p = page || {};
   const pl = p.playlist || {};
-  const videos = Array.isArray(p.videos) ? p.videos : [];
+  const listId = pl.id || playlistId || "";
+  const videos = dedupeById(p.videos);
   const first = videos[0];
   const cover = bestThumbnail(pl.thumbnails, 720) || (first ? bestThumbnail(first.thumbnails, 720) || first.thumb || "" : "");
   const total = Number(pl.videoCount) || videos.length;
@@ -291,7 +296,7 @@ export function renderPlaylistPage(page) {
     (pl.author ? `<div class="yt-watch-meta">${escapeHtml(pl.author)}</div>` : "") +
     `<div class="yt-watch-meta">${escapeHtml(countLabel(total, "video"))}</div>` +
     (first
-      ? `<div class="btns yt-playlist-actions"><a class="btn primary" href="#/watch/${escapeHtml(first.id)}?list=${escapeHtml(pl.id || "")}">${icon("play", 16)} Play all</a></div>`
+      ? `<div class="btns yt-playlist-actions"><a class="btn primary" href="#/watch/${escapeHtml(first.id)}${listId ? `?list=${escapeHtml(listId)}` : ""}">${icon("play", 16)} Play all</a></div>`
       : "") +
     `</div></div>` +
     (videos.length
@@ -360,21 +365,30 @@ export function wireInfinite(root, pager, append) {
     more?.remove();
     if (status) status.textContent = "";
   };
+  let chaining = false;
   const load = async () => {
-    if (pager.loading || !pager.hasMore) return;
+    if (pager.loading || chaining || !pager.hasMore) return;
+    chaining = true;
     if (more) { more.disabled = true; more.textContent = "Loading…"; }
     if (status) status.textContent = "Loading more…";
     try {
-      const { items, page, done } = await pager.loadNext();
-      if (items.length || page) append(items, page);
-      if (done) finish();
-      else {
-        if (status) status.textContent = "";
-        if (more) { more.disabled = false; more.textContent = "Load more"; }
+      // Chain while the sentinel stays in prefetch range: an
+      // all-duplicate page adds no height, so the observer never
+      // refires and paging stalled (audit 2026-12-27).
+      for (let chain = 0; chain < MAX_CHAIN_PAGES && pager.hasMore; chain++) {
+        const { items, page, done } = await pager.loadNext();
+        if (!sentinel?.isConnected && !more?.isConnected) return;
+        if (items.length || page) append(items, page);
+        if (done) { finish(); return; }
+        if (!sentinelNear(root, sentinel)) break;
       }
+      if (status) status.textContent = "";
+      if (more) { more.disabled = false; more.textContent = "Load more"; }
     } catch (e) {
       if (status) status.textContent = e?.message || "Could not load more.";
       if (more) { more.disabled = false; more.textContent = "Try again"; }
+    } finally {
+      chaining = false;
     }
   };
   more?.addEventListener("click", load);
@@ -390,7 +404,7 @@ export function wireInfinite(root, pager, append) {
 
 /** The subscriptions feed. */
 export function renderSubscriptionsPage(videos) {
-  const list = Array.isArray(videos) ? videos : [];
+  const list = dedupeById(videos);
   return (
     `<div class="yt-page yt-subscriptions">` +
     `<h1 class="yt-page-title">Subscriptions</h1>` +
@@ -403,7 +417,7 @@ export function renderSubscriptionsPage(videos) {
 
 /** Shorts portrait grid (7 across at desktop width, first two rows eager); a short opens in the watch player. */
 export function renderShortsPage(shorts) {
-  const list = Array.isArray(shorts) ? shorts : [];
+  const list = dedupeById(shorts);
   return (
     `<div class="yt-page yt-shorts">` +
     `<h1 class="yt-page-title">Shorts</h1>` +
@@ -603,12 +617,12 @@ async function fetchSection(api, tab, continuation = null) {
 
 function sectionBody(tab, page) {
   if (tab === "playlists") {
-    const lists = page.playlists || [];
+    const lists = dedupeById(page.playlists);
     return lists.length
       ? `<div class="yt-grid" id="yt-section-grid">${renderPlaylistBoxes(lists)}</div>`
       : emptyState({ iconName: "listView", title: TAB_EMPTY.playlists[0], sub: TAB_EMPTY.playlists[1] });
   }
-  const videos = page.videos || [];
+  const videos = dedupeById(page.videos);
   return videos.length
     ? `<div class="yt-grid" id="yt-section-grid">${videos.map((v, i) => renderVideoCard(v, { eager: i < 4, href: tab === "history" ? historyResumeHref(v) : undefined })).join("")}</div>`
     : emptyState({ iconName: sectionMeta(tab).iconName, title: TAB_EMPTY[tab][0], sub: TAB_EMPTY[tab][1] });
@@ -619,6 +633,12 @@ function sectionBody(tab, page) {
 export async function mountLibrary(root, deps = {}, tab = "") {
   const api = deps.youtube || window.youtube;
   const section = sectionMeta(tab) ? tab : "";
+  const stillCurrent = () => {
+    if (!feedRouteCurrent("library")) return false;
+    if (typeof location === "undefined" || !location.hash.startsWith("#/")) return true;
+    const param = new URLSearchParams(location.hash.split("?")[1] || "").get("tab") || "";
+    return (sectionMeta(param) ? param : "") === section;
+  };
   if (isIncognito() && section === "history") {
     incognitoGate(root, "History is hidden in incognito");
     return;
@@ -633,6 +653,7 @@ export async function mountLibrary(root, deps = {}, tab = "") {
   try {
     if (!section) {
       const lib = await api.library();
+      if (!stillCurrent()) return;
       if (Array.isArray(lib?.playlists)) saveLocalPlaylists(lib.playlists);
       root.innerHTML = renderLibraryBoxes(lib);
       if (cachedPainted && root.firstElementChild) root.firstElementChild.dataset.pageEntered = "1";
@@ -641,6 +662,7 @@ export async function mountLibrary(root, deps = {}, tab = "") {
       return;
     }
     const page = await fetchSection(api, section);
+    if (!stillCurrent()) return;
     if (section === "playlists" && Array.isArray(page.playlists)) saveLocalPlaylists(page.playlists);
     root.innerHTML = renderLibrarySectionPage(section, sectionBody(section, page), { continuation: page.continuation });
     if (cachedPainted && root.firstElementChild) root.firstElementChild.dataset.pageEntered = "1";
@@ -648,7 +670,7 @@ export async function mountLibrary(root, deps = {}, tab = "") {
     wireCoverFallback(root);
     wireHoverPreview(root, { api, onSave: deps.onSave });
     applyDeArrow(root);
-    const firstItems = section === "playlists" ? page.playlists || [] : page.videos || [];
+    const firstItems = dedupeById(section === "playlists" ? page.playlists : page.videos);
     const pager = createPager({
       continuation: page.continuation,
       seenIds: firstItems.map((it) => it.id),
@@ -660,7 +682,9 @@ export async function mountLibrary(root, deps = {}, tab = "") {
       if (!grid || !items.length) return;
       grid.insertAdjacentHTML(
         "beforeend",
-        section === "playlists" ? renderPlaylistBoxes(items) : items.map((v) => renderVideoCard(v)).join("")
+        section === "playlists"
+          ? renderPlaylistBoxes(items)
+          : items.map((v) => renderVideoCard(v, { href: section === "history" ? historyResumeHref(v) : undefined })).join("")
       );
       paintPage(root);
       wireCoverFallback(root);
@@ -668,6 +692,7 @@ export async function mountLibrary(root, deps = {}, tab = "") {
       applyDeArrow(root);
     });
   } catch (e) {
+    if (!stillCurrent()) return;
     if (isNotSignedIn(e)) signInGate(root, "Sign in to see your library", deps);
     else if (cachedPainted) toast("Library could not refresh");
     else if (isOfflineError(e) && paintLibraryOffline(root, section)) {
@@ -692,6 +717,7 @@ export async function mountHistory(root, deps = {}) {
   root.innerHTML = skeletonHistoryPage();
   try {
     const page = await fetchSection(api, "history");
+    if (!feedRouteCurrent("history")) return;
     let groups = historyGroupsOf(page);
     let removeTokens = { ...(page.removeTokens || {}) };
     root.innerHTML = renderHistoryPage(page, { removeTokens });
@@ -733,7 +759,16 @@ export async function mountHistory(root, deps = {}) {
             const item = btn.closest(".yt-history-item");
             const groupEl = btn.closest(".yt-history-group");
             item?.remove();
+            groups = groups
+              .map((g) => ({ ...g, videos: g.videos.filter((v) => v.id !== btn.dataset.removeHistory) }))
+              .filter((g) => g.videos.length);
             if (groupEl && !groupEl.querySelector(".yt-history-item")) groupEl.remove();
+            const total = groups.reduce((n, g) => n + g.videos.length, 0);
+            const hint = root.querySelector(".yt-section-hint");
+            if (hint) hint.textContent = total
+              ? `Videos you watched · ${countLabel(total, "video")} loaded`
+              : "Videos you watched";
+            applySearch();
             if (!root.querySelector(".yt-history-item")) {
               const holder = root.querySelector("#yt-history-groups");
               if (holder) holder.innerHTML = emptyState({ iconName: "clock", title: "No watch history yet", sub: "Videos you watch while signed in will show up here." });
@@ -788,6 +823,7 @@ export async function mountHistory(root, deps = {}) {
       applySearch();
     });
   } catch (e) {
+    if (!feedRouteCurrent("history")) return;
     if (isNotSignedIn(e)) signInGate(root, "Sign in to see your history", deps);
     else if (isOfflineError(e) && paintLibraryOffline(root, "history-page")) {
       wireHoverPreview(root, { api, onSave: deps.onSave });
@@ -801,18 +837,21 @@ export async function mountPlaylist(root, playlistId, deps = {}) {
   root.innerHTML = skeletonPlaylistPage();
   try {
     const page = await api.playlist(playlistId);
+    if (!feedRouteCurrent("playlist", playlistId)) return;
     // Keep the video list for the data export (summaries carry none).
-    const knownVideos = [...(page.videos || [])];
+    const knownVideos = dedupeById(page.videos);
     if (!isIncognito()) {
       saveLocalPlaylistVideos({ id: playlistId, title: page.playlist?.title || "", author: page.playlist?.author || "", videos: knownVideos });
     }
-    root.innerHTML = renderPlaylistPage(page);
+    root.innerHTML = renderPlaylistPage(page, playlistId);
     paintPage(root);
     wireCoverFallback(root);
-    let count = (page.videos || []).length;
+    wireCardMenus(root, { api, onSave: deps.onSave });
+    applyDeArrow(root);
+    let count = knownVideos.length;
     const pager = createPager({
       continuation: page.continuation,
-      seenIds: (page.videos || []).map((v) => v.id),
+      seenIds: knownVideos.map((v) => v.id),
       fetchPage: (token) => api.playlist(playlistId, token),
       itemsOf: (p) => p.videos || [],
     });
@@ -828,8 +867,11 @@ export async function mountPlaylist(root, playlistId, deps = {}) {
         items.map((v) => `<div class="yt-playlist-row"><span class="yt-playlist-num">${++count}</span>${renderVideoRow(v)}</div>`).join("")
       );
       paintPage(root);
+      wireCardMenus(root, { api, onSave: deps.onSave });
+      applyDeArrow(root);
     });
   } catch (e) {
+    if (!feedRouteCurrent("playlist", playlistId)) return;
     mountError(root, e, () => mountPlaylist(root, playlistId, deps));
   }
 }
@@ -844,6 +886,7 @@ export async function mountSubscriptions(root, deps = {}) {
   root.innerHTML = skeletonLibrarySection("history").replace("History", "Subscriptions");
   try {
     const videos = await api.subscriptions();
+    if (!feedRouteCurrent("subscriptions")) return;
     // Local channel list for data export (deduped by channel id).
     const channels = new Map();
     for (const v of Array.isArray(videos) ? videos : []) {
@@ -871,6 +914,7 @@ export async function mountShorts(root, deps = {}) {
   root.innerHTML = skeletonShorts();
   try {
     const page = await api.home();
+    if (!feedRouteCurrent("shorts")) return;
     const shorts = [];
     const collect = (shelves) => {
       for (const shelf of shelves || []) {

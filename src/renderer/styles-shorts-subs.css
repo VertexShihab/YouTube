@@ -330,6 +330,10 @@ body.reduce-motion .yt-short-slide .yt-short-stage::after { animation: none; }
   cursor: pointer;
   display: flex;
   align-items: flex-end;
+  /* Drag scrubbing owns the pointer; a touch drag on the bar
+     must not scroll-snap the feed instead. */
+  touch-action: none;
+  outline: none;
 }
 .yt-short-progress::before {
   content: "";
@@ -339,6 +343,7 @@ body.reduce-motion .yt-short-slide .yt-short-stage::after { animation: none; }
   bottom: 0;
   height: 3px;
   background: rgba(255, 255, 255, 0.3);
+  transition: height 0.12s ease;
 }
 .yt-short-progress i {
   position: relative;
@@ -346,7 +351,12 @@ body.reduce-motion .yt-short-slide .yt-short-stage::after { animation: none; }
   height: 3px;
   width: 0;
   background: var(--accent, #ff3048);
+  transition: height 0.12s ease;
 }
+.yt-short-progress:hover::before,
+.yt-short-progress:hover i,
+.yt-short-progress:focus-visible::before,
+.yt-short-progress:focus-visible i { height: 5px; }
 
 /* Right rail */
 .yt-short-rail {
