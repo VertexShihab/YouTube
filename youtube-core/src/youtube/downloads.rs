@@ -81,6 +81,11 @@ pub struct DownloadMeta {
     pub subtitle_lang: String,
     #[serde(default)]
     pub subtitle_name: String,
+    /// True when the user explicitly chose "no subtitles", so a
+    /// resume does not silently add the default track. Empty
+    /// `subtitle_lang` without this means "default track".
+    #[serde(default)]
+    pub subtitle_none: bool,
 }
 
 /// One subtitle track to save beside the media. The URL is transient

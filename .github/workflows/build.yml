@@ -65,7 +65,10 @@ jobs:
         with:
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.7
+            ## What's new in 1.3.8
+            - A download started with subtitles set to None now
+              stays without subtitles when it is resumed, instead
+              of quietly gaining the default track.
             - Picture-in-picture opens from the mini player again.
               The PiP payload is trimmed to fit, errors are shown
               instead of failing silently, and a stuck or stale PiP

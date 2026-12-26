@@ -822,7 +822,9 @@ pub async fn yt_download_resume(app: AppHandle, state: State<'_, YtState>, id: S
     if meta.state == "complete" {
         return Ok(false);
     }
-    let subtitle_lang = if meta.subtitle_lang.is_empty() {
+    let subtitle_lang = if meta.subtitle_none {
+        Some(String::new())
+    } else if meta.subtitle_lang.is_empty() {
         None
     } else {
         Some(meta.subtitle_lang.clone())
@@ -1003,6 +1005,7 @@ async fn run_download(
         audio_only,
         subtitle_lang: subtitle.as_ref().map(|s| s.language_code.clone()).unwrap_or_default(),
         subtitle_name: subtitle.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
+        subtitle_none: want_lang.is_empty(),
     };
     dl::write_meta(dir, &meta);
 
