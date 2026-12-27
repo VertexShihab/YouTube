@@ -65,27 +65,23 @@ jobs:
         with:
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.16
-            - Home featured card is now a taller cinematic
-              banner. The thumbnail fills it with a focal
-              cover crop instead of stretching, so faces
-              and thumbnail text stay in shape.
-            - Featured title, channel and buttons sit in a
-              frosted glass panel over the artwork, with a
-              lighter scrim so more of the thumbnail shows.
-            - Letterboxed and portrait thumbnails frame
-              from their own focal point, keeping black
-              bars out of the banner.
+            ## What's new in 1.3.17
+            - Home featured title, channel and buttons now
+              sit directly on the thumbnail, transparent
+              like AniFam. The frosted glass panel is gone.
+            - A left-to-bottom gradient scrim keeps the
+              title readable on bright thumbnails without
+              covering the artwork with a box.
 
             ## Honest notes
             - Sign-in uses YouTube's unofficial web API. It may
               break when YouTube changes it, and Google may ask
               you to sign in again.
             - Measured in a local harness with mocked data
-              (441 renderer tests). Still needs testing on
-              a real PC: featured face and text crop on the
-              real feed, glass panel readability, and card
-              height on your screen.
+              (442 renderer tests). Still needs testing on
+              a real PC: featured title readability on the
+              real feed, and whether the gradient is too
+              strong or too light.
             - The installers are unsigned, so Windows SmartScreen
               may warn on first run. Choose "More info" then
               "Run anyway" if you trust this build.

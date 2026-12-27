@@ -466,25 +466,27 @@ button, input, select { font: inherit; color: inherit; }
 .hero-bg.on { opacity: 1; }
 .hero-bg::after {
   content: ""; position: absolute; inset: 0;
-  background: linear-gradient(90deg, rgba(12, 10, 14, 0.52) 0%, rgba(12, 10, 14, 0.18) 42%, transparent 68%),
-    linear-gradient(0deg, rgba(12, 10, 14, 0.58) 0%, transparent 52%);
+  /* AniFam scrim: darkens from the title side and the bottom only,
+     fading out across the art — no panel behind the text. */
+  background: linear-gradient(90deg, rgba(12, 10, 14, 0.88) 0%, rgba(12, 10, 14, 0.58) 45%, rgba(12, 10, 14, 0.12) 72%, transparent 88%),
+    linear-gradient(0deg, rgba(12, 10, 14, 0.78) 0%, rgba(12, 10, 14, 0.28) 34%, transparent 58%);
 }
 /* Shares the page inset with every shelf below it, so the title and the first
    poster line up on one edge. */
-/* B2 glass panel: title sits in frosted glass over the art, so
-   the scrim can stay light and the thumbnail stays visible.
+/* Transparent like AniFam: no glass box, border or blur behind the
+   title — the gradient scrim above carries readability.
    Hero ink is white in both themes (art card, not page). */
 .hero-info {
   position: relative; z-index: 1;
-  margin: 0 0 28px var(--gutter); padding: 22px 24px;
+  margin: 0 0 32px var(--gutter); padding: 0;
   max-width: min(620px, calc(100% - var(--gutter) * 2));
   color: #fff;
-  background: rgba(12, 11, 16, 0.58);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 18px;
-  backdrop-filter: blur(16px) saturate(1.2);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.34);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
 }
 .hero .hero-info .pill {
   background: rgba(255, 255, 255, 0.16);

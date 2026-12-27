@@ -720,12 +720,9 @@ export function renderHero(slides) {
   return (
     `<section class="hero" id="yt-hero" aria-label="Featured">` +
     `<div class="hero-bg on"${quick ? ` style="--hero-img:url(&quot;${escapeHtml(quick.url)}&quot;);--hero-pos:${crop.backgroundPosition}"` : ""}><span class="hero-art"></span></div><div class="hero-bg"><span class="hero-art"></span></div>` +
-    // Readability shade (inline: hero CSS lives in styles.css /
-    // yt.css, owned elsewhere). The stylesheet ::after already
-    // darkens from the left; this adds the bottom band the title,
-    // meta and buttons sit in, plus a soft top edge for the dots,
-    // so bright thumbs stay readable without hiding the art.
-    `<div class="hero-shade" aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;background:linear-gradient(0deg,rgba(8,6,10,0.58) 0%,rgba(8,6,10,0.18) 38%,transparent 58%),linear-gradient(90deg,rgba(8,6,10,0.42) 0%,transparent 58%)"></div>` +
+    // No glass panel and no extra shade layer: the stylesheet
+    // .hero-bg::after gradient (AniFam scrim) darkens the title
+    // side/bottom, text-shadow carries the rest.
     `<div class="hero-info"><div id="yt-hero-info" style="text-shadow:0 1px 14px rgba(0,0,0,0.55),0 1px 3px rgba(0,0,0,0.65)">${renderHeroInfo(first)}</div></div>` +
     (list.length > 1
       ? `<div class="hero-ctrl">` +

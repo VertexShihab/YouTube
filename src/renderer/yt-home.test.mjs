@@ -1037,14 +1037,30 @@ test("fix4 continue disk: epoch-stamped round trip", () => {
 test("fix4 hero: first backdrop paints inline with the title", () => {
   const html = home.renderHero([video]);
   assert.ok(html.includes('class="hero-bg on" style="--hero-img:url(&quot;https://i/2.jpg&quot;);--hero-pos:50% 14%"><span class="hero-art"></span>'));
-  // Bottom shade + title text-shadow ride inline (hero CSS files
-  // are owned elsewhere); shade must not eat clicks.
-  assert.ok(html.includes('class="hero-shade"'));
-  assert.ok(html.includes("pointer-events:none"));
+  // No glass panel, no extra shade layer: AniFam gradient scrim in
+  // the stylesheet + title text-shadow carry readability.
+  assert.ok(!html.includes('class="hero-shade"'));
   assert.ok(html.includes("text-shadow:0 1px 14px"));
   // Letterboxed thumbs frame from the picture centre.
   const sd = home.renderHero([{ ...video, thumbnails: [{ url: "https://i/sd.jpg", width: 640, height: 480 }] }]);
   assert.ok(sd.includes("--hero-img:url(&quot;https://i/sd.jpg&quot;);--hero-pos:50% 50%"));
+});
+
+test("hero title transparent like AniFam: no glass box, gradient scrim only", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+  const yt = readFileSync(new URL("./yt.css", import.meta.url), "utf8");
+  const info = css.match(/\.hero-info \{([^}]*)\}/)[1];
+  assert.match(info, /background: transparent/);
+  assert.match(info, /border: 0/);
+  assert.match(info, /backdrop-filter: none/);
+  assert.match(info, /box-shadow: none/);
+  assert.match(info, /padding: 0/);
+  // Scrim darkens title side + bottom, fades across the art.
+  assert.match(css, /\.hero-bg::after \{[^}]*linear-gradient\(90deg, rgba\(12, 10, 14, 0\.88\)/);
+  assert.match(yt, /\.hero-bg::after \{[^}]*linear-gradient\(0deg, rgba\(12, 10, 14, 0\.78\)/);
+  // Short-window rule must not bring panel padding back.
+  assert.doesNotMatch(yt, /\.hero-info \{ padding: 18px/);
 });
 
 test("first-load skeleton: final geometry sections, continue only when reserved", () => {
