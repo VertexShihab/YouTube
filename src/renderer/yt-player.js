@@ -3142,9 +3142,12 @@ export function qualityOptions(streams) {
   const opts = [...byHeight.values()].map((s) => {
     const label = String(s.label || "");
     const claimed = Number((label.match(/^(\d+)\s*p/i) || [])[1]) || 0;
+    const base = claimed === s.height ? label : `${s.height}p`;
     return {
       value: s.height,
-      label: claimed === s.height ? label : `${s.height}p`,
+      label: /^(2160p|1440p|1080p)$/.test(base)
+        ? base + (s.height >= 2160 ? " 4K" : " HD")
+        : base,
     };
   });
   opts.sort((a, b) => b.value - a.value);

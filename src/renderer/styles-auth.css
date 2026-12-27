@@ -683,6 +683,52 @@
 
 /* The total under the chips; height reserved so the estimate landing
    does not move the fields below it. */
+/* Download modal fields in the player-settings popup style
+   (Shihab): Format chips on top, then Quality and Subtitles as
+   pm-field select boxes — label left, box right, list expanding
+   in flow under the box with 3 rows visible and the rest
+   scrolling, exactly like Speed/Quality/language in the sheet.
+   --pm-u is pinned at the sheet's cap since the modal has no
+   player container to scale from; the .p-menu in-flow list rules
+   are restated under .dl-pm because they are scoped to the sheet. */
+.dl-pm { --pm-u: 7.2px; margin-bottom: 14px; }
+.dl-pm .pm-field { margin-bottom: 6px; }
+.dl-pm .pm-select-field { align-items: flex-start; }
+.dl-pm .pm-select-field .pm-field-label { padding-top: calc(var(--pm-u) * 1.15); }
+.dl-pm .pm-select { display: flex; flex-direction: column; min-width: 0; }
+.dl-pm .pm-lang-btn { width: 100%; box-sizing: border-box; }
+.dl-pm .pm-lang-btn:disabled { cursor: default; opacity: 0.85; }
+.dl-pm .pm-list.pm-select-menu {
+  position: relative;
+  top: auto; bottom: auto; left: auto; right: auto;
+  width: 100%;
+  margin-top: 6px;
+  z-index: auto;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 1px 0 var(--ov-1);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+/* Language names fully visible, never truncated (same rule as the
+   sheet's subtitle language box); quality rows keep the meta. */
+.dl-pm .pm-lang-name {
+  overflow: visible; text-overflow: clip; white-space: normal;
+  overflow-wrap: anywhere; line-height: 1.3;
+}
+.dl-pm .pm-select-menu .pm-row { height: auto; min-height: var(--pm-select-row); }
+.dl-pm .pm-row-name {
+  overflow: visible; text-overflow: clip; white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dl-row-meta {
+  flex: none; font-size: 11px; font-weight: 600; color: var(--muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+
 .dl-size-line {
   margin-top: 10px; min-height: 16px;
   font-size: 12px; font-weight: 600; color: var(--text);
@@ -1001,3 +1047,18 @@ body.reduce-motion .genre-tile.sk { animation: none; }
 .sf-chips::-webkit-scrollbar { display: none; }
 .sf-chip { flex: none; min-height: 30px; padding: 5px 12px; font-size: 12.5px; }
 .sf-count { color: var(--muted); font-size: 12.5px; }
+
+/* Download modal, smaller and player-sized (Shihab): width and
+   max-height come inline from downloadModalSize (player rect);
+   padding/type/fields shrink with it. Confirmation popup after
+   a download starts shares the compact scale. */
+.modal.dl-modal { padding: 18px; }
+.modal.dl-modal .m-title { font-size: 17px; margin-bottom: 6px; }
+.modal.dl-modal .m-sub { margin-bottom: 12px; font-size: 12.5px; }
+.modal.dl-modal .dl-pm { --pm-u: 6.6px; margin-bottom: 10px; }
+.modal.dl-modal .opt-hint { font-size: 11.5px; }
+.modal.dl-modal .m-row.right { margin: 4px 0 0; }
+.modal.dl-confirm { padding: 18px; }
+.modal.dl-confirm .m-title { font-size: 17px; margin-bottom: 6px; }
+.dl-confirm-title { margin-bottom: 6px; color: var(--text); font-weight: 600; }
+.dl-confirm-detail { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }

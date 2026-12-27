@@ -1257,7 +1257,7 @@ button, input, select { font: inherit; color: inherit; }
   opacity: 0; transform: translateY(-8px); pointer-events: none;
 }
 
-/* Round 16 item 2: the top-right cluster — CC toggle, Cast, settings gear —
+/* Round 16 item 2: the top-right cluster — aspect, CC toggle, settings gear —
    at the right end of row 2, over the video where the source watermark
    sits, so the bottom bar stops growing. The buttons keep their .pbtn
    glyphs, shrunk to the row. The row itself takes no pointer events, so
@@ -1343,6 +1343,24 @@ button, input, select { font: inherit; color: inherit; }
 .pbtn:active { background: var(--ov-4); }
 .pbtn:disabled { opacity: 0.3; cursor: default; background: none; }
 .pbtn.on { color: var(--accent-soft); }
+/* Hover tooltip (yt-tooltip.js): button name + shortcut key box,
+   youtube.com style. White on dark glass in both themes — it sits
+   over video. */
+.p-tip {
+  position: absolute; z-index: 60; pointer-events: none;
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap;
+  background: rgba(12, 12, 16, 0.88); color: #fff;
+  font-size: 12.5px; font-weight: 600; line-height: 1;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.p-tip[hidden] { display: none; }
+.p-tip kbd {
+  font: inherit; font-size: 11px; font-weight: 700;
+  padding: 3px 6px; border-radius: 5px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
 /* Round 34: the CC toggle does not turn accent-red when subtitles are
    on. Its state is the glyph itself (CC_SVG in player.js, copied from
    Himitsu Android): on = filled white rect with a dark glyph, off =

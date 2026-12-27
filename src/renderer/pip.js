@@ -12,6 +12,7 @@ import { attachPlayer, qualityOptions } from "./yt-player.js";
 import { escapeHtml, formatDuration } from "./yt-state.js";
 import { liftCues, cueLines, cueFontPx, SUB_COLORS, SUB_EDGES, SUB_BGS, segmentEnabled, queueStep, pictureClickAction, IDLE_MS, CLICK_MS } from "./yt-chrome.js";
 import { SPEEDS, normalizeSpeed, formatSpeed, preservePitch } from "./yt-speed.js";
+import { setTip, wireTooltips } from "./yt-tooltip.js";
 
 // PiP is its own window (boot.js does not load here): same native
 // context-menu suppression as the main window, text fields exempt.
@@ -512,6 +513,16 @@ function wire() {
   $("pip-settings-close").innerHTML = icon("close", 14);
   paintCc();
   paintCueStyle();
+  // Hover tooltips: name + shortcut key box when one exists
+  // (PiP has no Space/K by design, so play shows name only).
+  const TIPS = {
+    "pip-prev": ["Previous video", "P"], "pip-next": ["Next video", "N"],
+    "pip-play": ["Play/Pause"], "pip-mute": ["Mute", "M"],
+    "pip-settings": ["Player settings"], "pip-upnext": ["Up next"],
+    "pip-expand": ["Back to YouTube", "F"], "pip-close": ["Close PiP"],
+  };
+  for (const [id, [name, key]] of Object.entries(TIPS)) setTip($(id), name, key);
+  wireTooltips($("pip-stage"), $("pip-stage"));
 
   $("pip-play").onclick = () => (video.paused ? video.play().catch(() => {}) : video.pause());
   $("pip-prev").onclick = () => stepQueue(-1);

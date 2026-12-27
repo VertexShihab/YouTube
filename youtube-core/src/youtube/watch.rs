@@ -14,7 +14,7 @@ use crate::youtube::innertube::{is_login_required, playability_reason, Innertube
 use crate::youtube::jsc::Solver;
 use crate::youtube::models::{Comment, Video, VideoDetails, WatchPage};
 use crate::youtube::parse;
-use crate::youtube::player::{resolve_stream_with_audio, DEFAULT_MAX_HEIGHT};
+use crate::youtube::player::{resolve_stream_with_audio, OFFER_MAX_HEIGHT};
 use crate::youtube::sanitize::strip_ads;
 use crate::youtube::session::Session;
 use crate::youtube::sponsorblock;
@@ -368,7 +368,10 @@ pub async fn fetch_next(client: &InnertubeClient, video_id: &str, session: Optio
 
 /// Everything the watch page needs.
 ///
-/// `max_height` is the highest video quality to offer (see [`DEFAULT_MAX_HEIGHT`]).
+/// `max_height` is the user's preferred-quality cap; the offered
+/// ladder always reaches [`OFFER_MAX_HEIGHT`] so the quality menu
+/// can pick above the cap manually (Auto still respects the cap
+/// in the renderer).
 /// When `sponsorblock` is true, SponsorBlock segments are fetched (errors ignored).
 /// Options of [`watch_with_options`].
 #[derive(Clone, Debug, Default)]
@@ -386,7 +389,7 @@ pub async fn watch(client: &InnertubeClient, http: &reqwest::Client, solver: &So
 
 /// [`watch`] with an audio-track choice / cache refresh.
 pub async fn watch_with_options(client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, session: Option<&Session>, max_height: u32, sponsorblock: bool, options: &WatchOptions) -> Result<WatchPage, YtError> {
-    let height = if max_height == 0 { DEFAULT_MAX_HEIGHT } else { max_height };
+    let height = max_height.max(OFFER_MAX_HEIGHT);
     // Streams, the /next metadata and the SponsorBlock segments are
     // independent chains: run them at once. The comments first page
     // is NOT fetched here: nothing in the renderer reads

@@ -21,12 +21,12 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 use crate::youtube::error::YtError;
 use crate::youtube::models::{DownloadItem, StreamChoice};
@@ -46,6 +46,22 @@ pub const MAX_CONCURRENT_DOWNLOADS: usize = 2;
 /// re-resolves a fresh URL instead.
 const MAX_ATTEMPTS: u32 = 3;
 const RETRY_BACKOFF_MS: [u64; 2] = [500, 1500];
+
+/// Parallel Range segments (Shihab: download speed was far too
+/// slow). googlevideo throttles a single long connection to about
+/// playback bitrate; measured on a per-connection-throttled server
+/// (3 MiB/s cap, 32 MiB file) one connection took 10.71s while
+/// 4 workers over 4 MiB Range segments took 2.66s. Files at least
+/// [`PARALLEL_MIN_BYTES`] with a known size download as segments
+/// written at their offsets into a preallocated `.part`, with a
+/// `{name}.segments.json` bitmap beside it so pause/resume never
+/// refetches a finished segment. Smaller / unknown-size files use
+/// sequential chunked Range requests ([`CHUNK_BYTES`] each, the
+/// yt-dlp shape), which also avoids the long-connection throttle.
+const SEGMENT_BYTES: u64 = 4 * 1024 * 1024;
+const SEGMENT_WORKERS: usize = 4;
+const PARALLEL_MIN_BYTES: u64 = 8 * 1024 * 1024;
+const CHUNK_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The metadata saved beside the downloaded files. Fields past
 /// `downloaded_at` are the AniFam-port state; `#[serde(default)]`
@@ -204,6 +220,7 @@ pub fn audio_only_target(stream: &StreamChoice) -> Result<String, YtError> {
     }
 }
 
+#[derive(Clone)]
 enum Control {
     Flag(Arc<AtomicBool>),
     Atomic(Arc<AtomicU8>),
@@ -267,31 +284,116 @@ fn parse_unsatisfiable_total(value: &str) -> Option<u64> {
     value.trim().strip_prefix("bytes */")?.trim().parse().ok()
 }
 
+type FileProgress = Arc<dyn Fn(u64, u64, u64) + Send + Sync>;
+
+fn media_request(http: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
+    http.get(url)
+        .header("User-Agent", crate::youtube::clients::VISIONOS_UA)
+        .header("Referer", "https://www.youtube.com/")
+        .header("Origin", "https://www.youtube.com")
+}
+
+/// Smoothed-speed progress reporter shared by the sequential and
+/// segmented paths.
+struct Reporter {
+    progress: FileProgress,
+    total: u64,
+    last: Mutex<(Instant, u64, f64)>,
+}
+
+impl Reporter {
+    fn new(progress: FileProgress, total: u64, done: u64) -> Self {
+        Self { progress, total, last: Mutex::new((Instant::now(), done, 0.0)) }
+    }
+    fn report(&self, done: u64, force: bool) {
+        let now = Instant::now();
+        let speed = {
+            let Ok(mut g) = self.last.lock() else { return };
+            let (last_at, last_done, speed) = *g;
+            if !force
+                && done.saturating_sub(last_done) < 256 * 1024
+                && now.duration_since(last_at) < Duration::from_millis(400)
+            {
+                return;
+            }
+            let dt = now.duration_since(last_at).as_secs_f64();
+            let mut speed = speed;
+            if dt > 0.0 && done >= last_done {
+                let inst = (done - last_done) as f64 / dt;
+                speed = if speed > 0.0 { speed * 0.7 + inst * 0.3 } else { inst };
+            }
+            *g = (now, done, speed);
+            speed
+        };
+        (self.progress)(done, self.total, speed as u64);
+    }
+}
+
 /// Downloads `url` into `path`, resuming a saved `.part` with `Range`
 /// when one exists. Reports `(done, total, speed_bps)` for this file.
 /// Pause keeps the partial; cancel deletes it; transient failures
 /// retry with backoff, resuming each time; a server that ignores
-/// `Range` restarts the file cleanly.
+/// `Range` restarts the file cleanly. Large known-size files go
+/// through parallel Range segments (see [`SEGMENT_BYTES`]).
 async fn download_file(
-    http: &reqwest::Client,
-    url: &str,
-    path: &Path,
-    control: &Control,
-    progress: &(impl Fn(u64, u64, u64) + Send + Sync),
+    http: reqwest::Client,
+    url: String,
+    path: PathBuf,
+    control: Arc<Control>,
+    progress: FileProgress,
+    known_total: u64,
 ) -> Result<u64, YtError> {
     if let Some(dir) = path.parent() {
         tokio::fs::create_dir_all(dir).await.map_err(|e| YtError::Other(e.to_string()))?;
     }
     let tmp = path.with_extension("part");
+    let sidecar = segments_path(&tmp);
+    let segmented = sidecar.exists() || known_total >= PARALLEL_MIN_BYTES;
+    let result = if segmented {
+        match download_file_segmented(&http, &url, &path, &tmp, &sidecar, &control, &progress).await {
+            Err(e) if is_range_unsupported(&e) => {
+                // Server ignores Range: fall back to the sequential
+                // path, which restarts the file cleanly.
+                let _ = tokio::fs::remove_file(&sidecar).await;
+                download_file_sequential(&http, &url, &path, &tmp, &control, &progress).await
+            }
+            other => other,
+        }
+    } else {
+        download_file_sequential(&http, &url, &path, &tmp, &control, &progress).await
+    };
+    if let Err(e) = &result {
+        if is_cancel_error(e) {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            let _ = tokio::fs::remove_file(&sidecar).await;
+        }
+    }
+    result
+}
+
+fn is_range_unsupported(e: &YtError) -> bool {
+    matches!(e, YtError::Other(m) if m == "range unsupported")
+}
+
+/// Sequential path with retry: chunked Range requests
+/// ([`CHUNK_BYTES`] each) appended to the `.part`.
+async fn download_file_sequential(
+    http: &reqwest::Client,
+    url: &str,
+    path: &Path,
+    tmp: &Path,
+    control: &Control,
+    progress: &FileProgress,
+) -> Result<u64, YtError> {
     let mut attempt = 0u32;
     loop {
         attempt += 1;
-        match download_file_once(http, url, path, &tmp, control, progress).await {
+        match download_file_once(http, url, path, tmp, control, progress).await {
             Ok(n) => return Ok(n),
             Err(e) => {
                 if is_pause_error(&e) || is_cancel_error(&e) {
                     if is_cancel_error(&e) {
-                        let _ = tokio::fs::remove_file(&tmp).await;
+                        let _ = tokio::fs::remove_file(tmp).await;
                     }
                     return Err(e);
                 }
@@ -312,116 +414,498 @@ async fn download_file_once(
     path: &Path,
     tmp: &Path,
     control: &Control,
-    progress: &(impl Fn(u64, u64, u64) + Send + Sync),
+    progress: &FileProgress,
 ) -> Result<u64, YtError> {
     let s = control.state();
     if s != DL_RUN {
         return Err(control_error(s));
     }
-    let offset = tokio::fs::metadata(tmp).await.map(|m| m.len()).unwrap_or(0);
-    let mut req = http
-        .get(url)
-        .header("User-Agent", crate::youtube::clients::VISIONOS_UA)
-        .header("Referer", "https://www.youtube.com/")
-        .header("Origin", "https://www.youtube.com");
-    if offset > 0 {
-        req = req.header("Range", format!("bytes={offset}-"));
-    }
-    let resp = req.send().await.map_err(|e| YtError::Network(e.without_url().to_string()))?;
-    let status = resp.status().as_u16();
-    if status == 416 && offset > 0 {
-        let total = resp
-            .headers()
-            .get(reqwest::header::CONTENT_RANGE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(parse_unsatisfiable_total);
-        if let Some(total) = total {
-            if offset >= total && total > 0 {
-                // The saved partial already holds the whole file.
-                tokio::fs::rename(tmp, path).await.map_err(|e| YtError::Other(e.to_string()))?;
-                progress(total, total, 0);
-                return Ok(total);
+    let mut done = tokio::fs::metadata(tmp).await.map(|m| m.len()).unwrap_or(0);
+    let mut total: u64 = 0;
+    let mut reporter: Option<Reporter> = None;
+    loop {
+        if total > 0 && done >= total {
+            break;
+        }
+        let s = control.state();
+        if s != DL_RUN {
+            return Err(control_error(s));
+        }
+        let end = if total > 0 {
+            (done + CHUNK_BYTES - 1).min(total - 1)
+        } else {
+            done + CHUNK_BYTES - 1
+        };
+        let resp = media_request(http, url)
+            .header("Range", format!("bytes={done}-{end}"))
+            .send()
+            .await
+            .map_err(|e| YtError::Network(e.without_url().to_string()))?;
+        let status = resp.status().as_u16();
+        if status == 416 && done > 0 {
+            let range_total = resp
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_unsatisfiable_total);
+            if let Some(t) = range_total {
+                if done >= t && t > 0 {
+                    total = t;
+                    break;
+                }
+            }
+            // The file shrank under us (quality changed): start over.
+            let _ = tokio::fs::remove_file(tmp).await;
+            return Err(YtError::Network("range not satisfiable; restarting".into()));
+        }
+        if !resp.status().is_success() {
+            if status == 403 || status == 410 {
+                return Err(YtError::StreamExpired);
+            }
+            return Err(YtError::Http(status, String::new()));
+        }
+        // 206 with a matching start appends this chunk; a 200 means
+        // the server ignored Range and is sending the whole file,
+        // so any saved partial restarts from zero.
+        let mut append = done > 0;
+        if status == 206 {
+            let range = resp
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_content_range);
+            match range {
+                Some((start, range_total)) if start == done => {
+                    if let Some(t) = range_total {
+                        total = t;
+                    }
+                }
+                _ => {
+                    let _ = tokio::fs::remove_file(tmp).await;
+                    return Err(YtError::Network("range start mismatch; restarting".into()));
+                }
+            }
+        } else {
+            append = false;
+            done = 0;
+            total = resp.content_length().unwrap_or(0);
+        }
+        if reporter.is_none() {
+            reporter = Some(Reporter::new(Arc::clone(progress), total, done));
+            progress(done, total, 0);
+        }
+        let reporter = reporter.as_ref().unwrap();
+        let mut file = if append {
+            tokio::fs::OpenOptions::new().append(true).open(tmp).await
+        } else {
+            tokio::fs::File::create(tmp).await
+        }
+        .map_err(|e| YtError::Other(e.to_string()))?;
+        let chunk_cap = if status == 206 { end - done + 1 } else { u64::MAX };
+        let mut written: u64 = 0;
+        let mut resp = resp;
+        loop {
+            let s = control.state();
+            if s != DL_RUN {
+                drop(file);
+                if s == DL_CANCEL {
+                    let _ = tokio::fs::remove_file(tmp).await;
+                }
+                return Err(control_error(s));
+            }
+            match resp.chunk().await {
+                Ok(Some(chunk)) => {
+                    let take = chunk.len().min((chunk_cap - written.min(chunk_cap)) as usize);
+                    if take > 0 {
+                        file.write_all(&chunk[..take]).await.map_err(|e| YtError::Other(e.to_string()))?;
+                        written += take as u64;
+                        done += take as u64;
+                        reporter.report(done, false);
+                    }
+                    if written >= chunk_cap {
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    drop(file);
+                    // Keep the partial: the retry (or a later resume)
+                    // continues from this offset.
+                    return Err(YtError::Network(e.without_url().to_string()));
+                }
             }
         }
-        // The file shrank under us (quality changed): start over.
-        let _ = tokio::fs::remove_file(tmp).await;
-        return Err(YtError::Network("range not satisfiable; restarting".into()));
+        drop(file);
+        if status != 206 {
+            break; // whole file arrived in the 200 body
+        }
+        if written == 0 {
+            if total > 0 && done < total {
+                return Err(YtError::Network("empty range response".into()));
+            }
+            break;
+        }
     }
-    if !resp.status().is_success() {
-        if status == 403 || status == 410 {
-            return Err(YtError::StreamExpired);
+    tokio::fs::rename(tmp, path).await.map_err(|e| YtError::Other(e.to_string()))?;
+    let total = if total > 0 { total } else { done };
+    progress(done, total, 0);
+    Ok(done)
+}
+
+/* --------------------- parallel Range segments --------------------- */
+
+/// Bitmap of finished segments beside a segmented `.part`.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct SegmentState {
+    total: u64,
+    segment: u64,
+    done: Vec<bool>,
+}
+
+impl SegmentState {
+    fn count(&self) -> usize {
+        self.done.len()
+    }
+    fn seg_len(&self, i: usize) -> u64 {
+        let start = i as u64 * self.segment;
+        self.segment.min(self.total.saturating_sub(start))
+    }
+    fn done_bytes(&self) -> u64 {
+        self.done.iter().enumerate().filter(|(_, d)| **d).map(|(i, _)| self.seg_len(i)).sum()
+    }
+    fn all_done(&self) -> bool {
+        self.done.iter().all(|d| *d)
+    }
+}
+
+fn segments_path(tmp: &Path) -> PathBuf {
+    tmp.with_extension("segments.json")
+}
+
+fn load_segments(sidecar: &Path) -> Option<SegmentState> {
+    let bytes = std::fs::read(sidecar).ok()?;
+    let st: SegmentState = serde_json::from_slice(&bytes).ok()?;
+    let expect = st.total.div_ceil(st.segment.max(1)) as usize;
+    if st.total == 0 || st.segment == 0 || st.done.len() != expect {
+        return None;
+    }
+    Some(st)
+}
+
+fn write_segments(sidecar: &Path, st: &SegmentState) {
+    if let Ok(bytes) = serde_json::to_vec(st) {
+        let tmp = sidecar.with_extension("json.tmp");
+        if std::fs::write(&tmp, bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, sidecar);
+        }
+    }
+}
+
+/// Bytes actually saved in a `.part`: the segment bitmap when one
+/// exists (the file itself is preallocated to full size), else the
+/// file length (contiguous sequential partial).
+fn part_saved_bytes(part: &Path) -> u64 {
+    if let Some(st) = load_segments(&segments_path(part)) {
+        return st.done_bytes();
+    }
+    file_len(part)
+}
+
+struct SegmentShared {
+    state: Mutex<SegmentState>,
+    pending: Mutex<VecDeque<usize>>,
+    counted: AtomicU64,
+    first_error: Mutex<Option<YtError>>,
+    reporter: Reporter,
+    sidecar: PathBuf,
+}
+
+impl SegmentShared {
+    fn fail(&self, e: YtError) {
+        if let Ok(mut g) = self.first_error.lock() {
+            // Pause/cancel sentinels win over a worker's network
+            // error racing them.
+            let replace = match &*g {
+                None => true,
+                Some(prev) => {
+                    (is_pause_error(&e) || is_cancel_error(&e))
+                        && !(is_pause_error(prev) || is_cancel_error(prev))
+                }
+            };
+            if replace {
+                *g = Some(e);
+            }
+        }
+    }
+    fn failed(&self) -> bool {
+        self.first_error.lock().map(|g| g.is_some()).unwrap_or(true)
+    }
+}
+
+/// Parallel segmented download: [`SEGMENT_WORKERS`] workers pull
+/// [`SEGMENT_BYTES`] Range segments and write them at their offsets
+/// into the preallocated `.part`. Pause/cancel stop the workers and
+/// keep the bitmap; resume fetches only the missing segments.
+async fn download_file_segmented(
+    http: &reqwest::Client,
+    url: &str,
+    path: &Path,
+    tmp: &Path,
+    sidecar: &Path,
+    control: &Arc<Control>,
+    progress: &FileProgress,
+) -> Result<u64, YtError> {
+    let s = control.state();
+    if s != DL_RUN {
+        return Err(control_error(s));
+    }
+    // Resume state, or probe the size / Range support with 1 byte.
+    let mut state = match load_segments(sidecar) {
+        Some(st) if tmp.exists() => st,
+        _ => {
+            let resp = media_request(http, url)
+                .header("Range", "bytes=0-0")
+                .send()
+                .await
+                .map_err(|e| YtError::Network(e.without_url().to_string()))?;
+            let status = resp.status().as_u16();
+            if status == 403 || status == 410 {
+                return Err(YtError::StreamExpired);
+            }
+            if status == 200 {
+                return Err(YtError::Other("range unsupported".into()));
+            }
+            if status != 206 {
+                return Err(YtError::Http(status, String::new()));
+            }
+            let total = resp
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_content_range)
+                .and_then(|(_, t)| t)
+                .filter(|t| *t > 0)
+                .ok_or_else(|| YtError::Other("range unsupported".into()))?;
+            drop(resp);
+            let count = total.div_ceil(SEGMENT_BYTES) as usize;
+            let mut st = SegmentState { total, segment: SEGMENT_BYTES, done: vec![false; count] };
+            // A contiguous sequential partial converts: segments
+            // fully inside it are already saved.
+            let offset = file_len(tmp);
+            if offset > 0 && offset < total {
+                for i in 0..count {
+                    if (i as u64 + 1) * SEGMENT_BYTES <= offset {
+                        st.done[i] = true;
+                    }
+                }
+            }
+            st
+        }
+    };
+    if state.all_done() && tmp.exists() {
+        tokio::fs::rename(tmp, path).await.map_err(|e| YtError::Other(e.to_string()))?;
+        let _ = tokio::fs::remove_file(sidecar).await;
+        progress(state.total, state.total, 0);
+        return Ok(state.total);
+    }
+    // Preallocate (sparse where the filesystem allows) so workers
+    // can write at offsets; existing saved segments stay put.
+    {
+        let file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .open(tmp)
+            .await
+            .map_err(|e| YtError::Other(e.to_string()))?;
+        file.set_len(state.total).await.map_err(|e| YtError::Other(e.to_string()))?;
+    }
+    write_segments(sidecar, &state);
+    let pending: VecDeque<usize> = (0..state.count()).filter(|i| !state.done[*i]).collect();
+    let done0 = state.done_bytes();
+    let total = state.total;
+    progress(done0, total, 0);
+    let shared = Arc::new(SegmentShared {
+        pending: Mutex::new(pending),
+        counted: AtomicU64::new(done0),
+        first_error: Mutex::new(None),
+        reporter: Reporter::new(Arc::clone(progress), total, done0),
+        sidecar: sidecar.to_path_buf(),
+        state: Mutex::new(std::mem::replace(
+            &mut state,
+            SegmentState { total: 0, segment: SEGMENT_BYTES, done: Vec::new() },
+        )),
+    });
+    let mut workers = Vec::new();
+    for _ in 0..SEGMENT_WORKERS {
+        let http = http.clone();
+        let url = url.to_owned();
+        let tmp = tmp.to_path_buf();
+        let control = Arc::clone(control);
+        let shared = Arc::clone(&shared);
+        workers.push(tokio::spawn(async move {
+            loop {
+                if shared.failed() || control.state() != DL_RUN {
+                    return;
+                }
+                let next = shared.pending.lock().ok().and_then(|mut q| q.pop_front());
+                let Some(i) = next else { return };
+                if let Err(e) = fetch_segment(&http, &url, &tmp, i, &control, &shared).await {
+                    shared.fail(e);
+                    return;
+                }
+            }
+        }));
+    }
+    for w in workers {
+        let _ = w.await;
+    }
+    let s = control.state();
+    if s != DL_RUN {
+        return Err(control_error(s));
+    }
+    if let Some(e) = shared.first_error.lock().ok().and_then(|mut g| g.take()) {
+        return Err(e);
+    }
+    let done_all = shared.state.lock().map(|st| st.all_done()).unwrap_or(false);
+    if !done_all {
+        return Err(YtError::Network("segments incomplete".into()));
+    }
+    tokio::fs::rename(tmp, path).await.map_err(|e| YtError::Other(e.to_string()))?;
+    let _ = tokio::fs::remove_file(sidecar).await;
+    progress(total, total, 0);
+    Ok(total)
+}
+
+/// Fetches one segment with retry/backoff. Bytes counted toward
+/// progress are uncounted again if the attempt fails, so the bar
+/// never claims bytes a resume would refetch.
+async fn fetch_segment(
+    http: &reqwest::Client,
+    url: &str,
+    tmp: &Path,
+    index: usize,
+    control: &Control,
+    shared: &SegmentShared,
+) -> Result<(), YtError> {
+    let (start, len) = {
+        let st = shared.state.lock().map_err(|_| YtError::Other("segment state unavailable".into()))?;
+        (index as u64 * st.segment, st.seg_len(index))
+    };
+    let end = start + len - 1;
+    let mut attempt = 0u32;
+    loop {
+        attempt += 1;
+        match fetch_segment_once(http, url, tmp, start, end, len, control, shared).await {
+            Ok(()) => {
+                if let Ok(mut st) = shared.state.lock() {
+                    st.done[index] = true;
+                    write_segments(&shared.sidecar, &st);
+                }
+                shared.reporter.report(shared.counted.load(Ordering::Relaxed), false);
+                return Ok(());
+            }
+            Err(e) => {
+                if is_pause_error(&e) || is_cancel_error(&e) {
+                    return Err(e);
+                }
+                let retryable = matches!(e, YtError::Network(_))
+                    || matches!(e, YtError::Http(s, _) if s == 408 || s == 429 || s >= 500);
+                if !retryable || attempt >= MAX_ATTEMPTS {
+                    return Err(e);
+                }
+                sleep_controlled(RETRY_BACKOFF_MS[(attempt - 1) as usize], control).await?;
+            }
+        }
+    }
+}
+
+async fn fetch_segment_once(
+    http: &reqwest::Client,
+    url: &str,
+    tmp: &Path,
+    start: u64,
+    end: u64,
+    len: u64,
+    control: &Control,
+    shared: &SegmentShared,
+) -> Result<(), YtError> {
+    let s = control.state();
+    if s != DL_RUN {
+        return Err(control_error(s));
+    }
+    let resp = media_request(http, url)
+        .header("Range", format!("bytes={start}-{end}"))
+        .send()
+        .await
+        .map_err(|e| YtError::Network(e.without_url().to_string()))?;
+    let status = resp.status().as_u16();
+    if status == 403 || status == 410 {
+        return Err(YtError::StreamExpired);
+    }
+    if status != 206 {
+        if resp.status().is_success() {
+            return Err(YtError::Other("range unsupported".into()));
         }
         return Err(YtError::Http(status, String::new()));
     }
-    // 206 with a matching start appends; anything else (200 = Range
-    // ignored, or a mismatched start) restarts from zero.
-    let mut append = false;
-    let mut total = resp.content_length().unwrap_or(0);
-    if offset > 0 && status == 206 {
-        let range = resp
-            .headers()
-            .get(reqwest::header::CONTENT_RANGE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(parse_content_range);
-        if let Some((start, range_total)) = range {
-            if start == offset {
-                append = true;
-                total = range_total.unwrap_or(offset + total);
-            }
-        }
+    let range_start = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_content_range)
+        .map(|(s, _)| s);
+    if range_start != Some(start) {
+        return Err(YtError::Network("segment range mismatch".into()));
     }
-    let mut file = if append {
-        tokio::fs::OpenOptions::new().append(true).open(tmp).await
-    } else {
-        tokio::fs::File::create(tmp).await
-    }
-    .map_err(|e| YtError::Other(e.to_string()))?;
-    let mut done: u64 = if append { offset } else { 0 };
-    progress(done, total, 0);
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(tmp)
+        .await
+        .map_err(|e| YtError::Other(e.to_string()))?;
+    file.seek(std::io::SeekFrom::Start(start))
+        .await
+        .map_err(|e| YtError::Other(e.to_string()))?;
+    let mut written: u64 = 0;
     let mut resp = resp;
-    let mut speed: f64 = 0.0;
-    let mut last_report = Instant::now();
-    let mut last_report_done = done;
-    loop {
-        let s = control.state();
-        if s != DL_RUN {
-            drop(file);
-            if s == DL_CANCEL {
-                let _ = tokio::fs::remove_file(tmp).await;
+    let result = async {
+        loop {
+            let s = control.state();
+            if s != DL_RUN {
+                return Err(control_error(s));
             }
-            return Err(control_error(s));
-        }
-        match resp.chunk().await {
-            Ok(Some(chunk)) => {
-                file.write_all(&chunk).await.map_err(|e| YtError::Other(e.to_string()))?;
-                done += chunk.len() as u64;
-                let now = Instant::now();
-                if done - last_report_done >= 256 * 1024
-                    || now.duration_since(last_report) >= Duration::from_millis(400)
-                {
-                    let dt = now.duration_since(last_report).as_secs_f64();
-                    if dt > 0.0 {
-                        let inst = (done - last_report_done) as f64 / dt;
-                        speed = if speed > 0.0 { speed * 0.7 + inst * 0.3 } else { inst };
+            match resp.chunk().await {
+                Ok(Some(chunk)) => {
+                    let take = chunk.len().min((len - written.min(len)) as usize);
+                    if take > 0 {
+                        file.write_all(&chunk[..take])
+                            .await
+                            .map_err(|e| YtError::Other(e.to_string()))?;
+                        written += take as u64;
+                        let counted = shared.counted.fetch_add(take as u64, Ordering::Relaxed) + take as u64;
+                        shared.reporter.report(counted, false);
                     }
-                    progress(done, total, speed as u64);
-                    last_report = now;
-                    last_report_done = done;
+                    if written >= len {
+                        return Ok(());
+                    }
                 }
-            }
-            Ok(None) => break,
-            Err(e) => {
-                drop(file);
-                // Keep the partial: the retry (or a later resume)
-                // continues from this offset.
-                return Err(YtError::Network(e.without_url().to_string()));
+                Ok(None) => {
+                    return if written == len {
+                        Ok(())
+                    } else {
+                        Err(YtError::Network("segment body short".into()))
+                    };
+                }
+                Err(e) => return Err(YtError::Network(e.without_url().to_string())),
             }
         }
     }
+    .await;
     drop(file);
-    tokio::fs::rename(tmp, path).await.map_err(|e| YtError::Other(e.to_string()))?;
-    progress(done, if total > 0 { total } else { done }, 0);
-    Ok(done)
+    if result.is_err() && written > 0 {
+        shared.counted.fetch_sub(written, Ordering::Relaxed);
+    }
+    result
 }
 
 /// Saves the chosen subtitle track as `{id}.sub.vtt`. Best-effort:
@@ -455,9 +939,10 @@ pub async fn download_video_ex(
     dir: &Path,
     control: Arc<AtomicU8>,
     options: DownloadOptions,
-    progress: impl Fn(DownloadProgress) + Send + Sync,
+    progress: impl Fn(DownloadProgress) + Send + Sync + 'static,
 ) -> Result<PathBuf, YtError> {
-    let ctl = Control::Atomic(control);
+    let ctl = Arc::new(Control::Atomic(control));
+    let progress: Arc<dyn Fn(DownloadProgress) + Send + Sync> = Arc::new(progress);
     download_video_inner(http, video_id, stream, meta, dir, &ctl, options, &progress).await
 }
 
@@ -469,10 +954,11 @@ pub async fn download_video(
     meta: DownloadMeta,
     dir: &Path,
     cancel: Arc<AtomicBool>,
-    progress: impl Fn(u64, u64) + Send + Sync,
+    progress: impl Fn(u64, u64) + Send + Sync + 'static,
 ) -> Result<PathBuf, YtError> {
-    let ctl = Control::Flag(cancel);
-    let wrapped = |p: DownloadProgress| progress(p.done, p.total);
+    let ctl = Arc::new(Control::Flag(cancel));
+    let wrapped: Arc<dyn Fn(DownloadProgress) + Send + Sync> =
+        Arc::new(move |p: DownloadProgress| progress(p.done, p.total));
     download_video_inner(http, video_id, stream, meta, dir, &ctl, DownloadOptions::default(), &wrapped).await
 }
 
@@ -482,9 +968,9 @@ async fn download_video_inner(
     stream: &StreamChoice,
     meta: DownloadMeta,
     dir: &Path,
-    control: &Control,
+    control: &Arc<Control>,
     options: DownloadOptions,
-    progress: &(impl Fn(DownloadProgress) + Send + Sync),
+    progress: &Arc<dyn Fn(DownloadProgress) + Send + Sync>,
 ) -> Result<PathBuf, YtError> {
     tokio::fs::create_dir_all(dir).await.map_err(|e| YtError::Other(e.to_string()))?;
     let video_path = dir.join(format!("{video_id}.video.mp4"));
@@ -539,14 +1025,10 @@ async fn download_video_inner(
 /// Bytes actually on disk for a download (final + partial files),
 /// so a parked entry never understates what resume keeps.
 fn saved_bytes(dir: &Path, id: &str) -> u64 {
-    ["video.mp4", "video.part", "audio.m4a", "audio.part"]
-        .iter()
-        .map(|suffix| {
-            std::fs::metadata(dir.join(format!("{id}.{suffix}")))
-                .map(|m| m.len())
-                .unwrap_or(0)
-        })
-        .sum()
+    file_len(&dir.join(format!("{id}.video.mp4")))
+        + part_saved_bytes(&dir.join(format!("{id}.video.part")))
+        + file_len(&dir.join(format!("{id}.audio.m4a")))
+        + part_saved_bytes(&dir.join(format!("{id}.audio.part")))
 }
 
 async fn run_transfer(
@@ -555,9 +1037,9 @@ async fn run_transfer(
     stream: &StreamChoice,
     meta: &mut DownloadMeta,
     dir: &Path,
-    control: &Control,
+    control: &Arc<Control>,
     options: &DownloadOptions,
-    progress: &(impl Fn(DownloadProgress) + Send + Sync),
+    progress: &Arc<dyn Fn(DownloadProgress) + Send + Sync>,
     video_path: &Path,
     audio_path: &Path,
 ) -> Result<PathBuf, YtError> {
@@ -588,65 +1070,86 @@ async fn run_transfer(
         }
     }
 
-    let mut base_done: u64 = 0;
-    let mut known_total: u64 = files.iter().map(|f| f.2).sum();
-    for (url, dest, known) in &files {
+    // Video and audio transfer in parallel (the video as Range
+    // segments, the audio chunked); progress aggregates both.
+    // A failure in one file lets the other finish, so a resume
+    // only refetches what is actually missing.
+    let agg = Arc::new(Mutex::new(
+        files.iter().map(|f| (0u64, f.2, 0u64)).collect::<Vec<(u64, u64, u64)>>(),
+    ));
+    let progress_arc: Arc<dyn Fn(DownloadProgress) + Send + Sync> = Arc::clone(progress);
+    let video_id_owned = video_id.to_owned();
+    let mut handles = Vec::new();
+    for (i, (url, dest, known)) in files.into_iter().enumerate() {
         if options.resume && dest.exists() {
             // Finished in an earlier run: never refetched.
-            let size = tokio::fs::metadata(dest).await.map(|m| m.len()).unwrap_or(0);
-            base_done += size;
-            known_total = known_total.max(base_done);
-            meta.done_bytes = base_done;
-            meta.total_bytes = known_total;
-            progress(DownloadProgress {
-                video_id: video_id.to_owned(),
-                done: base_done,
-                total: known_total,
-                speed_bps: 0,
-                state: "downloading".into(),
-                queue_pos: 0,
-            });
+            let size = tokio::fs::metadata(&dest).await.map(|m| m.len()).unwrap_or(0);
+            if let Ok(mut g) = agg.lock() {
+                g[i] = (size, size.max(known), 0);
+            }
             continue;
         }
-        let base = base_done;
-        let known_others = known_total.saturating_sub(*known);
-        let cell = Mutex::new((0u64, 0u64));
-        let report = |done: u64, total: u64, speed: u64| {
-            let file_total = if total > 0 { total } else { *known };
-            let all_done = base + done;
-            let all_total = known_others + file_total;
-            if let Ok(mut g) = cell.lock() {
-                *g = (all_done, all_total);
-            }
-            progress(DownloadProgress {
-                video_id: video_id.to_owned(),
+        let agg2 = Arc::clone(&agg);
+        let progress2 = Arc::clone(&progress_arc);
+        let vid = video_id_owned.clone();
+        let report: FileProgress = Arc::new(move |done: u64, total: u64, speed: u64| {
+            let (all_done, all_total, all_speed) = {
+                let Ok(mut g) = agg2.lock() else { return };
+                g[i] = (done, if total > 0 { total } else { known }, speed);
+                (
+                    g.iter().map(|f| f.0).sum::<u64>(),
+                    g.iter().map(|f| f.1).sum::<u64>(),
+                    g.iter().map(|f| f.2).sum::<u64>(),
+                )
+            };
+            progress2(DownloadProgress {
+                video_id: vid.clone(),
                 done: all_done,
-                total: all_total,
-                speed_bps: speed,
+                total: all_total.max(all_done),
+                speed_bps: all_speed,
                 state: "downloading".into(),
                 queue_pos: 0,
             });
-        };
-        match download_file(http, url, dest, control, &report).await {
-            Ok(n) => {
-                base_done += n;
-                known_total = known_total.max(base_done);
-                meta.done_bytes = base_done;
-                meta.total_bytes = known_total;
-            }
-            Err(e) => {
-                if let Ok(g) = cell.lock() {
-                    if g.0 > 0 {
-                        meta.done_bytes = g.0;
+        });
+        let http2 = http.clone();
+        let control2 = Arc::clone(control);
+        handles.push(tokio::spawn(async move {
+            download_file(http2, url, dest, control2, report, known).await
+        }));
+    }
+    let mut first_error: Option<YtError> = None;
+    for h in handles {
+        match h.await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                let replace = match &first_error {
+                    None => true,
+                    Some(prev) => {
+                        (is_pause_error(&e) || is_cancel_error(&e))
+                            && !(is_pause_error(prev) || is_cancel_error(prev))
                     }
-                    if g.1 > 0 {
-                        meta.total_bytes = g.1;
-                    }
+                };
+                if replace {
+                    first_error = Some(e);
                 }
-                return Err(e);
+            }
+            Err(join_err) => {
+                if first_error.is_none() {
+                    first_error = Some(YtError::Other(format!("download task failed: {join_err}")));
+                }
             }
         }
     }
+    let (all_done, all_total) = agg
+        .lock()
+        .map(|g| (g.iter().map(|f| f.0).sum::<u64>(), g.iter().map(|f| f.1).sum::<u64>()))
+        .unwrap_or((0, 0));
+    meta.done_bytes = all_done;
+    meta.total_bytes = all_total.max(all_done);
+    if let Some(e) = first_error {
+        return Err(e);
+    }
+    let base_done = all_done;
 
     if options.audio_only {
         // Replacing a video download with audio-only must not leave
@@ -774,7 +1277,7 @@ pub fn list_all_downloads(dir: &Path) -> Vec<DownloadListItem> {
             && !matches!(meta.state.as_str(), "paused" | "error" | "downloading" | "queued");
         let done = file_len(&video)
             + file_len(&audio)
-            + if complete { 0 } else { file_len(&video_part) + file_len(&audio_part) };
+            + if complete { 0 } else { part_saved_bytes(&video_part) + part_saved_bytes(&audio_part) };
         // A pre-upgrade entry has no state: complete when the main
         // file is there, invisible otherwise (old behaviour).
         if meta.state.is_empty() && !main_exists {
@@ -850,7 +1353,7 @@ pub fn list_downloads(dir: &Path) -> Vec<DownloadItem> {
 /// Removes a download's partial files and parked state (Cancel).
 /// A completed copy from before the partial survives.
 pub fn remove_partial(dir: &Path, id: &str) {
-    for ext in ["video.part", "audio.part", "sub.part"] {
+    for ext in ["video.part", "audio.part", "sub.part", "video.segments.json", "audio.segments.json"] {
         let _ = std::fs::remove_file(dir.join(format!("{id}.{ext}")));
     }
     let video = dir.join(format!("{id}.video.mp4"));
@@ -878,7 +1381,7 @@ pub fn remove_partial(dir: &Path, id: &str) {
 
 /// Removes a download's files (media, meta, thumb, subtitle, partials).
 pub fn remove_download(dir: &Path, id: &str) -> Result<(), YtError> {
-    for ext in ["video.mp4", "audio.m4a", "json", "thumb.jpg", "sub.vtt", "video.part", "audio.part", "sub.part"] {
+    for ext in ["video.mp4", "audio.m4a", "json", "thumb.jpg", "sub.vtt", "video.part", "audio.part", "sub.part", "video.segments.json", "audio.segments.json"] {
         let p = dir.join(format!("{id}.{ext}"));
         if p.exists() {
             std::fs::remove_file(&p).map_err(|e| YtError::Other(e.to_string()))?;
@@ -944,16 +1447,20 @@ mod tests {
                         return;
                     }
                     let body = bodies.iter().find(|(p, _)| *p == path).map(|(_, b)| b.clone()).unwrap_or_default();
-                    let offset: usize = range
-                        .to_lowercase()
-                        .strip_prefix("range: bytes=")
-                        .and_then(|r| r.trim_end_matches('-').parse().ok())
-                        .unwrap_or(0);
-                    if offset > 0 && offset < body.len() {
-                        let slice = &body[offset..];
+                    let range_spec = range.to_lowercase();
+                    let range_spec = range_spec.strip_prefix("range: bytes=").unwrap_or("");
+                    let mut parts = range_spec.splitn(2, '-');
+                    let offset: usize = parts.next().and_then(|r| r.parse().ok()).unwrap_or(0);
+                    let range_end: usize = parts
+                        .next()
+                        .and_then(|r| r.parse().ok())
+                        .unwrap_or_else(|| body.len().saturating_sub(1));
+                    if !range.is_empty() && offset < body.len() {
+                        let end = range_end.min(body.len() - 1);
+                        let slice = &body[offset..=end];
                         let head = format!(
                             "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nConnection: close\r\n\r\n",
-                            slice.len(), offset, body.len() - 1, body.len()
+                            slice.len(), offset, end, body.len()
                         );
                         let _ = sock.write_all(head.as_bytes()).await;
                         let _ = sock.write_all(slice).await;
@@ -1176,6 +1683,77 @@ mod tests {
         assert_eq!(listed[0].subtitle_lang, "en");
         remove_download(&dir, "a1").unwrap();
         assert!(!dir.join("a1.sub.vtt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn large_file_downloads_in_parallel_segments() {
+        // 10 MiB known-size file: probe + 4 MiB Range segments,
+        // byte-identical, no .part / bitmap left behind.
+        let body: Vec<u8> = (0..10 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+        let (base, seen) = range_server(vec![("/video", body.clone())], Arc::new(Mutex::new(vec![]))).await;
+        let dir = temp_dir("segments");
+        let http = reqwest::Client::new();
+        let stream = StreamChoice {
+            kind: "progressive".into(),
+            url: format!("{base}/video"),
+            content_length: Some(body.len() as u64),
+            ..Default::default()
+        };
+        let control = Arc::new(AtomicU8::new(DL_RUN));
+        let path = download_video_ex(&http, "s1", &stream, DownloadMeta::default(), &dir, control, DownloadOptions::default(), |_| {})
+            .await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), body, "segmented file must be byte-identical");
+        assert!(!dir.join("s1.video.part").exists());
+        assert!(!dir.join("s1.video.segments.json").exists());
+        let reqs = seen.lock().unwrap().clone();
+        let ranges: Vec<&String> = reqs.iter().filter(|r| r.to_lowercase().contains("range:")).collect();
+        assert!(ranges.len() >= 4, "probe + 3 segments expected: {reqs:?}");
+        assert!(ranges.iter().any(|r| r.contains("bytes=4194304-8388607")), "second segment range: {reqs:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn segmented_resume_fetches_only_missing_segments() {
+        // Bitmap says segments 0 and 2 of 3 are saved; resume must
+        // request only segment 1 and list the saved bytes from the
+        // bitmap, not the preallocated file length.
+        let body: Vec<u8> = (0..10 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+        let (base, seen) = range_server(vec![("/video", body.clone())], Arc::new(Mutex::new(vec![]))).await;
+        let dir = temp_dir("segresume");
+        let mut part = vec![0u8; body.len()];
+        part[..4 * 1024 * 1024].copy_from_slice(&body[..4 * 1024 * 1024]);
+        part[8 * 1024 * 1024..].copy_from_slice(&body[8 * 1024 * 1024..]);
+        std::fs::write(dir.join("s2.video.part"), &part).unwrap();
+        std::fs::write(
+            dir.join("s2.video.segments.json"),
+            serde_json::to_vec(&SegmentState {
+                total: body.len() as u64,
+                segment: SEGMENT_BYTES,
+                done: vec![true, false, true],
+            }).unwrap(),
+        ).unwrap();
+        write_meta(&dir, &DownloadMeta {
+            id: "s2".into(), title: "S".into(), state: "paused".into(),
+            done_bytes: 6 * 1024 * 1024, total_bytes: body.len() as u64, ..Default::default()
+        });
+        let listed = list_all_downloads(&dir);
+        assert_eq!(listed[0].bytes, 6 * 1024 * 1024, "bitmap bytes, not preallocated length");
+        let http = reqwest::Client::new();
+        let stream = StreamChoice {
+            kind: "progressive".into(),
+            url: format!("{base}/video"),
+            content_length: Some(body.len() as u64),
+            ..Default::default()
+        };
+        let control = Arc::new(AtomicU8::new(DL_RUN));
+        let opts = DownloadOptions { resume: true, ..Default::default() };
+        let path = download_video_ex(&http, "s2", &stream, DownloadMeta::default(), &dir, control, opts, |_| {})
+            .await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), body);
+        let reqs = seen.lock().unwrap().clone();
+        assert_eq!(reqs.len(), 1, "only the missing segment is fetched: {reqs:?}");
+        assert!(reqs[0].contains("bytes=4194304-8388607"), "{reqs:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

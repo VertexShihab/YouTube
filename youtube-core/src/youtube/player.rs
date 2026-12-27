@@ -43,7 +43,15 @@ use crate::youtube::sanitize::strip_ads;
 use crate::youtube::session::Session;
 
 /// Default maximum video height when the user has no preference: 1080p.
+/// This is only the Auto/adaptive ceiling and the download default;
+/// the quality menu is offered the full ladder (see
+/// [`OFFER_MAX_HEIGHT`]) so 1440p/2160p can be picked manually,
+/// exactly like youtube.com. Capping the offered ladder at 1080
+/// hid 4K from the menu entirely (2026-12-27, cdCSjR8zPh4).
 pub const DEFAULT_MAX_HEIGHT: u32 = 1080;
+
+/// Highest height offered in the stream ladder for playback.
+pub const OFFER_MAX_HEIGHT: u32 = 2160;
 
 /// What the player call found.
 #[derive(Clone, Debug, Default)]

@@ -91,7 +91,7 @@ test("qualityOptions lists dash_pair heights best first without duplicates", () 
     { kind: "hls", height: 0, label: "HLS" },
   ];
   assert.deepEqual(watch.qualityOptions(streams), [
-    { value: 1080, label: "1080p" },
+    { value: 1080, label: "1080p HD" },
     { value: 720, label: "720p" },
     { value: 480, label: "480p" },
   ]);
@@ -759,9 +759,12 @@ test("wireActions download pill passes the watch subtitle tracks to the modal", 
     ],
   });
   dlBtn.listeners.click();
-  // Real tracks as pills, English preselected, no generic default pill.
+  // Real tracks in the player-settings style subtitle box,
+  // English preselected, no generic default option.
   assert.ok(modalRoot.innerHTML.includes('data-dl-subtitle="bn"'), modalRoot.innerHTML);
-  assert.ok(modalRoot.innerHTML.includes('class="opt-pill on" data-dl-subtitle="en"'));
+  assert.ok(modalRoot.innerHTML.includes('class="pm-row on" data-dl-subtitle="en"'));
+  assert.ok(modalRoot.innerHTML.includes('id="yt-dl-subtitles-btn"'));
+  assert.ok(modalRoot.innerHTML.includes('id="yt-dl-quality-btn"'));
   assert.ok(!modalRoot.innerHTML.includes("__default"));
 });
 

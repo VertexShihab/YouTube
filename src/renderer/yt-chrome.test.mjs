@@ -16,6 +16,40 @@ test("aspect cycles Fit/Stretch/Crop/presets and wraps", () => {
   assert.equal(chrome.aspectLabel("crop"), "Crop");
 });
 
+test("aspect button lives in the top cluster, download stays bottom", async () => {
+  const { readFileSync } = await import("node:fs");
+  const chromeJs = readFileSync(new URL("./yt-chrome.js", import.meta.url), "utf8");
+  const watchCss = readFileSync(new URL("./styles-watch.css", import.meta.url), "utf8");
+  const indexHtml = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  // Aspect joins CC + settings in the top-right cluster, in that order.
+  assert.match(chromeJs, /p\.topActions\.append\(p\.incognitoPill, p\.aspectBtn, \$\("p-subs"\), \$\("p-settings"\)\)/);
+  // It is no longer inserted into the bottom bar before fullscreen.
+  assert.doesNotMatch(chromeJs, /\$\("p-full"\)\.before\([^)]*aspectBtn/);
+  assert.doesNotMatch(watchCss, /\.controls #p-aspect/);
+  // Download stays a bottom-bar control.
+  assert.match(indexHtml, /<div class="controls">[\s\S]*?id="p-dl"[\s\S]*?id="p-full"/);
+  assert.match(watchCss, /\.controls #p-dl,/);
+});
+
+test("cinema mode: icon-only button, tooltip switch, T key, wide layout", async () => {
+  const { readFileSync } = await import("node:fs");
+  const chromeJs = readFileSync(new URL("./yt-chrome.js", import.meta.url), "utf8");
+  const watchCss = readFileSync(new URL("./styles-watch.css", import.meta.url), "utf8");
+  // Button in the bottom bar before mini/PiP/fullscreen, label
+  // names the view it switches to.
+  assert.match(chromeJs, /\$\("p-full"\)\.before\(p\.cinemaBtn, p\.miniBtn, p\.pipBtn\)/);
+  assert.doesNotMatch(chromeJs, /cinemaLabel/);
+  assert.match(chromeJs, /setTip\(p\.cinemaBtn, p\.cinema \? "Default view" : "Cinema mode", "T"\)/);
+  assert.match(chromeJs, /wireTooltips\(root, shell\)/);
+  assert.match(chromeJs, /case "KeyT": toggleCinema\(\); break;/);
+  assert.match(chromeJs, /savePrefs\(\{ cinema: P\.cinema \}\)/);
+  assert.match(chromeJs, /document\.body\.classList\.toggle\("cinema", !!p\.cinema\)/);
+  // Wide player across both columns, Up next below it on the right.
+  assert.match(watchCss, /body\.cinema \.wp-slot \{[^}]*grid-column: 1 \/ -1/);
+  assert.match(watchCss, /body\.cinema \.wp-side \{[^}]*grid-column: 2; grid-row: 2/);
+  assert.match(watchCss, /\.controls #p-cinema,/);
+});
+
 test("speed steps: presets, then custom range to 8x", () => {
   assert.equal(chrome.nextSpeed(1, 1), 1.25);
   assert.equal(chrome.nextSpeed(2, 1), 2.25);

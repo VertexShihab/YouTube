@@ -55,6 +55,22 @@ test("size line: contentLength, bitrate estimate, audio-only, unknown", () => {
     /audio included/
   );
   assert.match(dl.downloadSizeLine([], 720, { audioOnly: true }), /Audio only/);
+  // 4K choice carries resolution/bitrate; total includes audio.
+  const choices = dl.downloadQualityChoices([
+    { kind: "dash_pair", height: 2160, width: 3840, label: "2160p", bitrate: 16600000, audioBitrate: 128000, contentLength: 100000000 },
+    { kind: "dash_pair", height: 1440, width: 2560, label: "1440p", bitrate: 6800000, audioBitrate: 128000 },
+  ]);
+  assert.equal(choices[0].label, "2160p 4K");
+  assert.equal(choices[1].label, "1440p HD");
+  assert.equal(dl.formatBitrate(16600000), "16.6 Mbps");
+  assert.equal(dl.formatBitrate(128000), "128 kbps");
+  assert.equal(dl.downloadChoiceBytes(choices[0], 100), 100000000 + 1600000);
+  assert.match(
+    dl.downloadSizeLine([choices[0].stream], 2160, { durationSecs: 100 }),
+    /total/);
+  assert.match(
+    dl.downloadSizeLine([choices[0].stream], 2160, { audioOnly: true, durationSecs: 100 }),
+    /Audio only · 128 kbps/);
 });
 
 test("progressMeta per state: queued/paused/error/interrupted + speed/eta", () => {
@@ -260,4 +276,21 @@ test("subtitle tracks for the modal: dedupe, no auto-translated, backend default
   ]), "bn");
   assert.equal(dl.defaultSubtitleLang([]), "");
   assert.deepEqual(dl.downloadSubtitleTracks(undefined), []);
+});
+
+test("downloadModalSize follows the player, clamped smaller", () => {
+  // Fullscreen 1920x1080 player: capped compact, never huge.
+  assert.deepEqual(dl.downloadModalSize({ width: 1920, height: 1080 }, { width: 1920, height: 1080 }),
+    { width: 384, maxHeight: 560 });
+  // Windowed watch slot 900x506: 40% width, 92% height.
+  assert.deepEqual(dl.downloadModalSize({ width: 900, height: 506 }, { width: 1400, height: 900 }),
+    { width: 360, maxHeight: 466 });
+  // Small player: floor sizes, still inside the viewport.
+  assert.deepEqual(dl.downloadModalSize({ width: 480, height: 270 }, { width: 800, height: 600 }),
+    { width: 300, maxHeight: 320 });
+  // No player: compact default.
+  assert.deepEqual(dl.downloadModalSize(null, { width: 1400, height: 900 }),
+    { width: 360, maxHeight: 560 });
+  // Narrow viewport wins over the floor.
+  assert.equal(dl.downloadModalSize({ width: 900, height: 506 }, { width: 320, height: 600 }).width, 294);
 });

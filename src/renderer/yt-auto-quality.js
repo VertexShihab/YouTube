@@ -16,10 +16,10 @@
 // (yt-player.js) owns the signals: the bandwidth-memory EMA, the
 // buffered-ahead seconds and navigator.connection.downlink.
 
-// Auto never climbs past this on its own. Mirrors the backend
-// DEFAULT_MAX_HEIGHT (youtube-core player.rs): a watch fetch with
-// no cap offers streams up to 1080p, so Auto and the offered ladder
-// agree. A manual 1440p/2160p cap is how a user asks for more.
+// Auto never climbs past this on its own. The backend offers the
+// full ladder up to 2160p (OFFER_MAX_HEIGHT) so the quality menu
+// can pick 1440p/2160p manually like youtube.com; Auto/adaptive
+// switching still stops here.
 export const AUTO_QUALITY_CEILING = 1080;
 
 /** The stored/raw preferred quality as a number: 0 = Auto. Anything

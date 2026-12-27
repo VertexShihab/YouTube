@@ -343,3 +343,44 @@ test("gear button is wired early in yt-app, once, with preload", () => {
   // Library import: no second toast on the account event here.
   assert.doesNotMatch(app, /addEventListener\("yt:data-import-account"/);
 });
+
+test("openModal hosts inside the fullscreen element, back to body after", () => {
+  const makeHost = (name) => ({
+    name,
+    children: [],
+    append(node) { node.parentElement = this; this.children.push(node); },
+  });
+  const body = makeHost("body");
+  const player = makeHost("player-root");
+  const handlers = {};
+  const buttons = [{ dataset: { modalAction: "0" }, addEventListener: () => {}, focus: () => {} }];
+  const root = {
+    hidden: true, innerHTML: "", parentElement: body,
+    querySelector: (sel) => (sel === ".modal-backdrop"
+      ? { addEventListener: () => {} } : buttons[0]),
+    querySelectorAll: () => buttons,
+  };
+  const doc = {
+    body,
+    fullscreenElement: player,
+    getElementById: (id) => (id === "modal-root" ? root : null),
+    addEventListener: (type, fn) => { handlers[type] = fn; },
+    removeEventListener: (type) => { delete handlers[type]; },
+  };
+  globalThis.document = doc;
+  try {
+    assert.equal(shell.overlayHost(doc), player);
+    const close = shell.openModal({ title: "Download video", actions: [{ label: "OK" }] });
+    assert.equal(root.parentElement, player, "modal inside fullscreen element = visible in fullscreen");
+    assert.equal(root.hidden, false);
+    // Leaving fullscreen while open moves it back to body.
+    doc.fullscreenElement = null;
+    handlers.fullscreenchange();
+    assert.equal(root.parentElement, body);
+    close();
+    assert.equal(root.hidden, true);
+    assert.equal(handlers.fullscreenchange, undefined, "listener cleaned up");
+  } finally {
+    delete globalThis.document;
+  }
+});

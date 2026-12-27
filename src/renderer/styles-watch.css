@@ -42,6 +42,38 @@
   .wp-side { position: static; max-height: none; overflow: visible; }
 }
 
+/* Cinema mode (YouTube theatre, T key / Cinema button): the player
+   spans the full page width — height-capped so the title row still
+   peeks below it — and Up next moves below the player, beside the
+   title/description/comments column. display:contents on .wp-main
+   lets the slot break out of the left column without moving any
+   DOM (the live player root never re-parents). Below 1240px the
+   stacked layout already is wide-player + Up next below. */
+@media (min-width: 1241px) {
+  body.cinema .wp {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 392px;
+    column-gap: 28px;
+    align-items: start;
+  }
+  body.cinema .wp-main { display: contents; }
+  body.cinema .wp-slot {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    width: min(100%, calc((100vh - var(--topbar-h) - 40px) * 16 / 9));
+    margin: 0 auto;
+  }
+  body.cinema .wp-title { grid-column: 1; grid-row: 2; }
+  body.cinema .wp-meta { grid-column: 1; grid-row: 3; }
+  body.cinema .yt-watch-channel-row { grid-column: 1; grid-row: 4; }
+  body.cinema .yt-dl-progress { grid-column: 1; grid-row: 5; }
+  body.cinema .yt-desc-host { grid-column: 1; grid-row: 6; }
+  body.cinema #yt-chapters-host { grid-column: 1; grid-row: 7; }
+  body.cinema .yt-comments-root { grid-column: 1; grid-row: 8; }
+  body.cinema .wp-side { grid-column: 2; grid-row: 2 / span 7; width: auto; }
+}
+
+
 /* ------------------------------ player slot ------------------------------ */
 
 .wp-slot {
@@ -205,7 +237,8 @@
 }
 
 /* Bottom bar in the mock's order: play, ±10s, volume, then prev/next,
-   download, aspect, mini, fullscreen on the right. CC/Cast/settings
+   download, Cinema/Default, mini, PiP, fullscreen on the right.
+   Aspect/CC/settings
    stay in the top cluster. Applies in fullscreen too, so the bar
    never rearranges when the player grows. */
 #player-root .controls .vol-wrap { order: 1; }
@@ -214,8 +247,9 @@
 #player-root .controls #p-prev,
 #player-root .controls #p-next,
 #player-root .controls #p-dl,
-#player-root .controls #p-aspect,
+#player-root .controls #p-cinema,
 #player-root .controls #p-mini,
+#player-root .controls #p-pip,
 #player-root .controls #p-full { order: 3; }
 
 /* ------------------------------ head ------------------------------ */

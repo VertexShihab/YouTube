@@ -47,6 +47,23 @@ export function closeAllLayers() {
 let toastNode = null;
 let toastTimer = null;
 
+/**
+ * Where overlays must live to be visible. In player fullscreen
+ * only the fullscreen element's subtree renders, so a modal or
+ * toast left on <body> is invisible until fullscreen exits
+ * (Shihab: download popup in fullscreen only appeared after
+ * leaving fullscreen). Move the node into the fullscreen
+ * element while fullscreen, back to <body> after.
+ */
+export function overlayHost(doc = typeof document !== "undefined" ? document : null) {
+  return doc?.fullscreenElement || doc?.body || null;
+}
+
+function placeOverlay(node) {
+  const host = overlayHost();
+  if (host && node.parentElement !== host) host.append(node);
+}
+
 /** Global toast, bottom centre, 3400ms (AniFam dom.js). */
 export function toast(msg, ms = 3400) {
   if (typeof document === "undefined") return;
@@ -55,11 +72,15 @@ export function toast(msg, ms = 3400) {
   toastNode.className = "toast";
   toastNode.setAttribute("role", "status");
   toastNode.textContent = msg;
-  document.body.append(toastNode);
+  placeOverlay(toastNode);
+  const node = toastNode;
+  const onFsChange = () => { if (node.isConnected) placeOverlay(node); };
+  document.addEventListener?.("fullscreenchange", onFsChange);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
-    toastNode?.remove();
-    toastNode = null;
+    document.removeEventListener?.("fullscreenchange", onFsChange);
+    node.remove();
+    if (toastNode === node) toastNode = null;
   }, ms);
 }
 
@@ -72,13 +93,22 @@ export function toast(msg, ms = 3400) {
  * onClose runs once, however the modal closes (action, backdrop,
  * Esc/Ctrl+W layer close, or the returned close()).
  */
-export function openModal({ title = "", bodyHtml = "", actions = [], small = false, onClose = null } = {}) {
+export function openModal({ title = "", bodyHtml = "", actions = [], small = false, className = "", width = 0, maxHeight = 0, onClose = null } = {}) {
   if (typeof document === "undefined") { onClose?.(); return () => {}; }
   const root = document.getElementById("modal-root");
   if (!root) { onClose?.(); return () => {}; }
+  // Fullscreen: the modal must sit inside the fullscreen element
+  // or it renders behind it (invisible until fullscreen exits).
+  placeOverlay(root);
+  const onFsChange = () => placeOverlay(root);
+  document.addEventListener?.("fullscreenchange", onFsChange);
   root.hidden = false;
+  const sizeStyle = [
+    width > 0 ? `width:min(${Math.round(width)}px,100%)` : "",
+    maxHeight > 0 ? `max-height:min(${Math.round(maxHeight)}px,92vh)` : "",
+  ].filter(Boolean).join(";");
   root.innerHTML =
-    `<div class="modal-backdrop"><div class="modal${small ? " small" : ""}" role="dialog" aria-modal="true">` +
+    `<div class="modal-backdrop"><div class="modal${small ? " small" : ""}${className ? ` ${escapeHtml(className)}` : ""}"${sizeStyle ? ` style="${sizeStyle}"` : ""} role="dialog" aria-modal="true">` +
     (title ? `<h2 class="m-title">${escapeHtml(title)}</h2>` : "") +
     `<div class="m-body">${bodyHtml}</div>` +
     (actions.length
@@ -96,8 +126,12 @@ export function openModal({ title = "", bodyHtml = "", actions = [], small = fal
     if (closed) return;
     closed = true;
     unregister();
+    document.removeEventListener?.("fullscreenchange", onFsChange);
     root.hidden = true;
     root.innerHTML = "";
+    // Back home so the next non-fullscreen modal is not stranded
+    // inside the (now windowed) player root.
+    if (!document.fullscreenElement) placeOverlay(root);
     onClose?.();
   };
   unregister = registerLayer(close);
@@ -705,21 +739,27 @@ export function avatarSizedVariant(url, size = 88) {
 
 /* --------------------------------- hero ----------------------------- */
 
-/** Hero slides: first shelf videos (signed-in feed first), max 8,
- *  deduped, shorts and thumbnail-less videos left out. */
+/** Hero slides: feed videos in order (signed-in feed first), max 8,
+ *  deduped, shorts and thumbnail-less videos left out. The first
+ *  loose shelf can hold only a couple of videos before a Shorts
+ *  shelf interrupts it (the 2-dot hero in Shihab's screenshot), so
+ *  keep filling from later shelves until the hero is full instead
+ *  of stopping at the first shelf with usable videos. */
 export function heroSlides(page, max = 8) {
   const shelves = Array.isArray(page?.shelves) ? page.shelves : [];
   const seen = new Set();
   const slides = [];
   for (const shelf of shelves) {
-    for (const v of shelf.videos || []) {
+    // A Shorts shelf's items are Shorts even when an item's own
+    // isShort flag is missing; never promote one into the hero.
+    if (shelf?.kind === "shorts" || /^shorts$/i.test(String(shelf?.title || "").trim())) continue;
+    for (const v of shelf?.videos || []) {
       if (!v?.id || v.isShort || seen.has(v.id)) continue;
-      if (!Array.isArray(v.thumbnails) || !v.thumbnails.length) continue;
+      if (!Array.isArray(v.thumbnails) || !v.thumbnails.some((t) => t?.url)) continue;
       seen.add(v.id);
       slides.push(v);
       if (slides.length >= max) return slides;
     }
-    if (slides.length) break; // first shelf with usable videos only
   }
   return slides;
 }

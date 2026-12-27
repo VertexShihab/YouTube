@@ -116,14 +116,35 @@ test("renderHomePage hero uses first shelf, max 8 slides, chips carry params", (
   assert.ok(html.includes("yt-feed-grid"));
 });
 
-test("heroSlides skips shorts and thumbnail-less, first shelf only", () => {
+test("heroSlides skips shorts and thumbnail-less, fills from later shelves", () => {
   const slides = home.heroSlides({
     shelves: [
       { videos: [{ id: "s1", isShort: true, thumbnails: [{ url: "x" }] }, { id: "a", thumbnails: [] }, { id: "b", thumbnails: [{ url: "y" }] }] },
       { videos: [{ id: "c", thumbnails: [{ url: "z" }] }] },
     ],
   });
-  assert.deepEqual(slides.map((v) => v.id), ["b"]);
+  assert.deepEqual(slides.map((v) => v.id), ["b", "c"]);
+});
+
+test("hero fills to 8 unique slides when the first shelf holds only 2", () => {
+  // Shihab's screenshot: the first loose shelf had 2 usable videos
+  // before a Shorts shelf, so the hero showed 2 dots. Later feed
+  // shelves must top it up, deduped, Shorts shelves skipped.
+  const v = (id, extra = {}) => ({
+    ...video, id, title: `Video ${id}`, thumbnails: [{ url: `https://i/${id}.jpg`, width: 360, height: 202 }], ...extra,
+  });
+  const page = {
+    chips: [{ label: "All", params: "" }],
+    shelves: [
+      { title: "", kind: "videos", videos: [v("a"), v("b")] },
+      { title: "Shorts", kind: "shorts", videos: [v("s1", { isShort: true }), v("s2")] },
+      { title: "", kind: "videos", videos: [v("b"), v("c"), v("d"), v("e"), v("f")] },
+      { title: "More", kind: "videos", videos: [v("g"), v("h"), v("i"), v("j")] },
+    ],
+  };
+  assert.deepEqual(home.heroSlides(page).map((s) => s.id), ["a", "b", "c", "d", "e", "f", "g", "h"]);
+  const html = home.renderHomePage(page);
+  assert.equal((html.match(/data-hero-dot=/g) || []).length, 8);
 });
 
 test("renderContinueShelf resumes with ?t= and progress", () => {

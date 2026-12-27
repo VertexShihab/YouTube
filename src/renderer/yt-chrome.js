@@ -19,6 +19,7 @@ import { attachPlayer, qualityOptions } from "./yt-player.js";
 import { mediaController } from "./yt-media.js";
 import { layerCount } from "./yt-shell.js";
 import { SPEEDS, normalizeSpeed, formatSpeed, nextSpeed, preservePitch } from "./yt-speed.js";
+import { setTip, wireTooltips } from "./yt-tooltip.js";
 export { SPEEDS, normalizeSpeed, formatSpeed, nextSpeed };
 
 /* ------------------------------ pure helpers ------------------------------ */
@@ -261,6 +262,7 @@ const svg = (size, body) =>
 const ASPECT_SVG = (s) => svg(s, `<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8.5 15.5 15.5 8.5"/><path d="M11 8.5h4.5V13"/><path d="M13 15.5H8.5V11"/>`);
 const MINI_SVG = (s) => svg(s, `<rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="8" height="5" rx="1" fill="currentColor" stroke="none"/>`);
 const PIP_SVG = (s) => svg(s, `<path d="M14 4h6v6"/><path d="M20 4l-7 7"/><path d="M19 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5"/><rect x="11" y="14" width="6" height="4" rx="1" fill="currentColor" stroke="none"/>`);
+const CINEMA_SVG = (s) => svg(s, `<rect x="2" y="6" width="20" height="12" rx="2"/>`);
 const UPNEXT_SVG = (s) => svg(s, `<path d="M11 6h10M11 12h10M11 18h10"/><path d="M4 4.5v5l4.5-2.5z" fill="currentColor" stroke="none"/><path d="M4 13.5v5l4.5-2.5z" fill="currentColor" stroke="none"/>`);
 const CC_SVG = (on) =>
   `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">` +
@@ -353,6 +355,7 @@ function build() {
     session: null, engine: null, mini: false, pipOut: false,
     menuOpen: false, openSelect: null, keysOpen: false, subStyleOpen: false, skipOpen: false,
     aspect: ASPECTS.some((a) => a[0] === prefs().aspect) ? prefs().aspect : "fit",
+    cinema: prefs().cinema === true,
     speed: normalizeSpeed(prefs().speed),
     ambient: prefs().ambient === true,
     seekPreview: prefs().seekPreview !== false,
@@ -403,14 +406,20 @@ function build() {
   p.aspectBtn = el("button", { id: "p-aspect", class: "pbtn", type: "button", title: "Aspect ratio (A)", "aria-label": "Aspect ratio", html: ASPECT_SVG(18), onclick: () => cycleAspect(1) });
   p.miniBtn = el("button", { id: "p-mini", class: "pbtn", type: "button", title: "Mini player", "aria-label": "Mini player", html: MINI_SVG(18), onclick: () => enterMini() });
   p.pipBtn = el("button", { id: "p-pip", class: "pbtn", type: "button", title: "Picture-in-picture — always on top (I)", "aria-label": "Picture in picture", html: PIP_SVG(18), onclick: () => togglePip() });
-  $("p-full").before(p.aspectBtn, p.miniBtn, p.pipBtn);
+  // Cinema (YouTube theatre): wide player, Up next below it. Icon
+  // only, same round button as the rest of the bar; the tooltip
+  // names the view it switches to (Cinema / Default view, T).
+  p.cinemaBtn = el("button", { id: "p-cinema", class: "pbtn", type: "button", "aria-label": "Cinema mode", "aria-pressed": "false", html: CINEMA_SVG(18), onclick: () => toggleCinema() });
+  $("p-full").before(p.cinemaBtn, p.miniBtn, p.pipBtn);
+  paintCinema();
 
-  // Top cluster: CC + settings at the right end of row 2 (AniFam order
-  // minus Cast, see above).
+  // Top cluster: aspect + CC + settings at the right end of row 2
+  // (AniFam order minus Cast, see above). Aspect sits up here with
+  // the other occasional controls; download stays in the bottom bar.
   p.incognitoPill = el("span", { id: "p-incognito", class: "p-incognito-pill", hidden: !isIncognito(), title: "Incognito is on: history and resume positions are not recorded" }, "Incognito");
   onIncognitoChange((on) => { p.incognitoPill.hidden = !on; });
   p.topActions = el("div", { id: "p-top-actions", class: "player-top-actions" });
-  p.topActions.append(p.incognitoPill, $("p-subs"), $("p-settings"));
+  p.topActions.append(p.incognitoPill, p.aspectBtn, $("p-subs"), $("p-settings"));
   root.querySelector(".player-sub").append(p.topActions);
 
   // Ambient layer + loading stage + next card + mini bar/up-next.
@@ -466,6 +475,26 @@ function build() {
   p.miniUpNextEl = el("div", { id: "p-mini-upnext-list", class: "p-mini-upnext", hidden: true });
   shell.append(p.miniUpNextEl);
   wireMiniDrag();
+
+  // Hover tooltips on every player button: name + shortcut key
+  // box when the button has one, name only when it does not.
+  const TIPS = {
+    "p-back": ["Back", "Esc"], "p-load-back": ["Back", "Esc"],
+    "p-play": ["Play/Pause", "Space"],
+    "p-back10": ["Back 10 seconds", "←"], "p-fwd10": ["Forward 10 seconds", "→"],
+    "p-mute": ["Mute", "M"], "p-prev": ["Previous video", "P"],
+    "p-next": ["Next video", "N"], "p-subs": ["Subtitles", "C"],
+    "p-dl": ["Download"], "p-settings": ["Playback settings"],
+    "p-full": ["Fullscreen", "F"], "p-aspect": ["Aspect ratio", "A"],
+    "p-mini": ["Mini player"], "p-pip": ["Picture-in-picture", "I"],
+    "p-mini-play": ["Play/Pause", "Space"], "p-mini-upnext": ["Up next"],
+    "p-mini-pip": ["Picture-in-picture", "I"],
+    "p-mini-restore": ["Back to player", "F"],
+    "p-mini-close": ["Close player", "Esc"], "p-replay": ["Replay", "Space"],
+  };
+  for (const [id, [name, key]] of Object.entries(TIPS)) setTip($(id), name, key);
+  paintCinema();
+  wireTooltips(root, shell);
 
   p.skipBtn = $("p-skip");
   p.skipLabel = el("span", {}, "Skip segment");
@@ -657,7 +686,7 @@ function wireChrome() {
   root.addEventListener("click", (e) => {
     if (!p.menuOpen) return;
     if ($("p-menu").contains(e.target)) return;
-    if (e.target.closest?.("#p-settings, #p-subs")) return;
+    if (e.target.closest?.("#p-settings, #p-subs, #p-aspect, #p-cinema")) return;
     e.stopPropagation();
     e.preventDefault();
     closeMenu();
@@ -740,6 +769,7 @@ function onKey(e) {
     case "KeyN": stepQueue(1); break;
     case "KeyP": stepQueue(-1); break;
     case "KeyF": if (p.mini) exitMini(); else toggleFullscreen(); break;
+    case "KeyT": toggleCinema(); break;
     case "KeyI": togglePip(); break;
   }
 }
@@ -819,6 +849,28 @@ function toggleFullscreen() {
 }
 function paintFullscreen() {
   $("p-full").innerHTML = icon(document.fullscreenElement ? "exitFullscreen" : "fullscreen", 18);
+  setTip($("p-full"), document.fullscreenElement ? "Exit fullscreen" : "Fullscreen", "F");
+}
+/* Cinema mode (YouTube theatre): the watch page goes wide — player
+   across the full page width, Up next below it. The layout itself
+   is CSS (body.cinema .wp in styles-watch.css); this only flips
+   the class, the button label, and the saved preference. */
+function paintCinema() {
+  const p = P;
+  document.body.classList.toggle("cinema", !!p.cinema);
+  if (p.cinemaBtn) {
+    setTip(p.cinemaBtn, p.cinema ? "Default view" : "Cinema mode", "T");
+    p.cinemaBtn.setAttribute("aria-label", p.cinema ? "Default view" : "Cinema mode");
+    p.cinemaBtn.setAttribute("aria-pressed", String(!!p.cinema));
+    p.cinemaBtn.classList.toggle("on", !!p.cinema);
+  }
+}
+function toggleCinema() {
+  P.cinema = !P.cinema;
+  savePrefs({ cinema: P.cinema });
+  paintCinema();
+  wake(true);
+  toast(P.cinema ? "Cinema mode" : "Default view", 1200);
 }
 function paintPlay() {
   const paused = P.video.paused || P.video.ended;
@@ -973,7 +1025,7 @@ function paintAspect() {
   if (a[2]) P.root.style.setProperty("--ar", String(a[2]));
   else P.root.style.removeProperty("--ar");
   if (P.aspectBtn) {
-    P.aspectBtn.title = `Aspect ratio: ${a[1]} (A)`;
+    setTip(P.aspectBtn, `Aspect ratio: ${a[1]}`, "A");
     P.aspectBtn.setAttribute("aria-label", `Aspect ratio ${a[1]}`);
   }
 }
@@ -1150,7 +1202,7 @@ function paintCc() {
   $("p-subs").classList.toggle("unavailable", !has);
   $("p-subs").setAttribute("aria-pressed", String(on));
   $("p-subs").setAttribute("aria-disabled", String(!has));
-  $("p-subs").title = has ? "Subtitles (C)" : "No subtitles for this video";
+  setTip($("p-subs"), has ? "Subtitles" : "No subtitles for this video", has ? "C" : "");
 }
 async function applyCaptions() {
   paintCueStyle(); // size re-measured against the live player height
@@ -1632,7 +1684,8 @@ function keysGuide() {
     ["↑ ↓", "Volume"], ["M", "Mute"], ["A / Shift+A", "Aspect ratio"],
     ["+ −", "Speed up · down"], ["C", "Subtitles"], ["G / H", "Subtitle delay earlier · later"],
     ["N / P", "Next · previous video"],
-    ["F", "Fullscreen"], ["F11", "Window fullscreen"], ["I", "Picture-in-picture"],
+    ["F", "Fullscreen"], ["F11", "Window fullscreen"], ["T", "Cinema · Default view"],
+    ["I", "Picture-in-picture"],
     ["Esc", "Close menu · back"],
   ];
   return el("div", { class: "pm-keys" },

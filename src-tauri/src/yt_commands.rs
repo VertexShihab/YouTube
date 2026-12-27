@@ -98,8 +98,11 @@ impl YtState {
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(60))
             .pool_idle_timeout(Duration::from_secs(90))
-            .pool_max_idle_per_host(8)
+            // Parallel download segments: up to 2 downloads x
+            // (4 segment workers + audio) connections at once.
+            .pool_max_idle_per_host(16)
             .tcp_keepalive(Duration::from_secs(60))
+            .tcp_nodelay(true)
             .build()
             .map_err(|e| format!("stream http client: {e}"))?;
         let session_dir = app_data.join("youtube");
@@ -484,7 +487,7 @@ pub async fn yt_stream(state: State<'_, YtState>, video_id: String, max_height: 
         &state.solver,
         &video_id,
         session.as_ref(),
-        max_height.filter(|h| *h > 0).unwrap_or(youtube_core::youtube::player::DEFAULT_MAX_HEIGHT),
+        max_height.unwrap_or(0).max(youtube_core::youtube::player::OFFER_MAX_HEIGHT),
         audio_track_id.as_deref().filter(|id| !id.is_empty()),
         refresh.unwrap_or(false),
     )
