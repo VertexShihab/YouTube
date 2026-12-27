@@ -65,40 +65,46 @@ jobs:
         with:
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.9
-            - Picture-in-picture starts playing much faster. The
-              PiP window is prepared ahead of time and reused, the
-              video starts at the current position instead of
-              buffering from zero, and there is no extra quality
-              swap rebuffer on open.
-            - PiP left click now cleans the player chrome like the
-              main player: click hides the buttons and seekbar,
-              moving the mouse brings them back, and clicking the
-              video never pauses. Pause and resume stay on the
-              play button and Space, so clicks do not fight with
-              a game.
-            - PiP settings now hold only Speed and Quality, in a
-              smaller popup. Subtitles, SponsorBlock, subtitle
-              style, skip categories and shortcuts stay in the
-              main player settings.
-            - Speed and Quality are dropdown boxes in both PiP and
-              the main player. Each box shows three options and
-              scrolls for the rest, so long quality lists fit.
-            - Custom playback speed up to 8x, in PiP and in the
-              main player: type 1 for 1x, 2 for 2x, anything up
-              to 8. The custom field lives inside the Speed box,
-              the value is saved, and pitch stays natural.
-            - Main and mini player settings popups keep their
-              previous style.
+            ## What's new in 1.3.10
+            - Quality switching no longer flashes a black screen
+              or resets the time to 0:00. Auto still adapts to
+              your network, and a quality you pick manually now
+              stays locked until you choose Auto again.
+            - While a video plays in the mini player or PiP,
+              clicking another video keeps you on the same page
+              (Home, Search, and so on) and plays it in the mini
+              player or PiP. Expanding the mini player or PiP
+              goes to the watch page.
+            - Mini expand and Back no longer flash a poster or
+              skeleton; the watch page paints from cache with the
+              live player.
+            - PiP no longer flashes white on open, and its
+              settings are a compact AniFam-style sheet that
+              floats over the video and scales with the PiP
+              window instead of making the window grow. Speed
+              and Quality boxes show three options and scroll
+              for the rest; custom speed up to 8x lives inside
+              the Speed box.
+            - Player settings lists no longer overlap the rows
+              below them, the now-playing quality line is
+              readable on its own row, and quality toasts are
+              gone.
+            - The channel row (Subscribe, Like, Dislike, Share,
+              Save, Download) now stays on one line and scales
+              with the window size.
 
             ## Honest notes
             - Sign-in uses YouTube's unofficial web API. It may
               break when YouTube changes it, and Google may ask
               you to sign in again.
             - Fixes were measured in local live harnesses with
-              mocked backends and local media (418 renderer
-              tests). PiP open time on a real network and 8x
-              audio/video sync still need testing on a real PC.
+              mocked backends and local media (427 renderer
+              tests). Real-stream quality switching, PiP open
+              on a real network, and same-page mini/PiP clicks
+              still need testing on a real PC.
+            - For seamless quality switches the player may use
+              the H.264 stream at the same height instead of
+              VP9 when both are offered.
             - The installers are unsigned, so Windows SmartScreen
               may warn on first run. Choose "More info" then
               "Run anyway" if you trust this build.

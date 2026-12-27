@@ -288,10 +288,53 @@ test("speed/quality boxes show 3 options, rest scroll, custom inside speed box",
   // Main player: 3-row cap, footer height added for the Speed box.
   assert.match(playerCss, /\.pm-select-menu \{[^}]*max-height: calc\(var\(--pm-select-row\) \* 3/);
   assert.match(playerCss, /\.pm-select-menu\.has-footer \{[^}]*\+ 44px\)/);
-  // PiP: custom box (native select cannot cap its popup), 3 rows.
-  assert.match(pipCss, /\.pip-dropdown-menu \{[^}]*max-height: calc\(34px \* 3/);
-  assert.match(pipCss, /\.pip-dropdown-menu\.has-footer \{[^}]*\+ 44px\)/);
+  // PiP Option A AniFam sheet: floating, size follows the PiP
+  // window (--pip-set-u), 3 rows visible, window never grows.
+  assert.match(pipCss, /#pip-settings-sheet \{[^}]*--pip-set-u: clamp\(4\.5px, min\(1\.45vw, 2\.6vh\), 7\.1px\)/);
+  assert.match(pipCss, /#pip-settings-sheet \.pip-dropdown-menu,[\s\S]*?max-height: calc\(var\(--pip-set-row\) \* 3/);
+  assert.match(pipCss, /#pip-settings-sheet \.pip-dropdown-menu\.has-footer \{[\s\S]*?var\(--pip-set-u\) \* 4\.6\)/);
+  assert.doesNotMatch(pipJs, /applySettingsPanelHeight|settingsPanelHeight/);
+  assert.match(pipJs, /\$\("pip-settings-sheet"\)\.hidden = false/);
   assert.doesNotMatch(pipJs, /<select id="pip-(speed|quality)-select"/);
   // Custom speed is the Speed dropdown footer in PiP, not outside.
   assert.match(pipJs, /dropdown\("speed"[^;]*customFooter\)/s);
+});
+
+test("play another video: floating surfaces switch, watch opens", () => {
+  assert.equal(chrome.playAnotherAction("mini"), "switch-mini");
+  assert.equal(chrome.playAnotherAction("pip"), "switch-pip");
+  assert.equal(chrome.playAnotherAction("watch"), "open-watch");
+  assert.equal(chrome.playAnotherAction(null), "open-watch");
+  assert.deepEqual(chrome.parseWatchHref("#/watch/abc123XYZ_-?t=90&list=PL1"),
+    { id: "abc123XYZ_-", startAt: 90, listId: "PL1" });
+  assert.deepEqual(chrome.parseWatchHref("#/watch/abc"),
+    { id: "abc", startAt: 0, listId: "" });
+  assert.equal(chrome.parseWatchHref("#/shorts/abc"), null);
+  assert.equal(chrome.parseWatchHref("#/channel/UC1"), null);
+  assert.equal(chrome.parseWatchHref("https://youtu.be/abc"), null);
+  assert.equal(chrome.parseWatchHref(""), null);
+});
+
+test("PiP poster: small thumb picked, preload bounded and honest", async () => {
+  const session = {
+    thumb: "https://i/maxres.jpg",
+    details: { thumbnails: [
+      { url: "https://i/120.jpg", width: 120 },
+      { url: "https://i/480.jpg", width: 480 },
+      { url: "https://i/1280.jpg", width: 1280 },
+    ] },
+  };
+  assert.equal(chrome.pickPipThumb(session), "https://i/480.jpg");
+  assert.equal(chrome.pickPipThumb({ thumb: "https://i/x.jpg", details: {} }), "https://i/x.jpg");
+  assert.equal(chrome.pickPipThumb(null), "");
+  const fast = () => ({ set src(v) { this._src = v; }, decode: () => Promise.resolve() });
+  assert.equal(await chrome.preloadPoster("https://i/480.jpg", { createImage: fast }), true);
+  const slow = () => ({ set src(v) { this._src = v; }, decode: () => new Promise(() => {}) });
+  const t0 = Date.now();
+  assert.equal(await chrome.preloadPoster("https://i/480.jpg",
+    { createImage: slow, timeoutMs: 30 }), false);
+  assert.ok(Date.now() - t0 < 500, "preload cap must not delay PiP");
+  assert.equal(await chrome.preloadPoster("", { createImage: fast }), false);
+  const broken = () => ({ set src(v) { this._src = v; }, decode: () => Promise.reject(new Error("x")) });
+  assert.equal(await chrome.preloadPoster("https://i/bad.jpg", { createImage: broken }), false);
 });

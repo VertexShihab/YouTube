@@ -1252,3 +1252,115 @@ body.reduce-motion .yt-search-results .yt-card-thumb { animation: none; }
 @media (max-width: 820px) {
   .sk-row-thumb { width: 160px; flex-basis: 160px; }
 }
+
+/* ---------- channel row: ONE line at every width (2026-12-27) ----------
+   Avatar + name/subs + Subscribe + Like/Dislike/Share/Save/Download
+   used to wrap to a second line as soon as the watch column narrowed
+   (the 392px Up next rail leaves ~590px of main column in a 1280px
+   window). The row never wraps now: .wp-main is the size container,
+   and as it narrows the whole row scales down in steps — gaps,
+   avatar, pill padding, label size and icon size all shrink, the
+   channel name/subs ellipsise — so every control stays on the one
+   line with its label readable. The channel link is the only
+   flexible part; Subscribe and the action pills keep their (shrunk)
+   natural width, so nothing is ever clipped or overlapped. */
+.wp-main { container-type: inline-size; container-name: watch-main; }
+.yt-watch-channel-row {
+  flex-wrap: nowrap;
+  gap: clamp(6px, 1.2cqw, 12px);
+  min-width: 0;
+  /* Height follows the scaled pills/text, not the old fixed 40px
+     reserve (the reserve pills use these same classes, so the
+     loading row and the filled row still match exactly). */
+  min-height: 0;
+}
+.yt-watch-channel-row .yt-channel-link {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: clamp(6px, 1cqw, 10px);
+}
+.yt-watch-channel-row .yt-channel-text { min-width: 0; }
+.yt-watch-channel-row .yt-channel-name,
+.yt-watch-channel-row .yt-channel-subs {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.yt-watch-channel-row .yt-subscribe-pill { flex: 0 0 auto; white-space: nowrap; }
+.yt-watch-channel-row .yt-watch-actions {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  margin: 0;
+  gap: clamp(4px, 0.8cqw, 8px);
+}
+.yt-watch-channel-row .wp-pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  gap: clamp(4px, 0.7cqw, 7px);
+  padding: 9px clamp(10px, 1.6cqw, 16px);
+  font-size: clamp(12px, 1.35cqw, 13px);
+}
+.yt-watch-channel-row .wp-pill-ico { flex: 0 0 auto; }
+.yt-watch-channel-row .wp-pill-ico svg {
+  width: clamp(14px, 1.6cqw, 16px);
+  height: clamp(14px, 1.6cqw, 16px);
+}
+
+/* Narrow main column (Up next rail beside it, or a small window):
+   step the whole row down instead of wrapping. */
+@container watch-main (max-width: 860px) {
+  .yt-watch-channel-row .wp-pill { padding: 8px 11px; font-size: 12.5px; min-height: 38px; }
+  .yt-watch-channel-row .yt-avatar-sm,
+  .yt-watch-channel-row .yt-initial { flex-basis: 38px; width: 38px; height: 38px; }
+  .yt-watch-channel-row .yt-channel-name { font-size: 13.5px; }
+}
+@container watch-main (max-width: 720px) {
+  .yt-watch-channel-row { gap: 8px; }
+  .yt-watch-channel-row .yt-watch-actions { gap: 5px; }
+  .yt-watch-channel-row .wp-pill { padding: 7px 9px; font-size: 12px; min-height: 36px; gap: 5px; }
+  .yt-watch-channel-row .wp-pill-ico svg { width: 14px; height: 14px; }
+  .yt-watch-channel-row .yt-avatar-sm,
+  .yt-watch-channel-row .yt-initial { flex-basis: 36px; width: 36px; height: 36px; }
+  .yt-watch-channel-row .yt-channel-name { font-size: 13px; }
+  .yt-watch-channel-row .yt-channel-subs { font-size: 11px; }
+}
+@container watch-main (max-width: 640px) {
+  .yt-watch-channel-row { gap: 6px; }
+  .yt-watch-channel-row .yt-channel-link { gap: 7px; }
+  .yt-watch-channel-row .yt-watch-actions { gap: 4px; }
+  .yt-watch-channel-row .wp-pill { padding: 6px 8px; font-size: 11.5px; min-height: 34px; gap: 4px; }
+  .yt-watch-channel-row .wp-pill-ico svg { width: 13px; height: 13px; }
+  .yt-watch-channel-row .yt-avatar-sm,
+  .yt-watch-channel-row .yt-initial { flex-basis: 34px; width: 34px; height: 34px; }
+  .yt-watch-channel-row .yt-channel-name { font-size: 12.5px; }
+  .yt-watch-channel-row .yt-channel-subs { font-size: 10.5px; }
+}
+/* Tightest real case: ~553-620px of main column (1241-1280px window, rail
+   beside it, sidebar expanded). Smallest readable step; the channel
+   name takes whatever is left and ellipsises. */
+@container watch-main (max-width: 620px) {
+  .yt-watch-channel-row { gap: 5px; }
+  .yt-watch-channel-row .yt-channel-link { gap: 6px; }
+  .yt-watch-channel-row .yt-watch-actions { gap: 3px; }
+  .yt-watch-channel-row .wp-pill { padding: 6px 7px; font-size: 11px; min-height: 32px; gap: 4px; }
+  .yt-watch-channel-row .wp-pill-ico svg { width: 12px; height: 12px; }
+  .yt-watch-channel-row .yt-avatar-sm,
+  .yt-watch-channel-row .yt-initial { flex-basis: 32px; width: 32px; height: 32px; }
+  .yt-watch-channel-row .yt-channel-name { font-size: 12px; }
+  .yt-watch-channel-row .yt-channel-subs { font-size: 10px; }
+}
+
+/* Light theme: Subscribe keeps the solid primary fill. The light
+   .wp-pill wash (styles-watch.css) out-specifies .yt-subscribe-pill,
+   which left it grey-on-grey in light; dark already had its rule. */
+[data-theme="light"] .yt-watch-channel-row .yt-subscribe-pill {
+  background: var(--solid);
+  color: var(--solid-ink);
+  border-color: transparent;
+}
+[data-theme="light"] .yt-watch-channel-row .yt-subscribe-pill.on {
+  background: var(--ov-2);
+  color: var(--text);
+  border-color: var(--line);
+}

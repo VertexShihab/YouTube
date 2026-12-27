@@ -14,7 +14,7 @@
 // session state to pip.html through the Rust pip_* commands.
 
 import { icon } from "./icons.js";
-import { escapeHtml, formatDuration, state, setSponsorBlock, isIncognito, onIncognitoChange, youtubeQueue } from "./yt-state.js";
+import { escapeHtml, formatDuration, state, setSponsorBlock, isIncognito, onIncognitoChange, youtubeQueue, bestThumbnail } from "./yt-state.js";
 import { attachPlayer, qualityOptions } from "./yt-player.js";
 import { mediaController } from "./yt-media.js";
 import { layerCount } from "./yt-shell.js";
@@ -555,7 +555,7 @@ function wireChrome() {
   v.addEventListener("pause", () => { paintPlay(); wake(true); ambientSync(); });
   v.addEventListener("waiting", () => spinnerArm());
   v.addEventListener("playing", () => { p.hasPlayed = true; p.playbackFailed = false; spinnerHide(); shellSwitching(false); });
-  v.addEventListener("canplay", () => { p.hasPlayed = true; spinnerHide(); });
+  v.addEventListener("canplay", () => { p.hasPlayed = true; spinnerHide(); shellSwitching(false); clearSwitchPoster(); });
   v.addEventListener("loadedmetadata", () => { $("p-dur").textContent = formatDuration(v.duration); paintMarks(); paintTime(); });
   v.addEventListener("timeupdate", () => { paintTime(); updateSkipPill(); });
   v.addEventListener("progress", () => paintBuffer());
@@ -661,9 +661,11 @@ function onKey(e) {
   const p = P;
   if (!p || p.root.hidden || !p.session) return;
   if (p.pipOut) {
-    if (e.code === "KeyI" && !e.ctrlKey && !e.metaKey && !e.altKey && !isField(e.target)) {
-      e.preventDefault();
-      requestPipReturn("mini");
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && !isField(e.target)) {
+      // I returns PiP to the mini card; F is fullscreen/expand, so
+      // it returns to the watch page (same as PiP's expand button).
+      if (e.code === "KeyI") { e.preventDefault(); requestPipReturn("mini"); }
+      else if (e.code === "KeyF") { e.preventDefault(); requestPipReturn("watch"); }
     }
     return;
   }
@@ -839,6 +841,23 @@ function hideChrome() {
   p.root.classList.add("idle", "chrome-hidden");
 }
 function shellSwitching(on) { P.shell.classList.toggle("switching", !!on); }
+/** Poster behind a switching video: the old frame is hidden by
+ *  .switching (styles.css) so it cannot flash as the new video,
+ *  but a bare black shell read as a flicker on every mini switch.
+ *  The new video's (small) poster paints under it until canplay. */
+function switchPoster(session) {
+  const thumb = bestThumbnail(session?.details?.thumbnails, 480) || session?.thumb || "";
+  if (!thumb) return;
+  P.shell.style.backgroundImage = `url("${String(thumb).replace(/"/g, "%22")}")`;
+  P.shell.style.backgroundSize = "cover";
+  P.shell.style.backgroundPosition = "center";
+}
+function clearSwitchPoster() {
+  if (!P?.shell) return;
+  P.shell.style.backgroundImage = "";
+  P.shell.style.backgroundSize = "";
+  P.shell.style.backgroundPosition = "";
+}
 
 /* ------------------------------ seekbar paint ------------------------------ */
 
@@ -1286,7 +1305,12 @@ function placeOpenSelect() {
     if (!menu || !P.menuOpen) return;
     // Only 3 options show; scroll so the current pick is one of them.
     const active = menu.querySelector(".pm-row.on");
-    if (active && active.offsetTop + active.offsetHeight > menu.clientHeight) {
+    // Sticky Custom-speed footer covers the list bottom: the
+    // visible rows area is clientHeight minus the footer, else a
+    // 4th-row pick (1.25x) reopens hidden under it.
+    const footer = menu.querySelector(".pm-custom-speed");
+    const visibleH = menu.clientHeight - (footer ? footer.offsetHeight : 0);
+    if (active && active.offsetTop + active.offsetHeight > visibleH) {
       menu.scrollTop = active.offsetTop - 4;
     }
     const sheet = $("p-menu").getBoundingClientRect();
@@ -1342,7 +1366,7 @@ function paintMenu() {
           label: autoLabel,
           active: autoQuality,
           onclick: async () => {
-            toast("Quality Auto", 1600);
+            // No quality toast: the row label is the feedback.
             await P.engine?.setQuality(0);
             paintMenu();
           },
@@ -1351,7 +1375,6 @@ function paintMenu() {
           label: o.label,
           active: !autoQuality && o.value === currentHeight,
           onclick: async () => {
-            toast(`Quality ${o.label}`, 1600);
             await P.engine?.setQuality(o.value);
             paintMenu();
           },
@@ -1682,6 +1705,28 @@ export function playbackSurface() {
   if (!P?.session) return null;
   return P.pipOut ? "pip" : P.mini ? "mini" : "watch";
 }
+/** Parse an in-app watch href ("#/watch/<id>?t=90&list=PL…").
+ *  Pure; null for anything else (channel/playlist/shorts links
+ *  keep their own navigation). */
+export function parseWatchHref(href) {
+  const m = String(href || "").match(/^#\/watch\/([^/?#]+)(?:\?([^#]*))?$/);
+  if (!m) return null;
+  let id = m[1];
+  try { id = decodeURIComponent(id); } catch { /* keep raw id */ }
+  if (!id) return null;
+  const params = new URLSearchParams(m[2] || "");
+  const t = Number(params.get("t")) || 0;
+  return { id, startAt: t > 0 ? t : 0, listId: params.get("list") || "" };
+}
+/** Where playing another video goes from each surface. Mini/PiP
+ *  are floating surfaces: the new video switches into them and
+ *  the page under them does not move. Only an explicit expand /
+ *  fullscreen (or a plain watch surface) opens the watch page. */
+export function playAnotherAction(surface) {
+  if (surface === "mini") return "switch-mini";
+  if (surface === "pip") return "switch-pip";
+  return "open-watch";
+}
 /** Feature 12 — auto-PiP on minimize: minimising the main window
  *  while a video is playing pops it into the always-on-top PiP
  *  window (the in-app mini card would be minimised with the app,
@@ -1704,7 +1749,10 @@ function syncSurface() {
   // Invariant: mini and PiP never coexist.
   if (p.pipOut && p.mini) hideMiniChrome();
   p.surface = playbackSurface();
-  if (p.root?.dataset) p.root.dataset.surface = p.surface || "none";
+  if (p.root?.dataset) {
+    p.root.dataset.surface = p.surface || "none";
+    p.root.dataset.videoId = p.session?.videoId || "";
+  }
 }
 function hideMiniChrome() {
   const p = P;
@@ -1712,6 +1760,7 @@ function hideMiniChrome() {
   p.miniUpNextEl.hidden = true;
   p.root.classList.remove("mini");
   p.miniBar.hidden = true;
+  syncSurface();
 }
 function navigateInSurface(id, opts = {}) {
   const s = P.session;
@@ -1724,7 +1773,17 @@ export function enterMini() {
   const p = build();
   if (!p.session || p.mini) return;
   if (p.pipOut) {
-    requestPipReturn("mini");
+    // PiP is the floating surface; navigating the main window
+    // (watch -> home/search) must not pull it back into mini.
+    // Park the player root on body so the page repaint cannot
+    // detach it (chrome's id lookups then died), keep the watch
+    // placeholder state, and leave PiP playing. Explicit returns
+    // still work: I / togglePip ask for mini, expand asks watch.
+    document.body.append(p.root);
+    p.root.classList.remove("watch-page");
+    p.root.hidden = false;
+    syncSurface();
+    p.session.onMiniChange?.(true);
     return;
   }
   if (document.fullscreenElement) {
@@ -1778,6 +1837,24 @@ function leaveMiniToSlot(slot) {
   syncSurface();
   wake();
   ambientSync();
+}
+/** Move the live player into a watch slot right now (mini expand /
+ *  back): the page paints with the video already in place instead
+ *  of an empty slot flashing for a frame before openSession runs.
+ *  No-op for PiP (its placeholder owns the slot). */
+export function attachPlayerRoot(slot) {
+  const p = P;
+  if (!p?.session || !slot || p.pipOut) return false;
+  if (p.mini) leaveMiniToSlot(slot);
+  else {
+    slot.append(p.root);
+    p.root.classList.add("watch-page");
+    p.root.hidden = false;
+    syncSurface();
+  }
+  shellSwitching(false);
+  clearSwitchPoster();
+  return true;
 }
 function wireMiniDrag() {
   const p = P;
@@ -1875,29 +1952,58 @@ export function withTimeout(promise, ms, label = "operation") {
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
-function pipPayload() {
-  const p = P, s = p.session;
+/** PiP poster: the small thumb, not the 1280px watch poster. The
+ *  PiP window is 480px wide and the poster is blurred behind the
+ *  loading stage; decoding maxres there was part of the white/
+ *  blank flash before the first frame. Pure. */
+export function pickPipThumb(session) {
+  return bestThumbnail(session?.details?.thumbnails, 480) || session?.thumb || "";
+}
+/** Decode the PiP poster before the window is shown, bounded so a
+ *  slow thumb never delays PiP itself. Both windows share the
+ *  WebView2 cache, so the PiP poster then paints in its first
+ *  frame instead of flashing blank/white while it fetches. The
+ *  decode keeps running past the cap and still warms the cache.
+ *  Resolves true when decoded within the cap. */
+export function preloadPoster(url, { createImage, timeoutMs = 250 } = {}) {
+  if (!url) return Promise.resolve(false);
+  const make = createImage || (() => new Image());
+  let img;
+  try { img = make(); } catch { return Promise.resolve(false); }
+  img.src = url;
+  const decoded = typeof img.decode === "function"
+    ? img.decode()
+    : new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; });
+  return Promise.race([
+    Promise.resolve(decoded).then(() => true).catch(() => false),
+    new Promise((resolve) => setTimeout(() => resolve(false), timeoutMs)),
+  ]);
+}
+function pipPayload(session = null, opts = {}) {
+  const p = P, s = session || p.session;
+  const same = s === p.session;
   return {
     kind: "youtube",
     videoId: s.videoId,
     title: s.details?.title || "",
     channelName: s.details?.channelName || "",
-    thumb: s.thumb || "",
+    thumb: pickPipThumb(s),
     streams: s.streams,
-    audioTracks: p.engine?.audioTracks || s.audioTracks || [],
-    selectedAudioTrackId: p.engine?.audioTrack?.id || s.selectedAudioTrackId || null,
+    audioTracks: (same && p.engine?.audioTracks) || s.audioTracks || [],
+    selectedAudioTrackId: (same && p.engine?.audioTrack?.id) || s.selectedAudioTrackId || null,
     storyboard: s.storyboard || null,
     chapters: s.chapters || [],
     heatmap: s.heatmap || null,
     subtitles: s.subtitles,
     sponsorSegments: s.sponsorSegments,
     queue: s.queue,
-    time: p.video.currentTime || 0,
-    playing: !p.video.paused && !p.video.ended,
+    time: opts.startAt != null ? opts.startAt : same ? p.video.currentTime || 0 : s.startAt || 0,
+    playing: opts.resumePlay != null ? !!opts.resumePlay
+      : same ? !p.video.paused && !p.video.ended : s.resumePlay !== false,
     speed: p.speed,
     volume: p.video.volume,
     muted: p.video.muted,
-    qualityHeight: p.engine?.height || state.maxHeight,
+    qualityHeight: (same && p.engine?.height) || state.maxHeight,
     aspect: p.aspect,
     captionsOn: p.captionsOn,
     subStyle: p.subStyle,
@@ -1944,6 +2050,10 @@ async function openPip(autoFrom) {
   const fromMini = p.mini;
   const payload = slimPipPayload(pipPayload());
   p._pipOpening = true;
+  // Poster decoded (bounded) before Rust shows the window: the
+  // first PiP frame is poster + spinner, never a white flash.
+  // Main keeps playing through this, so there is no gap either.
+  await preloadPoster(payload.thumb);
   try {
     await withTimeout(window.desktop.pipOpen(payload), 10000, "Picture-in-picture");
   } catch (err) {
@@ -1961,6 +2071,7 @@ async function openPip(autoFrom) {
   p._pipReturnRequested = false;
   p._autoPipFrom = autoFrom || null;
   if (fromMini) hideMiniChrome(); // mini closes, PiP is the surface
+  if (p.root.parentElement === document.body) p.root.classList.remove("watch-page");
   p.pipOut = true;
   p.root.classList.add("pip-out");
   syncSurface();
@@ -1969,6 +2080,46 @@ async function openPip(autoFrom) {
   closeMenu();
   ambientSync();
   p.session.onMiniChange?.(true);
+  return true;
+}
+/** Switch the floating PiP window to a new session in place
+ *  (card click while PiP plays: the page stays, PiP changes
+ *  video). The payload goes out first; the main session only
+ *  swaps once PiP accepted it, so a failed handoff leaves the
+ *  old video playing in PiP untouched. Main engine stops: PiP
+ *  owns playback, and a later expand re-attaches from the
+ *  returned state / cached page. */
+export async function handoffSessionToPip(session, opts = {}) {
+  const p = build();
+  if (!session || p._pipOpening) return false;
+  const payload = slimPipPayload(pipPayload(session, opts));
+  p._pipOpening = true;
+  try {
+    await preloadPoster(payload.thumb);
+    await withTimeout(window.desktop.pipOpen(payload), 10000, "Picture-in-picture");
+  } finally {
+    p._pipOpening = false;
+  }
+  if (p.engine) { p.engine.stop(); p.engine = null; }
+  p.session = session;
+  p.hasPlayed = false;
+  p.playbackFailed = false;
+  p.captionIndex = pickCaptionIndex(session.subtitles || []);
+  hideMiniChrome();
+  p.pipOut = true;
+  p.root.classList.add("pip-out");
+  p.root.classList.remove("watch-page");
+  document.body.append(p.root);
+  p.root.hidden = false;
+  p._pipReturnTo = "watch";
+  p._pipReturnRequested = false;
+  p._autoPipFrom = null;
+  syncSurface();
+  p.video.pause();
+  closeMenu();
+  ambientSync();
+  paintTitles();
+  session.onMiniChange?.(true);
   return true;
 }
 /** Feature 12: Rust reports main-window minimise/restore (title-bar
@@ -2048,6 +2199,9 @@ function wirePipEvents() {
         startAt: st.time || 0,
         resumePlay: st.playing !== false,
         surface: returnTo,
+        // PiP already resolved this video: its state seeds the
+        // watch/mini page cache so expand paints with no fetch.
+        pipState: st,
       });
       return;
     }
@@ -2071,7 +2225,11 @@ function wirePipEvents() {
         p.video.play().catch(() => {});
       }
       p.session?.onMiniChange?.(false);
+      document.getElementById("yt-mini-placeholder")?.setAttribute("hidden", "");
+      shellSwitching(false);
+      clearSwitchPoster();
     }
+    syncSurface();
     wake(true);
   };
   window.desktop?.onPipReturn?.((payload) => resume(payload));
@@ -2092,6 +2250,9 @@ function sessionBack() {
 
 export function hasSession() { return !!(P && P.session); }
 export function currentVideoId() { return P?.session?.videoId || null; }
+/** The live session object (details/streams/queue), or null. The
+ *  watch page reuses it to paint expand/back with no fetch. */
+export function currentSession() { return P?.session || null; }
 export function isMini() { return !!(P && (P.mini || P.pipOut)); }
 export function playerVideo() { return build().video; }
 export function playerToast(msg, ms) { build(); toast(msg, ms); }
@@ -2186,6 +2347,9 @@ export async function openSession(session, slot, opts = {}) {
     if (p.mini && !opts.keepMini) leaveMiniToSlot(slot);
     else if (p.mini && opts.keepMini) { p.miniTitleEl.textContent = session.details?.title || ""; }
     else { slot.append(p.root); p.root.classList.add("watch-page"); p.root.hidden = false; }
+    shellSwitching(false);
+    clearSwitchPoster();
+    syncSurface();
     const start = resolveSessionStart(session, p.video.currentTime || 0);
     if (start.seek != null) seekTo(start.seek);
     if (start.play === true && p.video.paused) p.video.play().catch(() => {});
@@ -2206,6 +2370,10 @@ export async function openSession(session, slot, opts = {}) {
   if (p.mini && !opts.keepMini) hideMiniChrome();
   dismissCountdown();
   closeMenu();
+  // Switching videos: hide the old frame (it is not the new
+  // video) over the new poster until canplay — no old-frame
+  // flash, no black shell. First open has no frame to hide.
+  if (p.session && p.hasPlayed) { shellSwitching(true); switchPoster(session); }
   if (p.engine) { p.engine.stop(); p.engine = null; }
   p.session = session;
   // Prewarm the hidden PiP window once per app run, off the critical
@@ -2328,7 +2496,10 @@ export function closeSession() {
   p.miniUpNextEl.hidden = true;
   clearMiniPos();
   stopPreview();
+  shellSwitching(false);
+  clearSwitchPoster();
   spinnerHide();
+  syncSurface();
   p.skipBtn.hidden = true;
   $("p-marks").replaceChildren();
   document.body.append(p.root);

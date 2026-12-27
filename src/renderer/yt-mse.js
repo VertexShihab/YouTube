@@ -326,6 +326,11 @@ export class MseVideoEngine {
     this.ms = new this.MediaSourceCtor();
     this.objectUrl = this.createObjectURL(this.ms);
     this.videoEl.src = this.objectUrl;
+    // Position before metadata: chrome paints currentTime on
+    // loadedmetadata, and a resume must never read 0:00.
+    if (startAt > 0) {
+      try { this.videoEl.currentTime = startAt; } catch { /* set again after init */ }
+    }
     await new Promise((resolve, reject) => {
       const onOpen = () => { cleanup(); resolve(); };
       const onErr = () => { cleanup(); reject(new Error("MediaSource failed to open")); };
@@ -394,6 +399,21 @@ export class MseVideoEngine {
     if (this.rendition) this._abortFetch();
     this.wake();
     return done;
+  }
+
+  /**
+   * Cancels a pending switch without touching playback (a manual
+   * pick of the rendition already playing, over an in-flight
+   * Auto switch). Waiters resolve true: the element stays on the
+   * rendition the user just locked, and the caller's generation
+   * guard decides whether its switch may land anything else.
+   * Resolving false would trigger the caller's src-swap fallback
+   * to the very rendition the user overruled.
+   */
+  cancelDesired() {
+    if (!this.desired) return;
+    this.desired = null;
+    this._resolveSwitch(true);
   }
 
   /** Fresh signed URL for the current rendition (re-resolve). */
@@ -642,6 +662,10 @@ export class MseVideoEngine {
       if (this.videoEl.paused || nowT <= plan.switchTime - 0.6) break;
       if (attempt === 3) break; // commit anyway: data is in hand
     }
+
+    // Cancelled/superseded while prefetching (manual lock over
+    // an Auto switch): nothing removed yet, so just re-plan.
+    if (this.desired !== stream) return "retry";
 
     // Commit: drop the old-quality buffer past the switch point,
     // swap codec if the profile changed, append init + segment.

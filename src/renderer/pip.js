@@ -49,6 +49,9 @@ function toast(msg, ms = 3000) {
 }
 function setLoading(on, label) {
   $("pip-loading").hidden = !on;
+  // Poster cover over the black stage while loading (pip.css
+  // #pip-stage.loading #pip-poster) — never a white/blank window.
+  $("pip-stage").classList.toggle("loading", !!on);
   if (label) $("pip-stage-label").textContent = label;
 }
 function paintPlay() {
@@ -304,25 +307,37 @@ function returnToMain(focus) {
   window.desktop?.pipReturn?.(payload, !!focus).catch(() => {});
 }
 
-const PANEL_HEIGHTS = { settings: 176, upnext: 248 };
+const PANEL_HEIGHTS = { upnext: 248 };
+// Settings is Option A (AniFam sheet): a floating sheet over the
+// video, sized from the PiP window in pip.css, so it never grows
+// the window. Only Up next uses the strip under the video.
 function closePanel() {
   if (!panel) return;
+  const was = panel;
   panel = null;
   openDropdown = null;
   $("pip-panel").hidden = true;
-  $("pip-panel").classList.remove("pip-panel-settings");
+  $("pip-settings-sheet").hidden = true;
   wakeChrome();
-  window.desktop?.pipPanel?.(false).catch(() => {});
+  if (was === "upnext") window.desktop?.pipPanel?.(false).catch(() => {});
 }
 function openPanel(kind) {
   if (panel === kind) { closePanel(); return; }
+  const was = panel;
   panel = kind;
-  $("pip-panel").hidden = false;
-  $("pip-panel").classList.toggle("pip-panel-settings", kind === "settings");
+  openDropdown = null;
   wakeChrome();
-  window.desktop?.pipPanel?.(true, PANEL_HEIGHTS[kind] || 248).catch(() => {});
-  if (kind === "upnext") paintUpNext();
-  else paintSettings();
+  if (kind === "settings") {
+    $("pip-panel").hidden = true;
+    if (was === "upnext") window.desktop?.pipPanel?.(false).catch(() => {});
+    $("pip-settings-sheet").hidden = false;
+    paintSettings();
+  } else {
+    $("pip-settings-sheet").hidden = true;
+    $("pip-panel").hidden = false;
+    window.desktop?.pipPanel?.(true, PANEL_HEIGHTS[kind] || 248).catch(() => {});
+    paintUpNext();
+  }
 }
 function paintUpNext() {
   $("pip-panel-title").textContent = "Up next";
@@ -364,12 +379,13 @@ function paintSettings() {
   // Native <select> cannot cap its popup, so these are custom boxes
   // like the main player. Custom speed 0.1-8x lives INSIDE the
   // Speed box as a sticky footer, not as a row outside it.
-  $("pip-panel-title").textContent = "Player settings";
+  $("pip-settings-title").textContent = "Playback settings";
   const qOpts = qualityOptions(S.streams || []);
   const speed = normalizeSpeed(video.playbackRate || S?.speed || 1);
   const speedOpts = [...SPEEDS, ...(SPEEDS.includes(speed) ? [] : [speed])];
   const qualityValue = engine?.autoQuality === false ? String(engine?.height || 0) : "0";
-  const qualityLabel = qualityValue === "0" ? "Auto"
+  const qualityLabel = qualityValue === "0"
+    ? (engine?.height ? `Auto \u00b7 ${engine.height}p` : "Auto")
     : (qOpts.find((o) => String(o.value) === qualityValue)?.label || qualityValue + "p");
   const dropdown = (key, label, current, options, footer = "") => {
     const open = openDropdown === key;
@@ -389,16 +405,16 @@ function paintSettings() {
     `<div class="pip-custom-speed"><span>Custom</span>` +
     `<input id="pip-speed-custom" type="number" min="0.1" max="8" step="0.05" value="${speed}" aria-label="Custom speed, 0.1 to 8" title="Custom speed (0.1-8). Type 1 for 1x, 2 for 2x, max 8."><span>x</span>` +
     `<button id="pip-speed-apply" type="button">Apply</button></div>`;
-  $("pip-panel-body").innerHTML =
+  $("pip-settings-body").innerHTML =
     `<div class="pip-set-section"><div class="pip-set-head">` +
-    `<span class="pip-set-label">Speed</span><span class="pip-set-now">${escapeHtml(formatSpeed(speed))}</span></div>` +
+    `<span class="pip-set-label">Speed</span></div>` +
     `<div class="pip-set-controls">` +
     dropdown("speed", "Speed", formatSpeed(speed),
       speedOpts.map((sp) => ({ value: sp, label: formatSpeed(sp), active: sp === speed })), customFooter) +
     `</div></div>` +
     (qOpts.length
       ? `<div class="pip-set-section"><div class="pip-set-head">` +
-        `<span class="pip-set-label">Quality</span><span class="pip-set-now">${escapeHtml(qualityLabel)}</span></div>` +
+        `<span class="pip-set-label">Quality</span></div>` +
         `<div class="pip-set-controls">` +
         dropdown("quality", "Quality", qualityLabel, [
           { value: "0", label: "Auto", active: qualityValue === "0" },
@@ -406,7 +422,7 @@ function paintSettings() {
         ]) +
         `</div></div>`
       : "");
-  const body = $("pip-panel-body");
+  const body = $("pip-settings-body");
   body.querySelectorAll(".pip-dropdown").forEach((dd) => {
     const key = dd.dataset.dropdown;
     dd.querySelector(".pip-dropdown-btn").addEventListener("click", () => {
@@ -421,9 +437,13 @@ function paintSettings() {
       });
     });
     // Only 3 options show; scroll so the current pick is one of them.
+    // The sticky Custom footer covers the bottom of the Speed box,
+    // so the visible row area is that much shorter than the box.
     const menu = dd.querySelector(".pip-dropdown-menu:not([hidden])");
     const active = menu?.querySelector(".pip-dropdown-row.on");
-    if (menu && active && active.offsetTop + active.offsetHeight > menu.clientHeight) {
+    const footerH = menu?.querySelector(".pip-custom-speed")?.offsetHeight || 0;
+    const visibleH = menu ? menu.clientHeight - footerH : 0;
+    if (menu && active && active.offsetTop + active.offsetHeight > visibleH) {
       menu.scrollTop = active.offsetTop - 4;
     }
   });
@@ -448,6 +468,7 @@ function wire() {
   $("pip-expand").innerHTML = icon("fullscreen", 18);
   $("pip-close").innerHTML = icon("close", 16);
   $("pip-panel-close").innerHTML = icon("close", 14);
+  $("pip-settings-close").innerHTML = icon("close", 14);
   paintCc();
   paintCueStyle();
 
@@ -459,6 +480,7 @@ function wire() {
   $("pip-upnext").onclick = () => openPanel("upnext");
   $("pip-settings").onclick = () => openPanel("settings");
   $("pip-panel-close").onclick = () => closePanel();
+  $("pip-settings-close").onclick = () => closePanel();
   $("pip-retry").onclick = () => reloadCurrent();
   $("pip-error-return").onclick = () => returnToMain(true);
   $("pip-countdown-cancel").onclick = () => dismissCountdown();
@@ -496,6 +518,9 @@ function wire() {
     if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
     clearTimeout(clickTimer);
     clickTimer = setTimeout(() => {
+      // A picture click while settings is open only closes the
+      // sheet (document handler); it must not also hide chrome.
+      if (panel === "settings") return;
       const action = pictureClickAction({ chromeHidden: chromeHidden(), ended: video.ended });
       if (action === "replay") {
         dismissCountdown();
@@ -516,9 +541,12 @@ function wire() {
     bar.addEventListener("mouseleave", () => { overChrome = false; wakeChrome(); }, { passive: true });
   }
   wakeChrome();
-  // Clicking outside an open Speed/Quality box closes just the box.
+  // Click outside the sheet closes it; inside, outside an open
+  // Speed/Quality box closes just the box.
   document.addEventListener("click", (e) => {
-    if (openDropdown && !e.target.closest?.(".pip-dropdown")) {
+    if (panel === "settings" && !e.target.closest?.("#pip-settings-sheet, #pip-settings")) {
+      closePanel();
+    } else if (openDropdown && !e.target.closest?.(".pip-dropdown")) {
       openDropdown = null;
       paintSettings();
     }

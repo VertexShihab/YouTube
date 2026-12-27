@@ -534,3 +534,99 @@ body.reduce-motion .p-replay { animation: none; }
 .pm-custom-speed-input::-webkit-outer-spin-button,
 .pm-custom-speed-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .pm-custom-speed-input { -moz-appearance: textfield; appearance: textfield; }
+
+/* ---------------- dropdowns expand in flow (2026-12-27) ----------------
+   The Speed/Quality/subtitle-language lists used to overlay the sheet
+   (absolute, over the Subtitles and SponsorBlock rows below them) —
+   in the light theme the list fill was the translucent recess wash,
+   so those rows showed straight through the open Quality list.
+   The lists now expand INSIDE the sheet: opening one pushes the rows
+   below it down, the sheet scrolls if it needs to, and nothing ever
+   overlaps anything (overlap is 0 by construction, not by z-index).
+   Exactly 3 options still show; the rest scroll inside the list, and
+   the Custom speed footer stays sticky inside the Speed list.
+   position:relative (no offsets) keeps each row's offsetTop measured
+   from the list itself, which is what the open-list scroll-to-active
+   logic in yt-chrome.js assumes. The pm-select-up flip class that
+   logic may add is neutralised: an in-flow list never flips. */
+.p-menu { isolation: isolate; }
+.pm-select-field { align-items: flex-start; }
+.pm-select-field .pm-field-label { padding-top: calc(var(--pm-u) * 1.15); }
+.pm-select { display: flex; flex-direction: column; min-width: 0; }
+.pm-select .pm-lang-btn { width: 100%; }
+.p-menu .pm-list.pm-select-menu,
+.p-menu .pm-list.pm-lang-menu {
+  position: relative;
+  top: auto; bottom: auto; left: auto; right: auto;
+  width: 100%;
+  margin-top: 6px;
+  z-index: auto;
+  /* Opaque in both themes: the field-track fill, never a wash the
+     rows underneath could show through. */
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 1px 0 var(--ov-1);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.p-menu .pm-select-menu.pm-select-up,
+.p-menu .pm-lang-menu.pm-select-up { top: auto; bottom: auto; }
+/* 3 options visible, then scroll (same cap as before, now in flow). */
+.p-menu .pm-list.pm-lang-menu:not(.pm-select-menu) {
+  --pm-select-row: calc(var(--pm-u) * 4.1);
+  max-height: calc(var(--pm-select-row) * 3 + 4px + var(--pm-u) * 1.1);
+}
+.p-menu .pm-list.pm-lang-menu:not(.pm-select-menu) .pm-row {
+  height: var(--pm-select-row);
+  flex: 0 0 auto;
+}
+/* Subtitles row: label + Off/On keep the top line, the language box
+   takes the remaining width and its list expands under it in flow. */
+.pm-subs-row { align-items: flex-start; }
+.pm-subs-row .pm-field-label {
+  flex: 0 1 auto;
+  min-width: 54px;
+  padding-top: calc(var(--pm-u) * 1.15);
+}
+.pm-subs-row .pm-subs-toggle { margin-top: 1px; margin-left: auto; }
+.pm-subs-row .pm-lang { flex: 1 1 110px; }
+
+/* Truth line (decoded size / bitrate / codec / dropped frames):
+   its own full-width row under Quality, never squeezed into the
+   field column or shrunk to fit one line. Label on its own line,
+   the figures wrap at a readable size in tabular numerals. */
+.pm-quality-note {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: calc(var(--pm-u) * 0.9) 0 calc(var(--pm-u) * 0.6);
+  padding: calc(var(--pm-u) * 1.1) calc(var(--pm-u) * 1.6);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--text-2, var(--text));
+  font-size: clamp(11.5px, calc(var(--pm-u) * 1.78), 12.5px);
+  font-weight: 600;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
+}
+.pm-quality-note::before {
+  content: "Now playing";
+  display: block;
+  margin-bottom: 2px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+/* Custom footer covers the list's bottom padding too, so the next
+   option never peeks out under it as a sliver. */
+.p-menu .pm-custom-speed {
+  bottom: calc(var(--pm-u) * -0.9);
+  background: var(--bg);
+}

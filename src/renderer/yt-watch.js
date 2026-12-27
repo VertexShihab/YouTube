@@ -25,7 +25,7 @@ import { icon } from "./icons.js";
 import { qualityOptions, normalizeChapters, chapterAt } from "./yt-player.js";
 import { mountComments } from "./yt-comments.js";
 import { savePosition, toast as shellToast, initialDisc, prewarmStream, registerLayer } from "./yt-shell.js";
-import { openSession, closeSession, enterMini, hasSession, currentVideoId, bindMediaSession, playerVideo, queueStep } from "./yt-chrome.js";
+import { openSession, closeSession, enterMini, exitMini, hasSession, currentVideoId, currentSession, playbackSurface, attachPlayerRoot, handoffSessionToPip, bindMediaSession, playerVideo, queueStep } from "./yt-chrome.js";
 import { openDownloadModal } from "./yt-downloads.js";
 import {
   watchCache, videoMeta, promiseWithTimeout, createVideoMetaRegistry,
@@ -287,7 +287,7 @@ export function prefetchNextVideo(api, videoId, { maxHeight, sponsorBlock, seen 
  * queue when it already contains the target (playlist/queue order
  * survives the switch), else the target followed by its related
  * list. `prevSession` is the session navigate() was called with —
- * loadIntoMini must receive it explicitly; reading it from a
+ * loadIntoSurface must receive it explicitly; reading it from a
  * navigate-only parameter name threw a ReferenceError on every
  * mini switch, and the catch bounced to the watch hash over a
  * black, still-audible player.
@@ -1071,6 +1071,232 @@ export function fillWatchShell(root, { videoId, details, related, userQueue, cha
 // newer navigation must not paint over it or close its session.
 let watchMountGeneration = 0;
 
+/* ---------------- watch page cache + floating switch ----------------
+   Expand (mini/PiP -> watch) and Back used to re-run the whole
+   yt_watch fetch before painting anything: the home/search page
+   sat there, then the watch page swapped in wholesale — the
+   poster/skeleton flicker. The last watch payloads are kept
+   here, so a same-session expand/back paints the full page in
+   the same task and re-slots the live player with no fetch, no
+   skeleton, no restart. A back to a previous video reuses its
+   payload the same way (stream expiry still recovers by
+   re-resolving in chrome). */
+const WATCH_PAGE_CACHE_MAX = 8;
+export const WATCH_PAGE_CACHE_TTL_MS = 15 * 60 * 1000;
+const watchPageCache = new Map(); // id -> {watch, ts}
+export function rememberWatchPage(videoId, watch, now = Date.now()) {
+  if (!videoId || !watch?.details) return false;
+  watchPageCache.delete(videoId);
+  watchPageCache.set(videoId, { watch, ts: now });
+  while (watchPageCache.size > WATCH_PAGE_CACHE_MAX) {
+    watchPageCache.delete(watchPageCache.keys().next().value);
+  }
+  return true;
+}
+export function cachedWatchPage(videoId, { maxAgeMs = Infinity, now = Date.now() } = {}) {
+  const entry = watchPageCache.get(videoId);
+  if (!entry) return null;
+  if (now - entry.ts > maxAgeMs) return null;
+  return entry.watch;
+}
+/** Watch payload synthesised from the live session (expand when
+ *  no payload was cached, e.g. the session came from downloads). */
+export function watchPageFromSession(session) {
+  if (!session?.videoId) return null;
+  const queue = Array.isArray(session.queue) ? session.queue : [];
+  return {
+    details: session.details || { id: session.videoId, title: "" },
+    related: queue.filter((v) => v && v.id && v.id !== session.videoId),
+    streams: session.streams || [],
+    subtitles: session.subtitles || [],
+    sponsorSegments: session.sponsorSegments || [],
+    audioTracks: session.audioTracks || [],
+    storyboard: session.storyboard || null,
+    chapters: session.chapters || [],
+    heatmap: session.heatmap || null,
+    commentsContinuation: null,
+  };
+}
+/** Watch payload from a PiP return state: PiP resolved the video
+ *  itself (next/up-next inside PiP), so expand needs no fetch. */
+export function watchPageFromPipState(st) {
+  if (!st?.videoId) return null;
+  const queue = Array.isArray(st.queue) ? st.queue : [];
+  return {
+    details: {
+      id: st.videoId,
+      title: st.title || "",
+      channelName: st.channelName || "",
+      thumbnails: st.thumb ? [{ url: st.thumb, width: 480, height: 270 }] : [],
+    },
+    related: queue.filter((v) => v && v.id && v.id !== st.videoId),
+    streams: st.streams || [],
+    subtitles: st.subtitles || [],
+    sponsorSegments: st.sponsorSegments || [],
+    audioTracks: st.audioTracks || [],
+    storyboard: st.storyboard || null,
+    chapters: st.chapters || [],
+    heatmap: st.heatmap || null,
+    commentsContinuation: null,
+  };
+}
+/* Expand intent (position + play state) carried across the hash
+   change: ?t= alone lost "paused in mini" (the mount's play
+   watchdog resumed it) and seeked a live session for no reason. */
+let pendingExpand = null;
+export function notePendingExpand(videoId, opts = {}, now = Date.now()) {
+  pendingExpand = {
+    videoId,
+    startAt: Math.max(0, Number(opts.startAt) || 0),
+    resumePlay: typeof opts.resumePlay === "boolean" ? opts.resumePlay : undefined,
+    ts: now,
+  };
+  return pendingExpand;
+}
+export function takePendingExpand(videoId, now = Date.now()) {
+  const pending = pendingExpand;
+  pendingExpand = null;
+  if (!pending || pending.videoId !== videoId) return null;
+  return now - pending.ts <= 10000 ? pending : null;
+}
+/** Expand/fullscreen from mini or PiP: always the watch page.
+ *  yt-app owns routing (same-hash expands must remount through
+ *  the router so its cleanup registration stays correct), so
+ *  this hands it the intent; the pending note covers the
+ *  hash-change path. */
+export function expandToWatch(videoId, opts = {}) {
+  notePendingExpand(videoId, opts);
+  const detail = {
+    id: videoId,
+    startAt: Math.max(0, Number(opts.startAt) || 0),
+    resumePlay: opts.resumePlay,
+  };
+  try {
+    if (typeof window !== "undefined" && typeof CustomEvent !== "undefined") {
+      window.dispatchEvent(new CustomEvent("yt:expand-watch", { detail }));
+      return;
+    }
+  } catch { /* fall through to the hash */ }
+  if (typeof location !== "undefined") {
+    location.hash = `#/watch/${videoId}${detail.startAt > 0 ? `?t=${Math.floor(detail.startAt)}` : ""}`;
+  }
+}
+
+let surfaceSwitchGeneration = 0;
+/** Internal navigation from the player (next/prev/auto-next/
+ *  up-next) and card clicks routed here by yt-app. While mini or
+ *  PiP is the surface the new video switches into that surface
+ *  and the page does not move; on the watch surface it opens
+ *  the watch page as before. */
+export function navigateInSurface(id, prevSession, opts = {}) {
+  const surface = opts.surface || playbackSurface() || "watch";
+  if (surface === "mini" || surface === "pip") {
+    loadIntoSurface(id, prevSession, { ...opts, surface }).catch(() => {
+      // Stay on the page with the old video still playing; the
+      // old catch bounced to the watch hash over a black player.
+      shellToast("Could not load that video");
+    });
+    return surface;
+  }
+  if (opts.pipState) {
+    const payload = watchPageFromPipState(opts.pipState);
+    if (payload) rememberWatchPage(id, payload);
+    expandToWatch(id, { startAt: opts.startAt || 0, resumePlay: opts.resumePlay });
+    return "watch";
+  }
+  const t = opts.startAt ? `?t=${Math.floor(opts.startAt)}`
+    : opts.listId ? `?list=${encodeURIComponent(opts.listId)}` : "";
+  location.hash = `#/watch/${id}${t}`;
+  return "watch";
+}
+/** Card click while mini/PiP plays (yt-app intercept): switch
+ *  the floating surface to `id`, page untouched. Returns false
+ *  when no floating surface is up (caller navigates normally). */
+export async function playInFloatingSurface(id, opts = {}) {
+  const surface = playbackSurface();
+  if (surface !== "mini" && surface !== "pip") return false;
+  const prevSession = currentSession();
+  if (!prevSession) return false;
+  await loadIntoSurface(id, prevSession, { ...opts, surface });
+  return true;
+}
+async function loadIntoSurface(id, prevSession, opts = {}) {
+  const api = opts.youtube || prevSession?.youtube ||
+    (typeof window !== "undefined" ? window.youtube : null);
+  const generation = ++surfaceSwitchGeneration;
+  const isCurrent = () => generation === surfaceSwitchGeneration;
+  // Same video, fresh click: restart/resume in place, no fetch.
+  if (id === prevSession?.videoId && !opts.pipState) {
+    const at = Math.max(0, Number(opts.startAt) || 0);
+    if (opts.surface === "pip") {
+      await handoffSessionToPip(prevSession, { startAt: at, resumePlay: true });
+    } else {
+      const video = playerVideo();
+      try { video.currentTime = at; } catch { /* metadata pending */ }
+      video.play().catch(() => {});
+    }
+    return prevSession;
+  }
+  const watchData = opts.pipState
+    ? watchPageFromPipState(opts.pipState)
+    : await api.watch(id, state.maxHeight, state.sponsorBlock);
+  if (!watchData) throw new Error("no watch data");
+  let playlistVideos = null;
+  if (opts.listId && typeof api?.playlist === "function") {
+    try {
+      const pl = await api.playlist(opts.listId);
+      const videos = pl?.videos || pl?.items || [];
+      if (videos.some((v) => v && v.id === id)) playlistVideos = videos;
+    } catch { /* related queue still works */ }
+  }
+  if (!isCurrent()) return null; // a newer click superseded this one
+  // The surface may have moved while fetching (mini -> PiP, PiP
+  // returned to mini, expand, close). Follow the live surface;
+  // expand/close was a later intent, so the switch is dropped.
+  const surface = playbackSurface();
+  if (surface !== "mini" && surface !== "pip") return null;
+  const d = watchData.details || {};
+  const relatedNext = (Array.isArray(watchData.related) ? watchData.related : [])
+    .filter((v, i, a) => v?.id && v.id !== id && a.findIndex((x) => x.id === v.id) === i);
+  rememberWatchPage(id, watchData);
+  const session = {
+    videoId: id,
+    details: d,
+    thumb: bestThumbnail(d.thumbnails, 1280),
+    streams: Array.isArray(watchData.streams) ? watchData.streams : [],
+    subtitles: Array.isArray(watchData.subtitles) ? watchData.subtitles : [],
+    sponsorSegments: Array.isArray(watchData.sponsorSegments) ? watchData.sponsorSegments : [],
+    audioTracks: Array.isArray(watchData.audioTracks) ? watchData.audioTracks : [],
+    storyboard: watchData.storyboard || watchData.storyboardSpec || null,
+    chapters: normalizeChapters(watchData.chapters || d.chapters, d.durationSecs || 0),
+    heatmap: watchData.heatmap || watchData.mostReplayed || null,
+    queue: playlistVideos
+      ? mergeSessionQueue({ id, title: d.title || "" }, youtubeQueue.getState(), playlistVideos)
+      : miniSwitchQueue(prevSession, id, d.title, relatedNext),
+    autoplayNext: autoplayPref(),
+    startAt: opts.startAt || 0,
+    resumePlay: opts.resumePlay !== false,
+    youtube: api,
+    onNavigate: navigateInSurface,
+    onExpand: (vid, o = {}) => expandToWatch(vid, o),
+    onBack: () => history.back(),
+    onMiniChange: () => {},
+    onEnded: () => {},
+  };
+  if (!incognitoNow() && state.watchHistory[state.watchHistory.length - 1] !== id) {
+    state.watchHistory.push(id);
+  }
+  if (surface === "pip") {
+    await handoffSessionToPip(session, {
+      startAt: session.startAt, resumePlay: session.resumePlay,
+    });
+  } else {
+    await openSession(session, document.body, { keepMini: true });
+  }
+  bindMediaSession(d, session.thumb);
+  return session;
+}
+
 /**
  * Mounts the watch page for `videoId` into `root`.
  * deps: { youtube, startAt, listId, onTitle(details), onBackdrop(v),
@@ -1085,6 +1311,22 @@ export async function mountWatch(root, videoId, deps = {}) {
   const isCurrent = () => generation === watchMountGeneration;
   const sameSession = hasSession() && currentVideoId() === videoId;
   state.videoId = videoId;
+  // Expand/back intent: keep the live position and play state,
+  // paint from the page cache, never restart or re-fetch.
+  const pending = takePendingExpand(videoId);
+  const keepIntent = !!deps.keepPosition || !!pending ||
+    deps.navKind === "restore" || deps.navKind === "preserve";
+  const resumePlayIntent = typeof deps.resumePlay === "boolean" ? deps.resumePlay
+    : pending?.resumePlay;
+  const surfaceAtMount = playbackSurface();
+  const pipPendingReturn = sameSession && surfaceAtMount === "pip" && keepIntent;
+  const cachedWatch = sameSession
+    ? cachedWatchPage(videoId) || watchPageFromSession(currentSession())
+    : pending
+      ? cachedWatchPage(videoId)
+      : (deps.navKind === "restore" || deps.navKind === "preserve")
+        ? cachedWatchPage(videoId, { maxAgeMs: WATCH_PAGE_CACHE_TTL_MS })
+        : null;
 
   // Paint the shell NOW, before any await: poster + spinner in the
   // slot, known title/channel, skeleton only in the Up next column.
@@ -1105,7 +1347,7 @@ export async function mountWatch(root, videoId, deps = {}) {
       document.body.append(parkedPlayer);
     }
   };
-  if (!sameSession) {
+  if (!sameSession && !cachedWatch) {
     // Park the player chrome before replacing the page: on a
     // watch -> watch mount (autoplay next, up-next click) the
     // #player-root still sits in the old slot, and root.innerHTML
@@ -1152,7 +1394,10 @@ export async function mountWatch(root, videoId, deps = {}) {
 
   let watch;
   try {
-    watch = await promiseWithTimeout(
+    // Cached page (expand/back): no await at all, so the full
+    // page paints in this same task — no skeleton, no poster
+    // stage, no page sitting unchanged while a fetch runs.
+    watch = cachedWatch || await promiseWithTimeout(
       Promise.resolve().then(() => api.watch(videoId, state.maxHeight, state.sponsorBlock)),
       deps.watchTimeoutMs ?? WATCH_LOAD_TIMEOUT_MS,
       "Loading this video"
@@ -1187,19 +1432,22 @@ export async function mountWatch(root, videoId, deps = {}) {
   stageTimers.forEach(clearTimeout);
   if (!isCurrent()) return { stop() {} };
   state.watch = watch;
+  rememberWatchPage(videoId, watch);
   // Incognito: no session history entry for this video.
   if (!incognitoNow() && state.watchHistory[state.watchHistory.length - 1] !== videoId) {
     state.watchHistory.push(videoId);
   }
   // Incognito: never resume from a stored position.
-  const startAt = incognitoNow() ? 0 : deps.startAt || 0;
+  const startAt = incognitoNow() ? 0
+    : pending ? pending.startAt : deps.startAt || 0;
 
   const details = watch.details || {};
   if (details.title && details.title !== titleSent) {
     titleSent = details.title;
     deps.onTitle && deps.onTitle(details);
   }
-  const thumb = bestThumbnail(details.thumbnails, 1280);
+  const thumb = bestThumbnail(details.thumbnails, 1280) ||
+    (sameSession ? currentSession()?.thumb || "" : "");
   if (!backdropSent && thumb) {
     backdropSent = true;
     deps.onBackdrop && deps.onBackdrop({ title: details.title, thumbnail: thumb });
@@ -1226,6 +1474,12 @@ export async function mountWatch(root, videoId, deps = {}) {
   if (playlistVideos) {
     queue = mergeSessionQueue(
       { id: videoId, title: details.title || "" }, userQueue, playlistVideos);
+  }
+  if (!queue && sameSession && Array.isArray(currentSession()?.queue) &&
+      currentSession().queue.some((v) => v && v.id === videoId)) {
+    // Expand/back keeps the live queue order (playlist/up-next
+    // the mini was walking), not a rebuilt related list.
+    queue = currentSession().queue;
   }
   if (!queue) {
     const hist = incognitoNow() ? []
@@ -1282,61 +1536,20 @@ export async function mountWatch(root, videoId, deps = {}) {
   const slot = root.querySelector("#yt-player-slot");
   const placeholder = root.querySelector("#yt-mini-placeholder");
   const setPlaceholder = (mini) => { if (placeholder) placeholder.hidden = !mini; };
+  // Live frame into the slot in the same paint as the page
+  // (mini expand/back); PiP keeps its placeholder until return.
+  if (sameSession && !pipPendingReturn) attachPlayerRoot(slot);
+  if (pipPendingReturn) setPlaceholder(true);
   root.querySelector("#yt-mini-restore")?.addEventListener("click", () => {
-    // Re-mounting the same watch route re-slots the live session.
-    location.hash = `#/watch/${videoId}`;
-    mountWatch(root, videoId, { ...deps, keepPosition: true });
+    // Back to player: PiP returns its live state to this page;
+    // mini expands through the router at its live position.
+    if (playbackSurface() === "pip") { exitMini(); return; }
+    const video = playerVideo();
+    expandToWatch(videoId, {
+      startAt: video.currentTime || 0,
+      resumePlay: !video.paused,
+    });
   });
-
-  const navigate = (id, prevSession, opts = {}) => {
-    // Internal switch while mini is the surface: load into the
-    // mini card, no watch page behind it. Card clicks / watch
-    // opens carry no surface intent and go to the watch page.
-    if (opts.surface === "mini") {
-      loadIntoMini(id, prevSession, opts).catch(() => {
-        location.hash = `#/watch/${id}`;
-      });
-      return;
-    }
-    const t = opts.startAt ? `?t=${Math.floor(opts.startAt)}` : deps.listId ? `?list=${encodeURIComponent(deps.listId)}` : "";
-    location.hash = `#/watch/${id}${t}`;
-  };
-  const loadIntoMini = async (id, prevSession, opts = {}) => {
-    const watchData = await api.watch(id, state.maxHeight, state.sponsorBlock);
-    const d = watchData.details || {};
-    const relatedNext = (Array.isArray(watchData.related) ? watchData.related : [])
-      .filter((v, i, a) => v?.id && v.id !== id && a.findIndex((x) => x.id === v.id) === i);
-    const miniSession = {
-      videoId: id,
-      details: d,
-      thumb: bestThumbnail(d.thumbnails, 1280),
-      streams: Array.isArray(watchData.streams) ? watchData.streams : [],
-      subtitles: Array.isArray(watchData.subtitles) ? watchData.subtitles : [],
-      sponsorSegments: Array.isArray(watchData.sponsorSegments) ? watchData.sponsorSegments : [],
-      audioTracks: Array.isArray(watchData.audioTracks) ? watchData.audioTracks : [],
-      storyboard: watchData.storyboard || watchData.storyboardSpec || null,
-      chapters: normalizeChapters(watchData.chapters || d.chapters, d.durationSecs || 0),
-      heatmap: watchData.heatmap || watchData.mostReplayed || null,
-      queue: miniSwitchQueue(prevSession, id, d.title, relatedNext),
-      autoplayNext: autoplayPref(),
-      startAt: opts.startAt || 0,
-      resumePlay: opts.resumePlay !== false,
-      youtube: api,
-      onNavigate: navigate,
-      onExpand: (vid, o = {}) => {
-        const t = o.startAt > 0 ? `?t=${Math.floor(o.startAt)}` : "";
-        location.hash = `#/watch/${vid}${t}`;
-      },
-      onBack: () => history.back(),
-      onMiniChange: () => {},
-      onEnded: () => {},
-    };
-    if (!incognitoNow() && state.watchHistory[state.watchHistory.length - 1] !== id) {
-      state.watchHistory.push(id);
-    }
-    await openSession(miniSession, document.body, { keepMini: true });
-    bindMediaSession(d, miniSession.thumb);
-  };
 
   const session = {
     videoId,
@@ -1352,20 +1565,12 @@ export async function mountWatch(root, videoId, deps = {}) {
     queue,
     autoplayNext: autoplay,
     startAt,
-    keepPosition: !!deps.keepPosition,
+    keepPosition: keepIntent && sameSession,
+    resumePlay: resumePlayIntent,
     youtube: api,
-    onNavigate: navigate,
-    onExpand: (id, opts = {}) => {
-      const t = opts.startAt > 0 ? `?t=${Math.floor(opts.startAt)}` : "";
-      const target = `#/watch/${id}${t}`;
-      // Same hash would not remount (mini over its own watch
-      // page): re-mount explicitly at the mini position.
-      if (location.hash === target || location.hash === `#/watch/${id}`) {
-        mountWatch(root, id, { ...deps, startAt: opts.startAt || 0, keepPosition: true });
-      } else {
-        location.hash = target;
-      }
-    },
+    onNavigate: (id, prevSession, opts = {}) =>
+      navigateInSurface(id, prevSession, { listId: deps.listId, ...opts }),
+    onExpand: (id, opts = {}) => expandToWatch(id, opts),
     onBack: () => history.back(),
     onDownload: () => root.querySelector("#yt-download")?.click(),
     onMiniChange: (mini) => setPlaceholder(mini),
@@ -1416,7 +1621,21 @@ export async function mountWatch(root, videoId, deps = {}) {
   // slot overlay for an error card with Retry — title, up next and
   // comments stay painted around it.
   let openError = null;
-  try {
+  if (pipPendingReturn) {
+    // Back/expand to the video PiP is playing: page already
+    // painted from cache, placeholder up. Ask PiP to return its
+    // live position/state to this slot instead of closing it and
+    // restarting the main engine at 0. Callbacks move to this
+    // mount first so the return hides this placeholder.
+    const live = currentSession();
+    if (live) {
+      live.onMiniChange = session.onMiniChange;
+      live.onExpand = session.onExpand;
+      live.onNavigate = session.onNavigate;
+      live.queue = session.queue;
+    }
+    exitMini();
+  } else try {
     await promiseWithTimeout(
       Promise.resolve().then(() => openSession(session, slot)),
       deps.openTimeoutMs ?? WATCH_OPEN_TIMEOUT_MS,
@@ -1450,9 +1669,9 @@ export async function mountWatch(root, videoId, deps = {}) {
     // crossfade to video + chrome in one step. No black stage.
     fadeWatchOverlayOnFirstFrame(loadOverlay, playerVideo());
   }
-  setPlaceholder(false);
+  setPlaceholder(pipPendingReturn);
   bindMediaSession(details, thumb);
-  const cancelPlayIntent = !openError && deps.resumePlay !== false
+  const cancelPlayIntent = !openError && !pipPendingReturn && resumePlayIntent !== false
     ? armWatchPlayIntent(playerVideo(), { isCurrent })
     : () => {};
 
@@ -1467,6 +1686,7 @@ export async function mountWatch(root, videoId, deps = {}) {
     thumb: bestThumbnail(details.thumbnails, 480),
   };
   const saveNow = () => {
+    if (pipPendingReturn && playbackSurface() === "pip") return; // PiP owns position
     if (incognitoNow()) return; // no resume/history writes in incognito
     if (currentVideoId() !== videoId) return; // session moved on: element time is another video's
     savePosition(positionVideo, videoEl.currentTime || 0);

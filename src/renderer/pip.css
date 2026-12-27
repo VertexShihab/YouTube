@@ -321,11 +321,11 @@ html, body.pip-body {
 .pip-ep-badge.dl { color: var(--ok); }
 
 /* Settings panel: Speed + Quality only, compact glass sheet.
-   The window grows by the settings height (176px, pip.js
+   The window grows by the settings height (168px closed, pip.js
    PANEL_HEIGHTS) instead of the Up next strip, so the popup hugs
    its two rows with no dead space and no scroll. Custom speed is
    inside the Speed dropdown, so no third row is needed. */
-#pip-panel.pip-panel-settings { flex-basis: 176px; }
+#pip-panel.pip-panel-settings { flex-basis: 168px; }
 .pip-panel-settings #pip-panel-head { padding: 12px 16px 4px; }
 .pip-panel-settings #pip-panel-title { font-size: 13.5px; letter-spacing: 0.01em; }
 .pip-panel-settings #pip-panel-body {
@@ -457,3 +457,246 @@ html, body.pip-body {
 .pip-custom-speed input::-webkit-outer-spin-button,
 .pip-custom-speed input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .pip-custom-speed input { -moz-appearance: textfield; appearance: textfield; }
+
+/* ---- settings popup redesign + first paint (2026-12-27) ----
+   First paint: the stage is black from the first frame (pip.html
+   carries the same inline, before any stylesheet), and the poster
+   cover shows while loading instead of a white/blank window.
+   Settings: compact glass panel; Speed/Quality are dropdown boxes
+   showing exactly 3 options with the rest scrolling inside the box,
+   Custom speed sticky inside the Speed box. An open box expands
+   IN FLOW and pip.js grows the window by the same amount, so the
+   list never overlaps the other row and is never clipped by the
+   panel edge (the old absolute list covered the Quality row and
+   ran off the bottom of the 176px panel). */
+html, body.pip-body, #pip-root, #pip-stage, #pip-video { background: #000; }
+#pip-poster { background-color: #000; background-size: cover; }
+#pip-stage.loading #pip-poster { opacity: 1; }
+
+#pip-panel {
+  background:
+    linear-gradient(180deg, var(--ov-1), transparent 42%),
+    var(--card);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: inset 0 1px 0 var(--ov-2);
+}
+.pip-panel-settings #pip-panel-head { padding: 8px 14px 2px; }
+.pip-panel-settings #pip-panel-body {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 6px 14px 8px;
+  gap: 8px;
+  justify-content: flex-start;
+}
+.pip-set-section {
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 14px;
+  background: var(--ov-1);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--ov-1);
+}
+.pip-set-head { flex-basis: 54px; padding-top: 3px; gap: 3px; }
+.pip-dropdown-btn {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  transition: background var(--fast, 120ms) var(--ease), border-color var(--fast, 120ms) var(--ease);
+}
+.pip-dropdown-btn:hover { background: var(--ov-1); }
+.pip-dropdown-btn.on { background: var(--ov-2); border-color: var(--line-2, var(--line)); }
+.pip-dropdown-btn:focus-visible,
+.pip-dropdown-row:focus-visible,
+.pip-custom-speed button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* In-flow list: relative (no offsets) so row offsetTop is measured
+   from the list itself for the scroll-to-active logic in pip.js.
+   3 rows of 30px + gaps + padding; the Speed footer adds its height
+   so 3 options still show above it. */
+.pip-dropdown-menu,
+.pip-dropdown-menu.up {
+  position: relative;
+  top: auto; bottom: auto; left: auto; right: auto;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  z-index: auto;
+  background: var(--bg);
+  box-shadow: inset 0 1px 0 var(--ov-1);
+  max-height: calc(30px * 3 + 4px + 8px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.pip-dropdown-menu.has-footer { max-height: calc(30px * 3 + 4px + 8px + 42px); }
+.pip-dropdown-row { height: 30px; font-size: 12px; border-radius: 8px; }
+.pip-custom-speed {
+  bottom: -4px;
+  height: 40px;
+  background: var(--bg);
+}
+.pip-panel-settings { line-height: 1.3; }
+.pip-panel-settings .pip-panel-x { width: 26px; height: 26px; }
+.pip-set-label { line-height: 1.2; }
+.pip-set-now { line-height: 1.3; padding: 1px 8px; }
+
+/* Thin themed scrollbars inside the settings boxes/panel, matching
+   the main sheet instead of the platform default track. */
+.pip-panel-settings #pip-panel-body,
+.pip-dropdown-menu { scrollbar-color: var(--ov-3) transparent; }
+.pip-panel-settings #pip-panel-body::-webkit-scrollbar,
+.pip-dropdown-menu::-webkit-scrollbar { width: 8px; }
+.pip-panel-settings #pip-panel-body::-webkit-scrollbar-thumb,
+.pip-dropdown-menu::-webkit-scrollbar-thumb {
+  background: var(--ov-3); border-radius: var(--pill);
+  border: 2px solid var(--card);
+}
+.pip-panel-settings #pip-panel-body::-webkit-scrollbar-track,
+.pip-dropdown-menu::-webkit-scrollbar-track { background: transparent; }
+
+/* ---- Option A: AniFam sheet (Shihab pick, 2026-12-27) ----
+   Floating sheet over the video like AniFam's Playback settings:
+   head, label + dropdown box, list shows 3 + scroll, Custom inside
+   the Speed box. The window never grows for settings. Every size
+   derives from --pip-set-u, which follows the PiP window itself
+   (480x270 default -> 6.96px, 320x180 minimum -> 4.64px, capped
+   at 7.1px so a big PiP does not get a giant sheet): closed sheet
+   ~16u (~114px default), Speed open ~35u (~244px), Quality open
+   ~31u (~216px). Width follows the window too, clamped so Custom + Apply
+   always fit. max-height + body scroll is only a fallback for
+   odd aspect ratios (tall/narrow resizes). */
+#pip-settings-sheet {
+  --pip-set-u: clamp(4.5px, min(1.45vw, 2.6vh), 7.1px);
+  --pip-set-row: calc(var(--pip-set-u) * 3.4);
+  position: absolute;
+  top: calc(var(--pip-set-u) * 1.1);
+  right: calc(var(--pip-set-u) * 1.1);
+  z-index: 9;
+  width: clamp(218px, 57vw, 302px);
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 16px);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: calc(var(--pip-set-u) * 1.7) calc(var(--pip-set-u) * 1.9) calc(var(--pip-set-u) * 1.9);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--pip-set-u) * 1.7);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42), inset 0 1px 0 var(--ov-1);
+  line-height: 1.3;
+}
+#pip-settings-sheet[hidden] { display: none; }
+#pip-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: calc(var(--pip-set-u) * 3.4);
+  padding-bottom: calc(var(--pip-set-u) * 0.8);
+}
+#pip-settings-title {
+  font-size: clamp(11px, calc(var(--pip-set-u) * 1.75), 13.5px);
+  font-weight: 750;
+  letter-spacing: 0.01em;
+}
+#pip-settings-sheet .pip-panel-x {
+  width: calc(var(--pip-set-u) * 3.4);
+  height: calc(var(--pip-set-u) * 3.4);
+  flex: none;
+}
+#pip-settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--pip-set-u) * 0.9);
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ov-3) transparent;
+}
+#pip-settings-body::-webkit-scrollbar { width: 8px; }
+#pip-settings-body::-webkit-scrollbar-thumb {
+  background: var(--ov-3); border-radius: var(--pill);
+  border: 2px solid var(--card);
+}
+#pip-settings-body::-webkit-scrollbar-track { background: transparent; }
+/* AniFam row: plain label left, box right — no card per section. */
+#pip-settings-sheet .pip-set-section {
+  align-items: flex-start;
+  gap: calc(var(--pip-set-u) * 1.2);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#pip-settings-sheet .pip-set-head {
+  flex: 0 0 calc(var(--pip-set-u) * 7.4);
+  padding-top: calc(var(--pip-set-u) * 0.95);
+}
+#pip-settings-sheet .pip-set-label {
+  font-size: clamp(10px, calc(var(--pip-set-u) * 1.5), 12px);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+  white-space: nowrap;
+}
+#pip-settings-sheet .pip-dropdown-btn {
+  height: calc(var(--pip-set-u) * 3.7);
+  padding: 0 calc(var(--pip-set-u) * 1.3);
+  border-radius: calc(var(--pip-set-u) * 0.9);
+  background: var(--bg);
+  font-size: clamp(10.5px, calc(var(--pip-set-u) * 1.55), 12.5px);
+}
+#pip-settings-sheet .pip-dropdown-btn:hover { background: var(--ov-1); }
+#pip-settings-sheet .pip-dropdown-btn.on { background: var(--ov-2); }
+/* Exactly 3 options visible, the rest scroll inside the box;
+   the Custom footer adds its height so 3 still show above it. */
+#pip-settings-sheet .pip-dropdown-menu,
+#pip-settings-sheet .pip-dropdown-menu.up {
+  margin-top: calc(var(--pip-set-u) * 0.7);
+  padding: calc(var(--pip-set-u) * 0.45);
+  gap: 2px;
+  border-radius: calc(var(--pip-set-u) * 1.1);
+  max-height: calc(var(--pip-set-row) * 3 + 4px + var(--pip-set-u) * 0.9);
+}
+#pip-settings-sheet .pip-dropdown-menu.has-footer {
+  max-height: calc(var(--pip-set-row) * 3 + 4px + var(--pip-set-u) * 0.9 + var(--pip-set-u) * 4.6);
+}
+#pip-settings-sheet .pip-dropdown-row {
+  height: var(--pip-set-row);
+  padding: 0 calc(var(--pip-set-u) * 1.1);
+  border-radius: calc(var(--pip-set-u) * 0.8);
+  font-size: clamp(10.5px, calc(var(--pip-set-u) * 1.55), 12.5px);
+}
+#pip-settings-sheet .pip-custom-speed {
+  height: calc(var(--pip-set-u) * 4.6);
+  margin-top: 2px;
+  padding: calc(var(--pip-set-u) * 0.7) calc(var(--pip-set-u) * 0.5) calc(var(--pip-set-u) * 0.3);
+  gap: calc(var(--pip-set-u) * 0.6);
+  font-size: clamp(10px, calc(var(--pip-set-u) * 1.45), 12px);
+}
+#pip-settings-sheet .pip-custom-speed input {
+  width: calc(var(--pip-set-u) * 5.4);
+  height: calc(var(--pip-set-u) * 3.1);
+  box-sizing: border-box;
+  padding: 0 calc(var(--pip-set-u) * 0.8);
+  border-radius: calc(var(--pip-set-u) * 0.8);
+  font-size: clamp(10.5px, calc(var(--pip-set-u) * 1.55), 12.5px);
+}
+#pip-settings-sheet .pip-custom-speed button {
+  height: calc(var(--pip-set-u) * 3.1);
+  padding: 0 calc(var(--pip-set-u) * 1.5);
+  font-size: clamp(10.5px, calc(var(--pip-set-u) * 1.5), 12px);
+}

@@ -463,7 +463,16 @@ async function routeInner(opts = {}) {
   // the session in mountWatch instead.
   const isPlayerRoute = (h) => h.startsWith("#/watch/") || h.startsWith("#/downloads/play/");
   const leavingWatch = isPlayerRoute(prevHash) && !isPlayerRoute(hash);
-  teardown(leavingWatch);
+  // Expand from mini/PiP to the session's own watch page (incl.
+  // after a floating switch to another video): keep the live
+  // session, the mount re-slots it. A plain watch -> watch
+  // navigation still replaces the session as before.
+  const playerRoot = document.getElementById("player-root");
+  const expandSameSession = hash.startsWith("#/watch/") &&
+    playerRoot?.dataset?.videoId &&
+    hash.slice("#/watch/".length).split(/[?#]/)[0] === playerRoot.dataset.videoId &&
+    (playerRoot.dataset.surface === "mini" || playerRoot.dataset.surface === "pip");
+  teardown(opts.forceWatch || expandSameSession ? { keepSession: true } : leavingWatch);
   closeAllLayers();
   stopOfflineRetry();
   setNavActive(hash);
@@ -527,7 +536,11 @@ async function routeInner(opts = {}) {
     if (!isCurrent()) return;
     const controller = await mountWatch(view, arg, {
       youtube: api,
-      startAt: Number(params.get("t")) || 0,
+      startAt: opts.forceWatch?.id === arg ? opts.forceWatch.startAt || 0
+        : Number(params.get("t")) || 0,
+      resumePlay: opts.forceWatch?.id === arg ? opts.forceWatch.resumePlay : undefined,
+      keepPosition: !!opts.forceWatch || !!expandSameSession,
+      navKind,
       listId: params.get("list") || "",
       onTitle: (details) => { document.title = `${details.title || "Watch"} — YouTube`; },
       onBackdrop: (video) => applyVideoAccent(video),
@@ -536,7 +549,7 @@ async function routeInner(opts = {}) {
       controller?.stop?.();
       return;
     }
-    activeCleanup = (mini) => controller?.stop?.({ mini: !!mini });
+    activeCleanup = (arg) => controller?.stop?.(typeof arg === "object" && arg ? arg : { mini: !!arg });
     paintPage(view);
     restoreScroll();
     return;
@@ -580,7 +593,7 @@ async function routeInner(opts = {}) {
       controller?.stop?.();
       return;
     }
-    activeCleanup = (mini) => controller?.stop?.({ mini: !!mini });
+    activeCleanup = (arg) => controller?.stop?.(typeof arg === "object" && arg ? arg : { mini: !!arg });
     paintPage(view);
     restoreScroll();
     return;
@@ -1079,6 +1092,57 @@ document.addEventListener("click", (e) => {
   if (!id) return;
   e.preventDefault();
   location.hash = `#/shorts/${encodeURIComponent(id)}`;
+});
+/* Mini/PiP playing + play another video (home/search/library/
+   channel/subscriptions/up-next/queue/hero card): stay on this
+   page, the new video switches into the floating surface. Only
+   expand/fullscreen opens the watch page. Shorts cards keep
+   the Shorts player, description links keep navigating, card
+   menus and modifier clicks are untouched. Surface state rides
+   on #player-root (chrome syncSurface) so the shell does not
+   parse the player module at startup. */
+document.addEventListener("click", (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  const root = document.getElementById("player-root");
+  const surface = root?.dataset?.surface ||
+    (root?.classList.contains("pip-out") ? "pip" : root?.classList.contains("mini") ? "mini" : "");
+  if (surface !== "mini" && surface !== "pip") return;
+  const link = e.target.closest?.('a[href^="#/watch/"]');
+  if (!link) return;
+  if (link.classList.contains("yt-short-card") ||
+      link.classList.contains("yt-desc-link") ||
+      link.closest("#player-root") ||
+      e.target.closest("[data-card-menu]")) return;
+  const href = link.getAttribute("href") || "";
+  const m = href.match(/^#\/watch\/([^/?#]+)(?:\?([^#]*))?$/);
+  if (!m) return;
+  let id = m[1];
+  try { id = decodeURIComponent(id); } catch { /* keep raw id */ }
+  const params = new URLSearchParams(m[2] || "");
+  e.preventDefault();
+  loadWatch()
+    .then((mod) => mod.playInFloatingSurface(id, {
+      youtube: api,
+      startAt: Number(params.get("t")) || 0,
+      listId: params.get("list") || "",
+    }))
+    .then((handled) => { if (!handled) location.hash = href; })
+    .catch(() => toast("Could not load that video"));
+});
+/* Expand/fullscreen from mini/PiP always lands on the watch
+   page. Same hash (mini over its own watch page) remounts
+   through the router so cleanup registration stays correct;
+   a different hash routes normally and yt-watch's pending
+   expand note carries position + play state across. */
+window.addEventListener("yt:expand-watch", (e) => {
+  const { id, startAt = 0, resumePlay } = e.detail || {};
+  if (!id) return;
+  const target = `#/watch/${id}${startAt > 0 ? `?t=${Math.floor(startAt)}` : ""}`;
+  if (location.hash === target || location.hash === `#/watch/${id}`) {
+    route({ forceWatch: { id, startAt, resumePlay } });
+  } else {
+    location.hash = target;
+  }
 });
 wireDownloadEvents();
 /* Earliest watch intent: pointerdown on any watch link parses the

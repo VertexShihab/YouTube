@@ -16,9 +16,13 @@
 // segment (yt-mse.js) — a quality change keeps the buffered
 // old-quality seconds playing and upcoming segments arrive in the
 // new quality, position and the separate <audio> element
-// untouched, like YouTube. Streams without segment info
-// (progressive, HLS) and any MSE failure fall back to the old
-// src swap at the same position.
+// untouched, like YouTube. Same-height picks prefer the
+// MSE-ready encode over a src-only one so this path is the norm,
+// not the exception. Streams without segment info (progressive,
+// HLS) and any MSE failure fall back to a src swap at the same
+// position with the last presented frame held over the element
+// until the new rendition presents — no black frame, and the
+// position is set before metadata so chrome never paints 0:00.
 //
 // Fast first frame (research item 16): in Auto (no explicit popup
 // pick) playback starts at 720p (lower when bandwidth memory says
@@ -34,8 +38,12 @@
 // down when the estimate cannot carry the rendition, up on proven
 // headroom), always under the preferred-quality cap — Auto's own
 // ceiling is 1080p, a manual Settings pick is a cap never crossed.
-// An explicit setQuality() pick cancels the ramp/adaptation, never
-// overridden; setQuality(0) hands control back to Auto.
+// An explicit setQuality() pick locks that exact quality: ramp,
+// adaptive, stall downshift, a Settings pref change and hls.js
+// ABR must not move it up or down, and an Auto switch already in
+// flight may not land on top of it. Only setQuality(0) — the
+// user's Auto pick — hands control back. Auto moves are silent
+// (no toast); the Quality row label follows the rendition.
 //
 // Pure helpers (pickQuality, pickStartQuality, shouldRamp,
 // coveringSegment, formatTime, ...) are unit tested with Node.
@@ -90,21 +98,31 @@ export function streamCodecRank(stream) {
   return 3;
 }
 
+/** MSE-ready and decodable here. Outside a browser (Node tests)
+ *  there is no MediaSource to ask, so readiness alone counts. */
+export function streamMseUsable(stream) {
+  if (!streamMseReady(stream)) return false;
+  if (typeof MediaSource === "undefined") return true;
+  return mseSupported(stream);
+}
+
 /**
- * Same-height tie-break: codec first (VP9 over H.264 — the soft
- * "720p looks like 480p" picture was the low-bitrate avc1 encode
- * youtube.com never serves), then MSE-ready, then the higher
- * declared bitrate, then the wider frame. Tradeoff: a VP9 pick
- * plays via src, so its quality switches are src swaps, not MSE
- * segment switches; the H.264 entry stays in the list as fallback.
+ * Same-height tie-break: MSE-ready first, then codec (VP9 over
+ * H.264), then the higher declared bitrate, then the wider frame.
+ * MSE first is deliberate: a VP9 pick plays via src, so every
+ * quality switch was a src swap — black frame, position reset to
+ * 0:00 in the chrome, full rebuffer (measured 166 black samples
+ * over 10 local switches). The MSE twin at the same height makes
+ * the switch a segment switch with the buffer still playing.
+ * VP9 still wins when no MSE-ready twin exists at the height.
  */
 export function betterSameHeight(a, b) {
   if (!a) return b;
   if (!b) return a;
+  const mse = Number(streamMseUsable(b)) - Number(streamMseUsable(a));
+  if (mse) return mse > 0 ? b : a;
   const codec = streamCodecRank(a) - streamCodecRank(b);
   if (codec) return codec < 0 ? a : b;
-  const mse = Number(streamMseReady(b)) - Number(streamMseReady(a));
-  if (mse) return mse > 0 ? b : a;
   const kind = Number(b.kind === "dash_pair") - Number(a.kind === "dash_pair");
   if (kind) return kind > 0 ? b : a;
   const br = streamBitrateKbps(b) - streamBitrateKbps(a);
@@ -135,6 +153,78 @@ export function pickQuality(streams, wantHeight) {
   if (under.length) return bestOf(under);
   const lowestHeight = Math.min(...pool.map((s) => s.height || 0));
   return bestOf(pool.filter((s) => (s.height || 0) === lowestHeight));
+}
+
+/**
+ * The stream a quality switch to `wantHeight` should land on:
+ * pickQuality's height, but at that height an MSE-eligible,
+ * decodable twin beats a src-only encode (VP9), so the switch is
+ * a segment switch whenever the ladder allows one. Falls back to
+ * the plain pick when no twin qualifies.
+ */
+export function pickSwitchStream(streams, wantHeight, { durationSecs = 0, supportedFn = null } = {}) {
+  const base = pickQuality(streams, wantHeight);
+  if (!base || base.kind === "hls" || !(base.height > 0)) return base;
+  const supported = supportedFn || ((s) => streamMseUsable(s));
+  const twins = (Array.isArray(streams) ? streams : []).filter(
+    (s) => s && s.kind === "dash_pair" && s.url && s.height === base.height &&
+      mseEligible(s, durationSecs || (Number(s.approxDurationMs) || 0) / 1000) && supported(s)
+  );
+  if (twins.length) return bestOf(twins);
+  // The plain pick is an MSE encode this engine cannot decode:
+  // land on the best decodable encode at the height instead.
+  if (streamMseReady(base) && !supported(base)) {
+    const decodable = (Array.isArray(streams) ? streams : []).filter(
+      (s) => s && s.url && s.height === base.height &&
+        !(streamMseReady(s) && !supported(s))
+    );
+    if (decodable.length) return bestOf(decodable);
+  }
+  return base;
+}
+
+/**
+ * Whether a quality switch may still land. A manual pick always
+ * may (it is the user's latest word). An Auto switch (ramp,
+ * adaptive, stall) may land only while Auto still owns quality
+ * AND no newer pick/release superseded the generation it was
+ * decided in — an in-flight Auto switch must never land on top
+ * of a manual lock picked while it was loading.
+ */
+export function qualitySwitchAllowed({ manual = false, explicitQuality = false,
+  gen = 0, currentGen = 0 } = {}) {
+  if (manual) return gen === currentGen;
+  return !explicitQuality && gen === currentGen;
+}
+
+/** Whether a src re-source should hold the last presented frame
+ *  over the element until the new rendition presents: only once
+ *  this attach has shown a frame (never the previous video's
+ *  frame on a fresh attach) and there is a frame to capture. */
+export function frameHoldNeeded({ firstFrameSeen = false, resumeAt = 0,
+  videoWidth = 0, readyState = 0 } = {}) {
+  return !!firstFrameSeen && (Number(resumeAt) || 0) > 0 &&
+    (Number(videoWidth) || 0) > 0 && (Number(readyState) || 0) >= 2;
+}
+
+/** hls.js level index for an exact manual pick: the highest level
+ *  at or under `height`, else the lowest level there is. -1 when
+ *  there are no levels or no height to lock to. */
+export function hlsLevelIndexForHeight(levels, height) {
+  const list = Array.isArray(levels) ? levels : [];
+  const want = Number(height) || 0;
+  if (!list.length || !want) return -1;
+  let best = -1;
+  list.forEach((level, i) => {
+    const h = Number(level?.height) || 0;
+    if (h > 0 && h <= want && (best < 0 || h >= (Number(list[best]?.height) || 0))) best = i;
+  });
+  if (best >= 0) return best;
+  let lowest = 0;
+  list.forEach((level, i) => {
+    if ((Number(level?.height) || Infinity) < (Number(list[lowest]?.height) || Infinity)) lowest = i;
+  });
+  return lowest;
 }
 
 /** Highest height a fast-first-frame start may use. */
@@ -1066,6 +1156,11 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   let currentStream = plan.start;
   let rampTarget = plan.ramp ? plan.target : null;
   let explicitQuality = false;
+  // The exact height of the manual pick (HLS level lock), and a
+  // generation bumped by every manual pick / Auto release: Auto
+  // switches decided in an older generation may not land.
+  let explicitHeight = 0;
+  let qualityGen = 0;
   // Last quality change of any kind (ramp/adaptive/stall/manual):
   // the adaptive cooldowns run from here, attach included, so the
   // start plan gets its chance before adaptation argues with it.
@@ -1185,6 +1280,101 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       try { hls.destroy(); } catch { /* ignore */ }
       hls = null;
     }
+  };
+
+  /* ---- last-frame hold (src-swap quality switches) ----
+   * Re-pointing video.src paints black until the new rendition
+   * presents. When a switch cannot take the MSE segment path,
+   * capture the presented frame to a canvas laid over the video
+   * (right after it in the DOM, so chrome stays on top) and keep
+   * it there until the new rendition presents a frame at the
+   * resume position. Inline styles only: no CSS file is touched.
+   * A cross-origin frame taints the canvas, which still renders;
+   * only pixel readback is blocked, and nothing reads it back. */
+  let frameHold = null;
+  const releaseFrameHold = () => {
+    if (!frameHold) return;
+    const hold = frameHold;
+    frameHold = null;
+    clearTimeout(hold.capTimer);
+    clearTimeout(hold.releaseTimer);
+    for (const [type, fn] of hold.listeners) videoEl.removeEventListener(type, fn);
+    try { hold.canvas.remove(); } catch { /* ignore */ }
+  };
+  const holdLastFrame = (resumeAt) => {
+    const at = Number(resumeAt) || 0;
+    if (frameHold) {
+      // Already holding (recovery chain): never re-capture the
+      // black element; just re-aim the release at the new resume
+      // point and extend the cap.
+      frameHold.resumeAt = at;
+      clearTimeout(frameHold.capTimer);
+      frameHold.capTimer = setTimeout(releaseFrameHold, 6000);
+      return true;
+    }
+    if (!frameHoldNeeded({
+      firstFrameSeen, resumeAt: at,
+      videoWidth: videoEl.videoWidth, readyState: videoEl.readyState,
+    })) return false;
+    if (typeof document === "undefined" || !videoEl.parentElement) return false;
+    let canvas;
+    try {
+      canvas = document.createElement("canvas");
+      const scale = Math.min(1, 960 / (videoEl.videoWidth || 960));
+      canvas.width = Math.max(2, Math.round(videoEl.videoWidth * scale));
+      canvas.height = Math.max(2, Math.round((videoEl.videoHeight || 540) * scale));
+      canvas.getContext("2d").drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+    } catch { return false; }
+    canvas.className = "yt-frame-hold";
+    canvas.setAttribute("aria-hidden", "true");
+    let objectFit = "contain";
+    try { objectFit = getComputedStyle(videoEl).objectFit || objectFit; } catch { /* ignore */ }
+    // Match the video element's own box (aspect presets shrink
+    // and centre it inside the shell), not the whole shell.
+    const parent = videoEl.parentElement;
+    let box = "inset:0;width:100%;height:100%;";
+    try {
+      const vr = videoEl.getBoundingClientRect();
+      const pr = parent.getBoundingClientRect();
+      if (vr.width > 0 && vr.height > 0) {
+        box = `left:${vr.left - pr.left}px;top:${vr.top - pr.top}px;` +
+          `width:${vr.width}px;height:${vr.height}px;`;
+      }
+    } catch { /* full-shell fallback */ }
+    canvas.style.cssText =
+      `position:absolute;${box}pointer-events:none;` +
+      `object-fit:${objectFit};background:#000;`;
+    try {
+      if (getComputedStyle(parent).position === "static") parent.style.position = "relative";
+    } catch { /* ignore */ }
+    videoEl.after(canvas);
+    const hold = { canvas, resumeAt: at, capTimer: null, releaseTimer: null, listeners: [] };
+    frameHold = hold;
+    // Release on the first frame the new rendition presents at
+    // (near) the resume position: rVFC after canplay/seeked/
+    // playing, with a short timer fallback for a paused switch
+    // where rVFC may not fire. The 6s cap keeps a stalled switch
+    // honest (spinner over black) instead of frozen forever.
+    const armRelease = () => {
+      if (frameHold !== hold) return;
+      if ((videoEl.readyState || 0) < 2) return;
+      if (Math.abs((videoEl.currentTime || 0) - hold.resumeAt) > 2.5) return;
+      if (typeof videoEl.requestVideoFrameCallback === "function") {
+        videoEl.requestVideoFrameCallback(() => {
+          if (frameHold === hold) releaseFrameHold();
+        });
+      }
+      clearTimeout(hold.releaseTimer);
+      hold.releaseTimer = setTimeout(() => {
+        if (frameHold === hold) releaseFrameHold();
+      }, 400);
+    };
+    for (const type of ["canplay", "seeked", "playing"]) {
+      hold.listeners.push([type, armRelease]);
+      videoEl.addEventListener(type, armRelease);
+    }
+    hold.capTimer = setTimeout(releaseFrameHold, 6000);
+    return true;
   };
 
   // Corrective audio seeks are rate-limited and never chase a
@@ -1404,18 +1594,25 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     }
   };
 
-  /** Sets the video and (optional) audio sources. */
-  const applySources = (videoSrc, audioSrc, separate = false) => {
+  /** Sets the video and (optional) audio sources. On a re-source
+   *  at `resumeAt` the last frame is held over the element and
+   *  the position is set before metadata arrives, so chrome
+   *  paints the resume time on loadedmetadata, never 0:00. */
+  const applySources = (videoSrc, audioSrc, separate = false, resumeAt = 0) => {
     ensureAudio(audioSrc, separate);
     // Re-pointing at the URL already loaded resets the element to
     // black until it re-buffers; a same-URL re-attach keeps the
     // presented frame instead.
     if (videoSrc && videoEl.getAttribute("src") === videoSrc && videoEl.readyState >= 2) return;
+    holdLastFrame(resumeAt);
     // Buffer policy for progressive / dash_pair: Chromium's default
     // preload is metadata-only until play; "auto" lets it run ahead.
     videoEl.preload = "auto";
     videoEl.src = videoSrc;
     videoEl.load();
+    if (resumeAt > 0) {
+      try { videoEl.currentTime = resumeAt; } catch { /* loadedmetadata seek covers it */ }
+    }
   };
 
   /* ---- MSE segment playback (seamless quality switching) ---- */
@@ -1523,6 +1720,9 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     if (stopped) return false;
     const override = audioOverrideUrl();
     ensureAudio(streamAudioUrl(pr, stream) || override, false);
+    // Starting MSE re-points src at the MediaSource blob: hold
+    // the last frame until its first segment presents.
+    holdLastFrame(resumeAt);
     mode = "mse";
     mse = new MseVideoEngine({
       videoEl,
@@ -1568,14 +1768,23 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
    * src swap at the same position. A failed segment switch falls
    * back to that same src swap, once, and latches MSE off.
    */
-  const switchQualityTo = async (next) => {
-    if (!next || next === currentStream) return;
-    const t = videoEl.currentTime || 0;
-    const wasPlaying = !videoEl.paused && !videoEl.ended;
+  const switchQualityTo = async (next, { manual = false, gen = qualityGen } = {}) => {
+    if (!next) return false;
+    const allowed = () => !stopped && qualitySwitchAllowed({
+      manual, explicitQuality, gen, currentGen: qualityGen,
+    });
+    if (!allowed()) return false;
+    // Prefer the MSE twin at the target height even when the
+    // caller picked a src-only encode: segment switch, no black.
+    const pool = (selectedAudio && streamsForTrack(selectedAudio.id)) || streams;
+    next = pickSwitchStream(pool, next.height, { durationSecs: streamDurationSecs(next) }) || next;
+    if (next === currentStream) return true;
+    const seq = ++switchSeq;
     if (mse && mse.active && mseEligible(next, streamDurationSecs(next)) && mseSupported(next)) {
-      const seq = ++switchSeq;
       const ok = await mse.switchTo(next);
-      if (stopped || seq !== switchSeq) return; // a newer pick owns the state
+      // A newer pick (or a manual lock over an Auto switch) owns
+      // the state now: land nothing, fall back to nothing.
+      if (seq !== switchSeq || !allowed()) return false;
       if (ok) {
         const prevAudioUrl = currentStream?.audioUrl || null;
         currentStream = next;
@@ -1588,14 +1797,50 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
           } catch { /* keep the playing audio */ }
         }
         notifyQuality("switch-seamless");
-        return;
+        return true;
       }
-      if (mse && mse.expired) return; // re-resolve already running
+      if (mse && mse.expired) return false; // re-resolve already running
       mseFailed = true;
       destroyMse();
     }
+    if (seq !== switchSeq || !allowed()) return false;
+    // Fresh position at the moment of the swap: capturing it
+    // before an MSE attempt rewound playback by the attempt's
+    // duration when the fallback landed.
+    const t = videoEl.currentTime || 0;
+    const wasPlaying = !videoEl.paused && !videoEl.ended;
     await load(next, { resumeAt: t, resumePlay: wasPlaying, forceSrcSwap: !!mseFailed });
-    notifyQuality("switch");
+    if (seq === switchSeq && allowed()) notifyQuality("switch");
+    return true;
+  };
+
+  /**
+   * Binds hls.js ABR to the quality state: a manual pick locks
+   * the exact level (ABR off — it must never move up or down),
+   * Auto hands ABR back under the preferred-quality cap. Called
+   * on manifest parse, on a manual pick / Auto release, and on a
+   * Settings pref change while Auto owns quality.
+   */
+  const applyHlsQuality = () => {
+    if (!hls) return;
+    try {
+      const levels = hls.levels || [];
+      if (explicitQuality) {
+        if (!levels.length) return; // manifest parse re-applies the lock
+        const idx = hlsLevelIndexForHeight(levels, explicitHeight);
+        if (idx >= 0) {
+          hls.autoLevelCapping = -1;
+          hls.currentLevel = idx; // setting a level disables ABR
+          return;
+        }
+      }
+      hls.currentLevel = -1; // ABR back on
+      let cap = -1;
+      levels.forEach((level, i) => {
+        if ((level.height || 0) <= capHeight()) cap = i;
+      });
+      hls.autoLevelCapping = cap;
+    } catch { /* ABR uncapped beats no playback */ }
   };
 
   /**
@@ -1622,13 +1867,19 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       currentAudioEl.src = aUrl;
       currentAudioEl.load();
     }
+    const seq = ++loadSeq;
     videoEl.addEventListener("loadedmetadata", () => {
+      if (seq !== loadSeq) return; // superseded: never seek back
       seekBoth(resumeTarget(at));
       if (wasPlaying || !firstFrameSeen) tryPlay();
     }, { once: true });
+    holdLastFrame(at);
     videoEl.preload = "auto";
     videoEl.src = vUrl;
     videoEl.load();
+    if (at > 0) {
+      try { videoEl.currentTime = at; } catch { /* loadedmetadata seek covers it */ }
+    }
     setStatus("");
     return true;
   };
@@ -1647,11 +1898,13 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     waitingSince = null;
     const override = audioOverrideUrl();
     const aUrl = override || (stream.kind === "dash_pair" && stream.audioUrl ? stream.audioUrl : null);
+    const seq = ++loadSeq;
     videoEl.addEventListener("loadedmetadata", () => {
+      if (seq !== loadSeq) return; // superseded: never seek back
       seekBoth(resumeTarget(at));
       if (wasPlaying || !firstFrameSeen) tryPlay();
     }, { once: true });
-    applySources(stream.url, aUrl, !!override && stream.kind !== "dash_pair");
+    applySources(stream.url, aUrl, !!override && stream.kind !== "dash_pair", at);
     setStatus("");
     return true;
   };
@@ -1811,7 +2064,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     // Same switch as a manual quality change: on MSE a segment
     // switch (buffer/position/audio keep playing), else a src
     // swap keeping position and the buffered audio track.
-    switchQualityTo(target);
+    switchQualityTo(target, { gen: qualityGen });
   };
   videoEl.addEventListener("timeupdate", onRampCheck);
 
@@ -1879,6 +2132,9 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     }
     destroyMse();
     videoEl.addEventListener("loadedmetadata", () => {
+      // A superseded load's handler must not seek the element
+      // back to its stale resume point (position flash/replay).
+      if (seq !== loadSeq) return;
       // Explicit, incl. 0: a reused element must not keep the last
       // video's position. resumeTarget only moves this forward to
       // audio that kept playing through a switch (never back).
@@ -1911,28 +2167,25 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
         if (stopped || seq !== loadSeq) return;
       }
       if (HlsCtor && HlsCtor.isSupported && HlsCtor.isSupported()) {
+        holdLastFrame(resumeAt);
         hls = new HlsCtor({
           ...HLS_BUFFER_CONFIG,
           // Start level from remembered bandwidth instead of the
           // 500kbps default guess (which starts HLS at the bottom).
           abrEwmaDefaultEstimate: Math.max(500000, (bandwidthMemory?.kbps || 0) * 1000),
+          // Resume inside hls.js so the element never sits at 0.
+          startPosition: resumeAt > 0 ? resumeAt : -1,
         });
         hls.loadSource(vUrl);
         hls.attachMedia(videoEl);
+        if (resumeAt > 0) {
+          try { videoEl.currentTime = resumeAt; } catch { /* startPosition covers it */ }
+        }
         // hls.js ABR is the adaptive engine on this path; the
-        // preferred-quality cap still binds it (Auto ceiling or
-        // the manual cap, whichever the setting says).
+        // preferred-quality cap binds it in Auto, and a manual
+        // pick locks the exact level (applyHlsQuality).
         if (HlsCtor.Events.MANIFEST_PARSED) {
-          hls.on(HlsCtor.Events.MANIFEST_PARSED, (_evt, data) => {
-            try {
-              const levels = data?.levels || hls.levels || [];
-              let cap = -1;
-              levels.forEach((level, i) => {
-                if ((level.height || 0) <= capHeight()) cap = i;
-              });
-              if (cap >= 0) hls.autoLevelCapping = cap;
-            } catch { /* ABR uncapped beats no playback */ }
-          });
+          hls.on(HlsCtor.Events.MANIFEST_PARSED, () => applyHlsQuality());
         }
         hls.on(HlsCtor.Events.ERROR, (_evt, data) => {
           if (data && data.fatal) {
@@ -1946,8 +2199,12 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
           }
         });
       } else {
+        holdLastFrame(resumeAt);
         videoEl.preload = "auto";
         videoEl.src = vUrl;
+        if (resumeAt > 0) {
+          try { videoEl.currentTime = resumeAt; } catch { /* loadedmetadata seek covers it */ }
+        }
       }
       // A picked dub over HLS plays on the audio element, video muted.
       const hlsOverride = audioOverrideUrl();
@@ -1967,14 +2224,15 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
         const pUrl = override || streamAudioUrl(pr, stream);
         if (vUrl) {
           mode = "proxy";
-          applySources(vUrl, pUrl, !!override && stream.kind !== "dash_pair");
+          applySources(vUrl, pUrl, !!override && stream.kind !== "dash_pair", resumeAt);
           setStatus("");
           return;
         }
       } catch { /* proxy unavailable: direct below */ }
     }
+    if (stopped || seq !== loadSeq) return;
     mode = "direct";
-    applySources(stream.url, aUrl, !!override && stream.kind !== "dash_pair");
+    applySources(stream.url, aUrl, !!override && stream.kind !== "dash_pair", resumeAt);
     setStatus("");
   }
 
@@ -2281,17 +2539,29 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
         });
       }
     } catch { /* diagnostics never breaks playback */ }
-    if (decision.action === "down") playerToast(`Quality ${target.height}p (connection)`, 2200);
-    switchQualityTo(target);
+    // No toast for Auto moves: the Quality row label follows the
+    // rendition (notifyQuality), and a toast on every network
+    // downshift was repeated noise over the picture.
+    switchQualityTo(target, { gen: qualityGen });
     return decision;
   };
   // Settings changed the preferred quality mid-video: re-cap now.
   // A lowered cap comes down at once (decision reason "cap"); a
   // raised cap / Auto earns its climb through the normal gates.
+  // A manual popup pick outranks the setting: the new pref is
+  // stored for the next Auto release and moves nothing now —
+  // not adaptive, not the ramp, not the HLS level.
   if (typeof window !== "undefined") {
     onExtra(window, QUALITY_PREF_EVENT, (e) => {
       if (stopped) return;
       qualityPref = normalizeQualityPref(e.detail?.maxHeight);
+      if (explicitQuality) return;
+      if (rampTarget && (rampTarget.height || 0) > capHeight()) {
+        const pool = (selectedAudio && streamsForTrack(selectedAudio.id)) || streams;
+        const next = pickSwitchStream(pool, capHeight());
+        rampTarget = next && (next.height || 0) > (currentStream?.height || 0) ? next : null;
+      }
+      applyHlsQuality();
       maybeAdaptQuality();
     });
   }
@@ -2654,8 +2924,8 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
         seamless: !!(mse && mse.active),
       });
       noteQoe("stall-downshift", { toHeight: lower.height || 0 });
-      playerToast(`Quality ${lower.height}p (connection)`, 2200);
-      switchQualityTo(lower);
+      // No toast: Auto quality moves stay silent (see adaptive).
+      switchQualityTo(lower, { gen: qualityGen });
     }
   };
   const stallTimer = typeof setInterval === "function"
@@ -2668,41 +2938,65 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
 
   return {
     async setQuality(maxHeight, { explicit = true } = {}) {
-      // Auto (0 / "auto"): hand quality back to the adaptive
-      // engine under the preferred-quality cap, and evaluate at
-      // once instead of waiting out the switch cooldown — picking
-      // Auto is itself the user's explicit action.
+      // Auto (0 / "auto"): the only release of a manual lock.
+      // Hand quality back to the adaptive engine under the
+      // preferred-quality cap, and evaluate at once instead of
+      // waiting out the switch cooldown — picking Auto is itself
+      // the user's explicit action.
       if (maxHeight === 0 || maxHeight === "auto" || maxHeight == null) {
         explicitQuality = false;
+        explicitHeight = 0;
+        qualityGen++;
         rampTarget = null;
         lastQualitySwitchAt = Date.now() - 60000;
+        applyHlsQuality();
         maybeAdaptQuality();
         return;
       }
-      // A popup pick is exact: cancel any pending ramp so the
-      // player's choice is never overridden after it.
+      // A non-explicit (Auto-path) move never overrides a manual
+      // lock: only the user's Auto pick above releases it.
+      if (!explicit && explicitQuality) return;
+      const pool = (selectedAudio && streamsForTrack(selectedAudio.id)) || streams;
+      const next = pickSwitchStream(pool, maxHeight);
+      // A popup pick is exact and locks: cancel the ramp, any
+      // pending MSE Auto switch and any in-flight Auto load, and
+      // bump the generation so nothing decided earlier can land
+      // on top of it. The lock holds even when the pick is the
+      // rendition already playing.
       if (explicit) {
         explicitQuality = true;
+        explicitHeight = next?.height || Number(maxHeight) || 0;
         rampTarget = null;
+        qualityGen++;
+        // Invalidate an in-flight Auto load — but never the
+        // initial load when the pick is the starting rendition
+        // and no frame has presented yet (nothing would reload).
+        if (next !== currentStream || firstFrameSeen) loadSeq++;
+        switchSeq++;
+        if (mse) mse.cancelDesired();
+        applyHlsQuality();
       }
       lastQualitySwitchAt = Date.now();
-      const pool = (selectedAudio && streamsForTrack(selectedAudio.id)) || streams;
-      const next = pickQuality(pool, maxHeight);
       if (next && next !== currentStream) {
         qoe.qualitySwitches.push({
           from: currentStream ? currentStream.height || 0 : 0,
           to: next.height || 0,
-          atSecs: Math.round(videoEl.currentTime || 0), manual: true,
+          atSecs: Math.round(videoEl.currentTime || 0), manual: !!explicit,
           seamless: !!(mse && mse.active),
         });
         noteQoe("quality-switch", { toHeight: next.height || 0 });
         // Segment switch on MSE (no restart, audio untouched);
-        // src swap at the same position otherwise.
-        await switchQualityTo(next);
+        // src swap at the same position otherwise, last frame
+        // held over the element until the new rendition presents.
+        await switchQualityTo(next, { manual: !!explicit, gen: qualityGen });
+      } else if (explicit) {
+        notifyQuality("manual-lock");
       }
     },
     stop() {
       stopped = true;
+      qualityGen++;
+      releaseFrameHold();
       offSponsorBlock?.();
       // Hand the element back with the USER's mute state, not our
       // forced separate-audio/gate mute (silent-next-video bug).
@@ -2777,7 +3071,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       // Fresh URLs for the same video: point a pending ramp at the
       // new list's cap pick instead of a stale signed URL.
       if (rampTarget && !explicitQuality && !ramped) {
-        const next = pickQuality(streams, capHeight());
+        const next = pickSwitchStream(streams, capHeight());
         rampTarget = next && (next.height || 0) > (currentStream?.height || 0) ? next : null;
       }
     },

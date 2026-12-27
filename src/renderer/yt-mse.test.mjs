@@ -400,6 +400,26 @@ test("live-use: failed changeType rolls back to old rendition", async () => {
   engine.destroy();
 });
 
+test("live-use: cancelDesired keeps the locked rendition, no fallback signal", async () => {
+  const { engine, video, events } = makeEngine({ fetchDelayMs: 60 });
+  await engine.start(R720.stream, { startAt: 0 });
+  await until(() => bufferedEnd(video) >= 30, "initial buffer");
+  video._time = 12;
+  video.dispatch("timeupdate");
+  await until(() => bufferedEnd(video) >= 45, "buffer ahead");
+  // Auto switch to 1080 in flight; the user locks 720 (current).
+  const switching = engine.switchTo(R1080.stream);
+  engine.cancelDesired();
+  // Waiters resolve true (stay), never false (src-swap fallback
+  // to the overruled rendition), and nothing switches.
+  assert.equal(await switching, true);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(engine.stream.height, 720);
+  assert.deepEqual(events.switches, []);
+  assert.equal(events.fatal.length, 0);
+  engine.destroy();
+});
+
 test("live-use: expired segment fetch routes to onExpired", async () => {
   const { engine, events } = makeEngine({ expireSegments: true });
   await engine.start(R720.stream, { startAt: 0 });

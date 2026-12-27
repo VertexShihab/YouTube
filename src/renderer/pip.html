@@ -1,7 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" style="background:#000;color-scheme:dark">
 <head>
   <meta charset="utf-8" />
+  <!-- First paint is black, never white: this inline rule lands
+       before any stylesheet, so the window opens on the same black
+       stage (poster cover over it while loading) the video plays on. -->
+  <style>html,body{background:#000;margin:0;height:100%;overflow:hidden}#pip-stage{background:#000}</style>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <!-- Same CSP as index.html: the PiP window loads the same renderer
        modules, the same proxy/loopback media and the same posters. -->
@@ -16,7 +20,7 @@
 </head>
 <body class="pip-body">
   <div id="pip-root">
-    <div id="pip-stage">
+    <div id="pip-stage" class="loading">
       <video id="pip-video" playsinline></video>
       <div id="pip-poster" aria-hidden="true"></div>
 
@@ -37,7 +41,7 @@
         <button id="pip-close" class="pbtn" type="button" title="Close PiP (playback returns to YouTube)" aria-label="Close picture in picture"></button>
       </header>
 
-      <div id="pip-loading" hidden>
+      <div id="pip-loading">
         <div class="pip-spinner" aria-hidden="true"></div>
         <div id="pip-stage-label" role="status">Loading video…</div>
       </div>
@@ -74,11 +78,22 @@
         <input id="pip-vol" type="range" min="0" max="100" value="100" step="1" aria-label="Volume" />
       </footer>
 
+      <!-- Option A AniFam sheet: floats over the video, sized from
+           the PiP window itself (pip.css --pip-set-u), so opening
+           settings never grows the window. Speed + Quality only. -->
+      <section id="pip-settings-sheet" hidden aria-label="Playback settings">
+        <div id="pip-settings-head">
+          <span id="pip-settings-title">Playback settings</span>
+          <button id="pip-settings-close" class="pip-panel-x" type="button" aria-label="Close settings"></button>
+        </div>
+        <div id="pip-settings-body"></div>
+      </section>
+
       <div id="pip-resize" aria-hidden="true" title="Resize"></div>
     </div>
 
     <!-- Panel under the video (window grows via pip_panel): Up next
-         list, player settings, or the cast picker — one at a time. -->
+         list only. Settings is the floating sheet inside the stage. -->
     <section id="pip-panel" hidden>
       <div id="pip-panel-head">
         <span id="pip-panel-title">Up next</span>

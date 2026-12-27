@@ -391,13 +391,72 @@ test("pickQuality same-height tie: MSE-ready, then bitrate, wins", () => {
   const noMse = dup.map(({ initRange, indexRange, contentLength, ...rest }) => rest);
   assert.equal(player.pickQuality(noMse, 720).url, "v720-full"); // bitrate decides
   assert.equal(player.streamBitrateKbps(dup[1]), 2400);
-  // Codec beats MSE-readiness: VP9 720 (youtube.com's encode) wins
-  // over the fuller-bitrate MSE-ready avc1 720.
+  // MSE-readiness beats codec: the MSE-ready avc1 720 wins over
+  // VP9 720, because a VP9 pick makes every quality switch a
+  // black-frame src swap instead of a segment switch.
   const codecs = [
     ...dup,
     { kind: "dash_pair", url: "v720-vp9", audioUrl: "a", height: 720, width: 1280, bitrate: 1500000, mime: 'video/webm; codecs="vp09.00.31.08"' },
   ];
-  assert.equal(player.pickQuality(codecs, 720).url, "v720-vp9");
+  assert.equal(player.pickQuality(codecs, 720).url, "v720-full");
+  // Without an MSE-ready twin, VP9 still wins the height.
+  const noMseCodecs = codecs.map(({ initRange, indexRange, contentLength, ...rest }) => rest);
+  assert.equal(player.pickQuality(noMseCodecs, 720).url, "v720-vp9");
+});
+
+test("pickSwitchStream lands on the MSE twin at the target height", () => {
+  const ladder = [
+    { kind: "dash_pair", url: "v720-vp9", audioUrl: "a", height: 720, bitrate: 1500000, mime: 'video/webm; codecs="vp09.00.31.08"' },
+    { kind: "dash_pair", url: "v720-avc", audioUrl: "a", height: 720, bitrate: 2400000, mime: 'video/mp4; codecs="avc1.4D401F"',
+      contentLength: 100000, approxDurationMs: 60000, initRange: { start: 0, end: 9 }, indexRange: { start: 10, end: 99 } },
+    { kind: "dash_pair", url: "v480-vp9", audioUrl: "a", height: 480, bitrate: 800000, mime: 'video/webm; codecs="vp09.00.30.08"' },
+  ];
+  assert.equal(player.pickSwitchStream(ladder, 720).url, "v720-avc");
+  // No MSE twin at 480: the plain pick stands (src swap + frame hold).
+  assert.equal(player.pickSwitchStream(ladder, 480).url, "v480-vp9");
+  // An undecodable MSE twin (supportedFn says no) is not preferred
+  // over a decodable encode at the height.
+  const av01 = ladder.map((s) => s.url === "v720-avc"
+    ? { ...s, url: "v720-av01", mime: 'video/mp4; codecs="av01.0.08M.08"' } : s);
+  assert.equal(
+    player.pickSwitchStream(av01, 720, { supportedFn: (s) => !s.mime.includes("av01") }).url,
+    "v720-vp9");
+  assert.equal(player.pickSwitchStream([], 720), null);
+});
+
+test("qualitySwitchAllowed: manual lock beats in-flight Auto switches", () => {
+  // Auto switch decided in the current generation, Auto owns: lands.
+  assert.equal(player.qualitySwitchAllowed({ gen: 3, currentGen: 3 }), true);
+  // Manual pick bumped the generation while Auto was loading: no land.
+  assert.equal(player.qualitySwitchAllowed({ gen: 3, currentGen: 4 }), false);
+  // Manual lock in effect: Auto never lands, even same generation.
+  assert.equal(player.qualitySwitchAllowed(
+    { gen: 4, currentGen: 4, explicitQuality: true }), false);
+  // The manual pick itself lands in its own generation only.
+  assert.equal(player.qualitySwitchAllowed(
+    { manual: true, gen: 4, currentGen: 4, explicitQuality: true }), true);
+  assert.equal(player.qualitySwitchAllowed(
+    { manual: true, gen: 4, currentGen: 5, explicitQuality: true }), false);
+});
+
+test("frameHoldNeeded only holds a presented frame of this attach", () => {
+  const ok = { firstFrameSeen: true, resumeAt: 42, videoWidth: 1280, readyState: 4 };
+  assert.equal(player.frameHoldNeeded(ok), true);
+  assert.equal(player.frameHoldNeeded({ ...ok, firstFrameSeen: false }), false);
+  assert.equal(player.frameHoldNeeded({ ...ok, resumeAt: 0 }), false);
+  assert.equal(player.frameHoldNeeded({ ...ok, videoWidth: 0 }), false);
+  assert.equal(player.frameHoldNeeded({ ...ok, readyState: 1 }), false);
+  assert.equal(player.frameHoldNeeded(), false);
+});
+
+test("hlsLevelIndexForHeight locks the exact manual level", () => {
+  const levels = [{ height: 360 }, { height: 480 }, { height: 720 }, { height: 1080 }];
+  assert.equal(player.hlsLevelIndexForHeight(levels, 720), 2);
+  assert.equal(player.hlsLevelIndexForHeight(levels, 600), 1); // highest under
+  assert.equal(player.hlsLevelIndexForHeight(levels, 2160), 3);
+  assert.equal(player.hlsLevelIndexForHeight(levels, 144), 0); // lowest there is
+  assert.equal(player.hlsLevelIndexForHeight([], 720), -1);
+  assert.equal(player.hlsLevelIndexForHeight(levels, 0), -1);
 });
 
 test("qualityOptions label follows height, not a lying backend label", () => {

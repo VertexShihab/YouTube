@@ -643,7 +643,7 @@ test("audit-watch play intent: paused fresh mount replays, cancel stops it", asy
   assert.equal(listeners.pause, undefined, "cancel removes the watchdog");
 });
 
-test("mini switch: prev session is passed into loadIntoMini (no _session ReferenceError)", async () => {
+test("mini switch: prev session is passed into loadIntoSurface (no _session ReferenceError)", async () => {
   // Queue order survives when the previous session already holds
   // the target; otherwise target + its related list.
   const prev = { queue: [{ id: "a" }, { id: "b" }, { id: "c" }] };
@@ -656,16 +656,16 @@ test("mini switch: prev session is passed into loadIntoMini (no _session Referen
   assert.deepEqual(watch.miniSwitchQueue(null, "x", "", null), [{ id: "x", title: "" }]);
   assert.deepEqual(
     watch.miniSwitchQueue({ queue: "nope" }, "x", "X", []).map((v) => v.id), ["x"]);
-  // Wiring: navigate hands its session to loadIntoMini, which
+  // Wiring: navigate hands its session to loadIntoSurface, which
   // declares it as a parameter. The bug read `_session` inside
-  // loadIntoMini where only navigate had that parameter, so every
+  // the loader where only navigate had that parameter, so every
   // mini switch threw and the catch bounced to the watch hash.
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("./yt-watch.js", import.meta.url), "utf8");
   assert.ok(!src.includes("_session"), "no navigate-only _session name left");
-  assert.match(src, /const loadIntoMini = async \(id, prevSession, opts = \{\}\)/);
-  assert.match(src, /loadIntoMini\(id, prevSession, opts\)/);
-  assert.match(src, /queue: miniSwitchQueue\(prevSession, id, d\.title, relatedNext\)/);
+  assert.match(src, /async function loadIntoSurface\(id, prevSession, opts = \{\}\)/);
+  assert.match(src, /loadIntoSurface\(id, prevSession, \{ \.\.\.opts, surface \}\)/);
+  assert.match(src, /miniSwitchQueue\(prevSession, id, d\.title, relatedNext\)/);
 });
 
 test("audit-watch description: 90:00 timestamps, paren URLs, in-app shorts/playlist/live", () => {
@@ -763,4 +763,60 @@ test("wireActions download pill passes the watch subtitle tracks to the modal", 
   assert.ok(modalRoot.innerHTML.includes('data-dl-subtitle="bn"'), modalRoot.innerHTML);
   assert.ok(modalRoot.innerHTML.includes('class="opt-pill on" data-dl-subtitle="en"'));
   assert.ok(!modalRoot.innerHTML.includes("__default"));
+});
+
+test("floating switch: mini/PiP stay on page, expand goes watch (wiring)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const watchSrc = readFileSync(new URL("./yt-watch.js", import.meta.url), "utf8");
+  const appSrc = readFileSync(new URL("./yt-app.js", import.meta.url), "utf8");
+  const chromeSrc = readFileSync(new URL("./yt-chrome.js", import.meta.url), "utf8");
+  // Card clicks while floating switch the surface, never navigate.
+  assert.match(appSrc, /playInFloatingSurface\(id, \{/);
+  assert.match(appSrc, /surface !== "mini" && surface !== "pip"/);
+  assert.match(appSrc, /yt-short-card/);
+  assert.match(appSrc, /data-card-menu/);
+  // PiP switch re-hands-off in place; mini switch loads keepMini.
+  assert.match(watchSrc, /handoffSessionToPip\(session, \{/);
+  assert.match(watchSrc, /openSession\(session, document\.body, \{ keepMini: true \}\)/);
+  // Expand/fullscreen always watch: mini F/dblclick/restore and
+  // PiP expand/F route through expandToWatch / pip return watch.
+  assert.match(watchSrc, /onExpand: \(id, opts = \{\}\) => expandToWatch\(id, opts\)/);
+  assert.match(chromeSrc, /e\.code === "KeyF"[^}]*requestPipReturn\("watch"\)/s);
+  assert.match(chromeSrc, /case "KeyF": if \(p\.mini\) exitMini\(\); else toggleFullscreen\(\); break;/);
+  // Navigating away while PiP plays parks the root, PiP stays out
+  // (it must not be pulled back into mini by the route change).
+  assert.match(chromeSrc, /if \(p\.pipOut\) \{[\s\S]*?document\.body\.append\(p\.root\);[\s\S]*?onMiniChange\?\.\(true\);\s*return;/);
+});
+
+test("watch page cache: expand/back paint with no fetch, pending intent kept", () => {
+  const payload = { details: { id: "cache1", title: "Cached" }, related: [], streams: [] };
+  assert.equal(watch.rememberWatchPage("cache1", payload, 1000), true);
+  assert.equal(watch.cachedWatchPage("cache1", { now: 2000 }), payload);
+  assert.equal(watch.cachedWatchPage("cache1", { maxAgeMs: 500, now: 2000 }), null);
+  assert.equal(watch.cachedWatchPage("missing"), null);
+  assert.equal(watch.rememberWatchPage("bad", null), false);
+  // Session synthesis (no cached payload) keeps queue as related.
+  const fromSession = watch.watchPageFromSession({
+    videoId: "s1", details: { id: "s1", title: "S" }, streams: [{ url: "u" }],
+    queue: [{ id: "s1" }, { id: "r1", title: "R" }],
+  });
+  assert.deepEqual(fromSession.related.map((v) => v.id), ["r1"]);
+  assert.equal(fromSession.streams[0].url, "u");
+  // PiP return state seeds the cache for a fetch-free expand.
+  const fromPip = watch.watchPageFromPipState({
+    videoId: "p1", title: "P", channelName: "C", thumb: "https://i/p.jpg",
+    streams: [{ url: "v" }], queue: [{ id: "p1" }, { id: "q1" }],
+  });
+  assert.equal(fromPip.details.title, "P");
+  assert.deepEqual(fromPip.related.map((v) => v.id), ["q1"]);
+  // Pending expand: position + paused state survive the hash
+  // change, consumed once, stale notes dropped.
+  watch.notePendingExpand("e1", { startAt: 42, resumePlay: false }, 1000);
+  assert.deepEqual(watch.takePendingExpand("e1", 2000),
+    { videoId: "e1", startAt: 42, resumePlay: false, ts: 1000 });
+  assert.equal(watch.takePendingExpand("e1", 2000), null);
+  watch.notePendingExpand("e2", { startAt: 1 }, 1000);
+  assert.equal(watch.takePendingExpand("e2", 1000 + 10001), null);
+  watch.notePendingExpand("e3", { startAt: 1 }, 1000);
+  assert.equal(watch.takePendingExpand("other", 2000), null);
 });

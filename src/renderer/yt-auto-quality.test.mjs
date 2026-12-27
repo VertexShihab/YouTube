@@ -102,6 +102,10 @@ test("manual cap is respected in both directions", () => {
 
 test("explicit pick, pause, cooldowns and thin buffer all hold", () => {
   assert.equal(decide({ explicit: true, estimateKbps: 500 }), null);
+  // A manual lock beats even a lowered Settings cap and a fast
+  // connection: no down, no up, until the user picks Auto.
+  assert.equal(decide({ explicit: true, currentHeight: 1080, capHeight: 480, estimateKbps: 0 }), null);
+  assert.equal(decide({ explicit: true, currentHeight: 480, estimateKbps: 40000 }), null);
   assert.equal(decide({ paused: true, estimateKbps: 500 }), null);
   assert.equal(decide({ ended: true, estimateKbps: 8000 }), null);
   assert.equal(decide({ estimateKbps: 8000, sinceSwitchMs: 5000 }), null); // up cooldown
