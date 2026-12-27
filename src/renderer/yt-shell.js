@@ -854,10 +854,13 @@ export async function prewarmStream(api, streams, fetchFn) {
 // Copied from AniFam's updater.js (round 10, reworked round 50) and
 // adapted to the public VertexShihab/YouTube repo and
 // YouTube_<version>_x64-setup.exe asset naming. Carried over:
-//   - result cache: auto-check at most every 6 hours, a fresh cached
-//     "update available" shows with no network, failures back off
-//     exponentially (1 h -> 12 h) and a rate-limit reset is honoured
-//     even by a manual check;
+//   - every launch runs a fresh check (the backend check is
+//     redirect-first, so an up-to-date launch spends no GitHub API
+//     quota); the result cache only backs the popup up when that
+//     fresh check fails, and a rate-limit reset is honoured by a
+//     manual check. A cached "up to date" must never suppress the
+//     launch check: a release published minutes after the last
+//     check otherwise stays invisible for hours (Shihab, v1.3.13);
 //   - one shared in-flight check between startup and Settings;
 //   - classified error kinds with a distinct message each (only the
 //     offline kind blames the connection);
@@ -879,7 +882,6 @@ export async function prewarmStream(api, streams, fetchFn) {
 
 export const UPDATE_REPO = "VertexShihab/YouTube";
 const UPDATE_CACHE_KEY = "youtube.update-check.v1";
-const UPDATE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const UPDATE_FAIL_BACKOFF_MS = 60 * 60 * 1000;
 const UPDATE_FAIL_BACKOFF_MAX_MS = 12 * 60 * 60 * 1000;
 
@@ -1071,34 +1073,62 @@ function dismissUpdateForSession(latest) {
     sessionStorage.setItem("youtube.update-dismissed", latest || "");
   } catch { /* ignore */ }
 }
+let pendingUpdateRes = null;
+let pendingUpdateObserver = null;
 function maybeShowUpdateDialog(res) {
   if (!res || res.error || !res.update_available) return false;
   if (typeof document === "undefined") return false;
-  if (document.getElementById("modal-root")?.hidden === false) return false;
   if (updateDismissed(res.latest)) return false;
+  const modalRoot = document.getElementById("modal-root");
+  if (modalRoot?.hidden === false) {
+    // Another modal (restore-session, download confirm, ...) is up:
+    // queue the update popup behind it instead of dropping it for
+    // the whole launch.
+    pendingUpdateRes = res;
+    if (!pendingUpdateObserver && typeof MutationObserver !== "undefined") {
+      pendingUpdateObserver = new MutationObserver(() => {
+        if (!pendingUpdateRes || modalRoot.hidden !== true) return;
+        const queued = pendingUpdateRes;
+        pendingUpdateRes = null;
+        maybeShowUpdateDialog(queued);
+      });
+      pendingUpdateObserver.observe(modalRoot, { attributes: true, attributeFilter: ["hidden"] });
+    }
+    return true;
+  }
   showUpdateDialog(res);
   return true;
 }
 
+/** Cached result worth showing when the fresh launch check fails:
+ *  only a known update for this exact build. A fresh "up to date"
+ *  always wins over the cache, and a cache from another build
+ *  (before an install-over) never shows. */
+export function cachedUpdateFallback(res, cache, current) {
+  if (res && !res.error) return null;
+  const cached = cache?.result;
+  if (!cached?.update_available || cached.error) return null;
+  if (!current || cached.current !== current) return null;
+  return cached;
+}
+
 let updateAutoChecked = false;
-/** One background check per launch, 4 s in, cache/backoff aware.
- *  Silent when up to date or when the check fails. */
+/** One background check per launch, 2.5 s in, always fresh: neither
+ *  a cached "up to date" nor a failure backoff may suppress it, or
+ *  a release published after the last check never pops up on open.
+ *  The backend check is redirect-first (no API quota when up to
+ *  date); the cache only backs the popup up if this check fails.
+ *  Silent when up to date. */
 export function autoCheckForUpdates() {
   if (updateAutoChecked || typeof window === "undefined") return;
   updateAutoChecked = true;
   setTimeout(async () => {
     const cache = readUpdateCache();
-    const now = Date.now();
-    if (cache?.result && now - (cache.at || 0) < UPDATE_CACHE_TTL_MS) {
-      const current = await currentAppVersion();
-      if (current && cache.result.current === current) {
-        maybeShowUpdateDialog(cache.result);
-        return;
-      }
-    }
-    if (cache?.nextAutoAt && now < cache.nextAutoAt) return;
-    maybeShowUpdateDialog(await runUpdateCheck());
-  }, 4000);
+    const res = await runUpdateCheck();
+    if (maybeShowUpdateDialog(res)) return;
+    const fallback = cachedUpdateFallback(res, cache, await currentAppVersion());
+    if (fallback) maybeShowUpdateDialog(fallback);
+  }, 2500);
 }
 
 /** Settings -> About manual check: always fresh, truthful errors. */

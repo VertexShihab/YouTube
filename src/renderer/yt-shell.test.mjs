@@ -160,6 +160,36 @@ test("updater: version compare, GitHub release parse, error kinds", () => {
   assert.ok(shell.errorState({ offline: true }).includes("#/downloads"));
 });
 
+test("updater launch: fresh check every open, cache only backs up a failed check", async () => {
+  const cache = {
+    at: Date.now(),
+    nextAutoAt: Date.now() + 12 * 3600_000,
+    result: { current: "1.3.12", latest: "1.3.13", update_available: true },
+  };
+  // Fresh check failed (offline / rate-limited): cached update shows.
+  assert.equal(
+    shell.cachedUpdateFallback({ error: "x", error_kind: "rate_limited" }, cache, "1.3.12").latest,
+    "1.3.13"
+  );
+  assert.equal(shell.cachedUpdateFallback(null, cache, "1.3.12").latest, "1.3.13");
+  // Fresh "up to date" wins over a stale cached update.
+  assert.equal(shell.cachedUpdateFallback({ update_available: false }, cache, "1.3.12"), null);
+  // Cache from another build (install-over) never shows.
+  assert.equal(shell.cachedUpdateFallback({ error: "x" }, cache, "1.3.13"), null);
+  // Cached "up to date" is never a popup.
+  assert.equal(
+    shell.cachedUpdateFallback({ error: "x" }, { result: { current: "1.3.12", update_available: false } }, "1.3.12"),
+    null
+  );
+  // The launch check itself is not gated by cache age or backoff:
+  // a release published after the last check must pop up on open.
+  const src = readFileSync(new URL("./yt-shell.js", import.meta.url), "utf8");
+  const auto = src.slice(src.indexOf("export function autoCheckForUpdates"));
+  assert.ok(auto.includes("await runUpdateCheck()"), "launch always checks fresh");
+  assert.ok(!auto.slice(0, 600).includes("nextAutoAt"), "backoff does not suppress launch check");
+  assert.ok(!src.includes("UPDATE_CACHE_TTL"), "no 6h cache TTL gate");
+});
+
 test("fix4 prewarm: start stream is the highest dash_pair at/under 720p", () => {
   const streams = [
     { kind: "dash_pair", height: 1080, url: "u1080" },
