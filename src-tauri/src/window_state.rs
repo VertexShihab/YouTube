@@ -6,11 +6,13 @@
 //! that are actually connected at launch.
 //!
 //! Rules:
-//! - The saved rect is the *normal* (unmaximized) rect. Maximizing only
-//!   flips the flag, so unmaximizing after a restart returns to the size
-//!   the user had, not to a full-screen rect.
-//! - Fullscreen (F11) and minimized geometry are never saved; tao already
-//!   restores placement around F11 itself.
+//! - The saved rect is the *normal* (unmaximized) rect, and launch always
+//!   restores windowed: maximized/fullscreen is never restored (Shihab
+//!   2026-12-27: app opening fullscreen is a bug, not a feature).
+//! - Fullscreen (F11), maximized and minimized geometry are never saved.
+//!   A rect that still covers a whole monitor work area (saved during a
+//!   maximize/F11 transition, before the OS flag flipped) is treated as
+//!   poisoned on restore and shrunk back to a centered windowed rect.
 //! - On restore the rect is clamped to a visible monitor work area: a
 //!   window saved on a since-unplugged monitor is recentered on the first
 //!   monitor, an oversized one shrinks to fit, and the title bar always
@@ -73,6 +75,8 @@ pub struct MonitorRect {
 /// = primary). Pure, so the geometry rules are unit-tested without a GUI.
 pub fn clamp_to_monitors(state: WindowState, monitors: &[MonitorRect]) -> WindowState {
     let mut out = state;
+    // Launch is always windowed, whatever an older build saved.
+    out.maximized = false;
     out.width = out.width.max(MIN_WIDTH);
     out.height = out.height.max(MIN_HEIGHT);
     let Some(primary) = monitors.first() else {
@@ -89,6 +93,17 @@ pub fn clamp_to_monitors(state: WindowState, monitors: &[MonitorRect]) -> Window
         }
     };
     let best = monitors.iter().max_by(|a, b| overlap(a).total_cmp(&overlap(b))).unwrap_or(primary);
+    // Poisoned rect: covers (nearly) the whole work area — a maximized or
+    // F11-fullscreen rect captured mid-transition. Restoring it verbatim
+    // is what made the app open fullscreen; shrink to the config size
+    // (capped at 90% of the work area) and center it instead.
+    if out.width >= best.width * 0.98 && out.height >= best.height * 0.98 {
+        out.width = 1440.0_f64.min(best.width * 0.9).max(MIN_WIDTH.min(best.width));
+        out.height = 900.0_f64.min(best.height * 0.9).max(MIN_HEIGHT.min(best.height));
+        out.x = best.x + ((best.width - out.width) / 2.0).max(0.0);
+        out.y = best.y + ((best.height - out.height) / 2.0).max(0.0);
+        return out;
+    }
     // Not meaningfully visible anywhere (its monitor is gone, or only a
     // sliver shows): recenter on the primary monitor.
     let visible_w = (out.x + out.width).min(best.x + best.width) - out.x.max(best.x);
@@ -188,21 +203,14 @@ impl WindowStateTracker {
     }
 
     /// Folds the window's live geometry into `current`. Returns whether
-    /// anything worth saving changed. Fullscreen/minimized geometry is
-    /// ignored; a maximized window only flips the flag, keeping the last
-    /// normal rect.
+    /// anything worth saving changed. Fullscreen/maximized/minimized
+    /// geometry is ignored entirely, keeping the last normal rect, so a
+    /// restart always lands windowed at that rect.
     fn capture(&self, geo: Geometry) -> bool {
-        if geo.fullscreen || geo.minimized {
+        if geo.fullscreen || geo.maximized || geo.minimized {
             return false;
         }
         let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
-        if geo.maximized {
-            if current.maximized {
-                return false;
-            }
-            current.maximized = true;
-            return true;
-        }
         let (Some((pos_x, pos_y)), Some((size_w, size_h)), scale) = (geo.position, geo.size, geo.scale) else {
             return false;
         };
@@ -257,12 +265,16 @@ pub fn restore(app: &AppHandle, app_data: &Path) -> WindowStateTracker {
         })
         .collect();
     let state = clamp_to_monitors(saved, &monitors);
-    // Normal rect first, then maximize over it: unmaximizing returns to
-    // the saved rect.
+    // Always windowed at the saved normal rect — never maximized or
+    // fullscreen on launch.
+    let _ = window.set_fullscreen(false);
+    let _ = window.unmaximize();
     let _ = window.set_size(tauri::LogicalSize::new(state.width, state.height));
     let _ = window.set_position(tauri::LogicalPosition::new(state.x, state.y));
-    if state.maximized {
-        let _ = window.maximize();
+    // Heal a poisoned/maximized file now, so the next launch reads the
+    // windowed rect even if this session never resizes or moves.
+    if state != saved {
+        write_state(&path, &state);
     }
     WindowStateTracker::new(path, state)
 }
@@ -318,8 +330,10 @@ mod tests {
     #[test]
     fn oversized_and_below_minimum_sizes_are_clamped() {
         let monitors = [monitor(0.0, 0.0, 1366.0, 728.0)];
+        // Oversized beyond the whole work area reads as a poisoned
+        // fullscreen rect: windowed at 90% of the work area, centered.
         let out = clamp_to_monitors(state(0.0, 0.0, 2560.0, 1440.0), &monitors);
-        assert_eq!((out.width, out.height), (1366.0, 728.0));
+        assert_eq!((out.width, out.height), (1366.0 * 0.9, 728.0 * 0.9));
         let out = clamp_to_monitors(state(10.0, 10.0, 400.0, 300.0), &monitors);
         assert_eq!((out.width, out.height), (MIN_WIDTH, MIN_HEIGHT));
     }
@@ -340,13 +354,50 @@ mod tests {
     }
 
     #[test]
-    fn no_monitors_and_maximized_flag_pass_through() {
+    fn maximized_flag_is_never_restored() {
         let mut saved = state(2100.0, 100.0, 1440.0, 900.0);
         saved.maximized = true;
         let out = clamp_to_monitors(saved, &[]);
-        assert_eq!(out, saved);
+        assert!(!out.maximized);
+        assert_eq!((out.x, out.width), (2100.0, 1440.0));
         let monitors = [monitor(0.0, 0.0, 1920.0, 1040.0)];
-        assert!(clamp_to_monitors(saved, &monitors).maximized);
+        assert!(!clamp_to_monitors(saved, &monitors).maximized);
+    }
+
+    #[test]
+    fn fullscreen_sized_rect_restores_windowed_and_centered() {
+        // F11 rect (full 1920x1080 screen) saved mid-transition, and a
+        // maximized rect (full work area): both must come back windowed.
+        let monitors = [monitor(0.0, 0.0, 1920.0, 1040.0)];
+        for saved in [state(0.0, 0.0, 1920.0, 1080.0), state(0.0, 0.0, 1920.0, 1040.0)] {
+            let out = clamp_to_monitors(saved, &monitors);
+            assert_eq!((out.width, out.height), (1440.0, 900.0));
+            assert_eq!((out.x, out.y), (240.0, 70.0));
+            assert!(!out.maximized);
+        }
+        // Small monitor: 90% cap keeps margins on every side.
+        let monitors = [monitor(0.0, 0.0, 1366.0, 728.0)];
+        let out = clamp_to_monitors(state(0.0, 0.0, 1366.0, 768.0), &monitors);
+        assert!(out.width < 1366.0 && out.height < 728.0);
+        assert!(out.x > 0.0 && out.y > 0.0);
+    }
+
+    #[test]
+    fn maximized_and_fullscreen_geometry_is_never_captured() {
+        let tracker = WindowStateTracker::new(PathBuf::from("unused.json"), state(100.0, 50.0, 1440.0, 900.0));
+        for (fullscreen, maximized) in [(true, false), (false, true)] {
+            let geo = Geometry {
+                fullscreen,
+                minimized: false,
+                maximized,
+                position: Some((0, 0)),
+                size: Some((1920, 1080)),
+                scale: 1.0,
+            };
+            assert!(!tracker.capture(geo));
+        }
+        let current = *tracker.current.lock().unwrap();
+        assert_eq!(current, state(100.0, 50.0, 1440.0, 900.0));
     }
 
     #[test]
