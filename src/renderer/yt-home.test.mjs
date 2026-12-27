@@ -276,21 +276,14 @@ test("resolveHeroThumb prefers widest natural over rung order", async () => {
   assert.equal(tie.url, "backend");
 });
 
-test("heroThumbCrop frames 16:9, letterboxed 4:3 and portrait apart", () => {
-  const y = (c) => Number(c.backgroundPosition.match(/(\d+)%$/)[1]);
-  const wide = home.heroThumbCrop(1280, 720);
-  assert.equal(wide.backgroundSize, "cover"); // never stretched
-  assert.equal(wide.letterboxed, false);
-  assert.ok(y(wide) >= 20 && y(wide) <= 26, `16:9 near AniFam 25%, got ${wide.backgroundPosition}`);
-  const sd = home.heroThumbCrop(640, 480);
-  assert.equal(sd.letterboxed, true);
-  assert.ok(y(sd) > y(wide) + 5, `letterboxed slice sits lower, got ${sd.backgroundPosition}`);
-  assert.equal(home.heroThumbCrop(480, 360).letterboxed, true);
-  assert.ok(y(home.heroThumbCrop(405, 720)) < y(wide), "portrait focal line is higher");
-  assert.equal(home.heroThumbCrop(0, 0).backgroundPosition, "50% 25%");
-  // Narrow hero (little vertical crop): position stays in range.
-  const narrow = home.heroThumbCrop(1280, 720, 2.0);
-  assert.ok(y(narrow) >= 12 && y(narrow) <= 45);
+test("heroThumbCrop fits whole thumbnail, never crops", () => {
+  for (const [w, h] of [[1280, 720], [640, 480], [405, 720], [0, 0]]) {
+    const c = home.heroThumbCrop(w, h);
+    assert.equal(c.backgroundSize, "contain");
+    assert.equal(c.backgroundPosition, "100% 50%");
+  }
+  assert.equal(home.heroThumbCrop(640, 480).letterboxed, true);
+  assert.equal(home.heroThumbCrop(1280, 720).letterboxed, false);
 });
 
 test("renderVideoCard uses real channel avatar and resume progress", () => {
@@ -1043,15 +1036,15 @@ test("fix4 continue disk: epoch-stamped round trip", () => {
 
 test("fix4 hero: first backdrop paints inline with the title", () => {
   const html = home.renderHero([video]);
-  assert.ok(html.includes('class="hero-bg on" style="background-image:url(&quot;https://i/2.jpg&quot;);background-size:cover;background-position:50% 22%"'));
+  assert.ok(html.includes('class="hero-bg on" style="--hero-img:url(&quot;https://i/2.jpg&quot;)"><span class="hero-art"></span>'));
   // Bottom shade + title text-shadow ride inline (hero CSS files
   // are owned elsewhere); shade must not eat clicks.
   assert.ok(html.includes('class="hero-shade"'));
   assert.ok(html.includes("pointer-events:none"));
   assert.ok(html.includes("text-shadow:0 1px 14px"));
-  // A letterboxed quick thumb is framed lower than a 16:9 one.
+  // Letterboxed thumbs fit whole too, no crop framing.
   const sd = home.renderHero([{ ...video, thumbnails: [{ url: "https://i/sd.jpg", width: 640, height: 480 }] }]);
-  assert.ok(sd.includes("background-position:50% 33%"));
+  assert.ok(sd.includes("--hero-img:url(&quot;https://i/sd.jpg&quot;)"));
 });
 
 test("first-load skeleton: final geometry sections, continue only when reserved", () => {

@@ -716,10 +716,9 @@ export function renderHero(slides) {
   // Crop position comes from the declared size (heroThumbCrop), so
   // a 4:3 letterboxed thumb is not framed like a 16:9 one.
   const quick = heroQuickThumb(first);
-  const crop = heroThumbCrop(quick?.width, quick?.height);
   return (
     `<section class="hero" id="yt-hero" aria-label="Featured">` +
-    `<div class="hero-bg on"${quick ? ` style="background-image:url(&quot;${escapeHtml(quick.url)}&quot;);background-size:cover;background-position:${crop.backgroundPosition}"` : ""}></div><div class="hero-bg"></div>` +
+    `<div class="hero-bg on"${quick ? ` style="--hero-img:url(&quot;${escapeHtml(quick.url)}&quot;)"` : ""}><span class="hero-art"></span></div><div class="hero-bg"><span class="hero-art"></span></div>` +
     // Readability shade (inline: hero CSS lives in styles.css /
     // yt.css, owned elsewhere). The stylesheet ::after already
     // darkens from the left; this adds the bottom band the title,
@@ -820,40 +819,20 @@ export function heroThumbCandidates(video) {
 }
 
 /**
- * Focal crop for a backdrop of the given natural size in the hero
- * box. background-size:cover never stretches; it scales to the
- * hero width and crops vertically, so position-y decides which
- * slice shows. AniFam frames its (16:9) banners at center 25%.
- * A 4:3 sd/hq thumb carries the 16:9 picture letterboxed between
- * black bars, so the same picture slice sits lower in the file
- * and needs a larger position-y or the top bar and a cut title
- * band show. Solved directly: place the picture's focal line
- * (32% down the picture, faces/title text territory; 22% for
- * portrait) at 42% of the hero height. heroAspect is the hero
- * box width/height (~3.6 at desktop, ~2 in a narrow window).
- * Blur-fill was rejected: the two stacked layers are the
- * crossfade pair and a background layer cannot be blurred alone,
- * so cover-crop is the honest fill at every rung. Pure.
+ * Featured art framing: Fit, never Crop. The whole thumbnail is
+ * visible (background-size:contain, right-aligned so the title
+ * keeps the left side); styles.css paints the same image blurred
+ * and darkened behind it, so the empty hero width is filled with
+ * the thumbnail's own colours instead of a zoomed crop. Pure.
  */
-export function heroThumbCrop(width, height, heroAspect = 3.6) {
+export function heroThumbCrop(width, height) {
   const w = Number(width) || 0;
   const h = Number(height) || 0;
-  if (!w || !h) return { backgroundSize: "cover", backgroundPosition: "50% 25%", letterboxed: false };
-  const aspect = w / h;
-  const letterboxed = aspect > 1.2 && aspect < 1.45;
-  let focal = aspect < 1 ? 0.22 : 0.32;
-  if (letterboxed) {
-    const pictureFrac = Math.min(1, (w * 9) / 16 / h); // 16:9 picture inside the 4:3 file
-    focal = (1 - pictureFrac) / 2 + 0.32 * pictureFrac;
-  }
-  const r = heroAspect / aspect; // scaled image height / hero height under cover
-  // r near or below 1: almost no vertical crop, position barely
-  // matters and the solve is unstable — keep AniFam's 25%.
-  const y = r <= 1.08 ? 0.25 : Math.min(0.45, Math.max(0.12, (0.42 - focal * r) / (1 - r)));
+  const aspect = w && h ? w / h : 16 / 9;
   return {
-    backgroundSize: "cover",
-    backgroundPosition: `50% ${Math.round(y * 100)}%`,
-    letterboxed,
+    backgroundSize: "contain",
+    backgroundPosition: "100% 50%",
+    letterboxed: aspect > 1.2 && aspect < 1.45,
   };
 }
 
@@ -2936,11 +2915,7 @@ function wireHero(root, slides, deps) {
     if (!thumb?.url || disposed) return;
     const back = bgs[1 - front];
     if (!back) return;
-    const aspect = hero.clientHeight > 0 ? hero.clientWidth / hero.clientHeight : 3.6;
-    const crop = heroThumbCrop(thumb.width, thumb.height, aspect);
-    back.style.backgroundImage = `url("${thumb.url.replace(/"/g, "%22")}")`;
-    back.style.backgroundSize = crop.backgroundSize;
-    back.style.backgroundPosition = crop.backgroundPosition;
+    back.style.setProperty("--hero-img", `url("${thumb.url.replace(/"/g, "%22")}")`);
     back.classList.add("on");
     bgs[front]?.classList.remove("on");
     front = 1 - front;

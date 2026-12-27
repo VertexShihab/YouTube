@@ -450,14 +450,29 @@ button, input, select { font: inherit; color: inherit; }
 /* Two of these stack: the incoming slide fades up over the one on its way out,
    so the hero never drops to black between banners. */
 .hero-bg {
-  position: absolute; inset: 0;
-  background-size: cover; background-position: center 25%;
+  position: absolute; inset: 0; overflow: hidden;
   opacity: 0; transition: opacity var(--slow) var(--ease);
+}
+/* Fit: whole thumbnail visible, right side; no zoom crop. */
+.hero-art {
+  position: absolute; inset: 0;
+  background-image: var(--hero-img, none);
+  background-size: contain; background-position: 100% 50%;
+  background-repeat: no-repeat;
+}
+/* Same thumbnail blurred/darkened fills the hero behind the
+   fitted art, so Fit never leaves empty bands. */
+.hero-bg::before {
+  content: ""; position: absolute; inset: -48px;
+  background-image: var(--hero-img, none);
+  background-size: cover; background-position: center;
+  filter: blur(36px) brightness(0.62) saturate(1.25);
+  transform: scale(1.08);
 }
 .hero-bg.on { opacity: 1; }
 .hero-bg::after {
   content: ""; position: absolute; inset: 0;
-  background: linear-gradient(90deg, rgba(12, 10, 14, 0.96) 0%, rgba(12, 10, 14, 0.75) 45%, rgba(12, 10, 14, 0.15) 100%),
+  background: linear-gradient(90deg, rgba(12, 10, 14, 0.94) 0%, rgba(12, 10, 14, 0.72) 34%, rgba(12, 10, 14, 0.08) 58%, transparent 72%),
     linear-gradient(0deg, var(--bg) 2%, transparent 55%);
 }
 /* Shares the page inset with every shelf below it, so the title and the first
@@ -1365,8 +1380,16 @@ button, input, select { font: inherit; color: inherit; }
    on. Its state is the glyph itself (CC_SVG in player.js, copied from
    Himitsu Android): on = filled white rect with a dark glyph, off =
    white outline. This rule only keeps the shared .pbtn.on accent off
-   it. (PiP/Cast keep the accent .pbtn.on above.) */
-#p-subs.on { color: #fff; }
+   it. (PiP/Cast keep the accent .pbtn.on above.)
+   Cinema reads the same way: on = filled white screen (CINEMA_SVG)
+   plus a small white dot under the button, never an accent colour. */
+#p-subs.on, #p-cinema.on { color: #fff; }
+#p-cinema { position: relative; }
+#p-cinema.on::after {
+  content: ""; position: absolute; left: 50%; bottom: 2px;
+  width: 4px; height: 4px; border-radius: 50%;
+  background: #fff; transform: translateX(-50%);
+}
 /* Round 34: the play/pause control is fully transparent like the rest
    of the row and the top-right cluster — no disc, no ring, no glass.
    The glyph carries the bottom bar's drop-shadow (see .controls .pbtn
@@ -1953,7 +1976,7 @@ body.reduce-motion .hero-in.leaving { animation: none; opacity: 0; }
 }
 .p-load-art {
   position: relative; flex: none; overflow: hidden;
-  width: clamp(88px, 19vh, 152px); aspect-ratio: 2 / 3;
+  width: clamp(200px, 34vw, 340px); aspect-ratio: 16 / 9;
   border-radius: var(--r); border: 1px solid var(--line-2);
   background: var(--raised);
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), 0 4px 14px rgba(0, 0, 0, 0.45);
@@ -2003,7 +2026,7 @@ body.reduce-motion .hero-in.leaving { animation: none; opacity: 0; }
 #player-root.mini .p-load-card { display: none; }
 /* Short windows: tighten the stack before it can crowd the chrome. */
 @media (max-height: 560px) {
-  .p-load-art { width: clamp(72px, 17vh, 104px); }
+  .p-load-art { width: clamp(160px, 32vw, 240px); }
   .p-load-title { margin-top: 12px; font-size: 21px; }
   .p-load-status { margin-top: 12px; }
 }

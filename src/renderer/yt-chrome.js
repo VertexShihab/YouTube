@@ -262,7 +262,13 @@ const svg = (size, body) =>
 const ASPECT_SVG = (s) => svg(s, `<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8.5 15.5 15.5 8.5"/><path d="M11 8.5h4.5V13"/><path d="M13 15.5H8.5V11"/>`);
 const MINI_SVG = (s) => svg(s, `<rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="8" height="5" rx="1" fill="currentColor" stroke="none"/>`);
 const PIP_SVG = (s) => svg(s, `<path d="M14 4h6v6"/><path d="M20 4l-7 7"/><path d="M19 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5"/><rect x="11" y="14" width="6" height="4" rx="1" fill="currentColor" stroke="none"/>`);
-const CINEMA_SVG = (s) => svg(s, `<rect x="2" y="6" width="20" height="12" rx="2"/>`);
+/* Cinema state reads like CC: off = white outline, on = filled
+   white screen with a dark centre dot. No accent colour either
+   way; the small dot under the button is CSS (#p-cinema.on). */
+const CINEMA_SVG = (s, on) =>
+  `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" aria-hidden="true">` +
+  `<rect x="2" y="6" width="20" height="12" rx="2" fill="${on ? "#fff" : "none"}" stroke="#fff" stroke-width="1.75"/>` +
+  (on ? `<circle cx="12" cy="12" r="1.8" fill="#111"/>` : "") + `</svg>`;
 const UPNEXT_SVG = (s) => svg(s, `<path d="M11 6h10M11 12h10M11 18h10"/><path d="M4 4.5v5l4.5-2.5z" fill="currentColor" stroke="none"/><path d="M4 13.5v5l4.5-2.5z" fill="currentColor" stroke="none"/>`);
 const CC_SVG = (on) =>
   `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">` +
@@ -409,7 +415,7 @@ function build() {
   // Cinema (YouTube theatre): wide player, Up next below it. Icon
   // only, same round button as the rest of the bar; the tooltip
   // names the view it switches to (Cinema / Default view, T).
-  p.cinemaBtn = el("button", { id: "p-cinema", class: "pbtn", type: "button", "aria-label": "Cinema mode", "aria-pressed": "false", html: CINEMA_SVG(18), onclick: () => toggleCinema() });
+  p.cinemaBtn = el("button", { id: "p-cinema", class: "pbtn", type: "button", "aria-label": "Cinema mode", "aria-pressed": "false", html: CINEMA_SVG(18, false), onclick: () => toggleCinema() });
   $("p-full").before(p.cinemaBtn, p.miniBtn, p.pipBtn);
   paintCinema();
 
@@ -863,6 +869,7 @@ function paintCinema() {
     p.cinemaBtn.setAttribute("aria-label", p.cinema ? "Default view" : "Cinema mode");
     p.cinemaBtn.setAttribute("aria-pressed", String(!!p.cinema));
     p.cinemaBtn.classList.toggle("on", !!p.cinema);
+    p.cinemaBtn.innerHTML = CINEMA_SVG(18, !!p.cinema);
   }
 }
 function toggleCinema() {
@@ -1059,20 +1066,11 @@ function spinnerHide() {
   loadStageHide();
 }
 function loadStageShow(stage) {
-  // One loading stage only: the watch shell already paints
-  // poster + spinner, so initial/buffering shows just the
-  // centred spinner over that poster. The title card is only
-  // for recovery/error messages — showing it on every open was
-  // the second "LOADING VIDEO" stage in the v1.3.1 video.
-  if (!stage || /^(Loading video|Buffering)/.test(stage)) {
-    P.loadEl.hidden = true;
-    P.root.classList.remove("loading-stage");
-    if (P.spinner.parentElement === P.loadStatus) {
-      if (P._spinnerHome) P._spinnerHome.before(P.spinner);
-      else P.shell.append(P.spinner);
-    }
-    return;
-  }
+  // AniFam loading card on every open/buffer: blurred poster
+  // backdrop + sharp thumbnail card + title/channel + spinner
+  // stage. Shown synchronously before attachPlayer is awaited
+  // and hidden on canplay/playing, so it adds no playback delay.
+  if (!stage) stage = "Loading video…";
   playbackErrorHide();
   const s = P.session;
   if (stage) P.loadStage.textContent = stage;
