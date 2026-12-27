@@ -136,7 +136,7 @@ export function createSwrCache({ maxEntries = 60, now = () => Date.now() } = {})
 // Failures are evicted, so the click retries for real.
 
 export const WATCH_CACHE_TTL_MS = 240000; // 4 minutes
-export const WATCH_CACHE_MAX = 12;
+export const WATCH_CACHE_MAX = 6; // RAM: each entry holds a full watch payload
 
 export function watchCacheKey(videoId, maxHeight, sponsorblock) {
   const sb = sponsorblock === undefined ? "d" : sponsorblock ? "1" : "0";
@@ -404,7 +404,7 @@ export function bumpCacheEpoch() {
 }
 
 /** Singletons shared by the bridge, router and home. */
-export const pageCache = createSwrCache({ maxEntries: 60 });
+export const pageCache = createSwrCache({ maxEntries: 24 }); // RAM: page payloads are shelf-sized JSON
 export const watchCache = createWatchCache();
 
 /* --------------------------- disk cache --------------------------- */

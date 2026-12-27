@@ -65,23 +65,26 @@ jobs:
         with:
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.17
-            - Home featured title, channel and buttons now
-              sit directly on the thumbnail, transparent
-              like AniFam. The frosted glass panel is gone.
-            - A left-to-bottom gradient scrim keeps the
-              title readable on bright thumbnails without
-              covering the artwork with a box.
+            ## What's new in 1.3.18
+            - Lower memory use during playback. The hidden
+              picture-in-picture window no longer sits in RAM
+              for the whole session; it now warms up only
+              when you hover or focus the PiP button, so the
+              click path stays fast.
+            - Video buffering is trimmed: MSE keeps 18s ahead
+              and 12s behind instead of 30s each way, HLS
+              keeps 30s ahead / 20s behind with a 48MB cap,
+              and the page/watch caches hold fewer entries.
 
             ## Honest notes
             - Sign-in uses YouTube's unofficial web API. It may
               break when YouTube changes it, and Google may ask
               you to sign in again.
             - Measured in a local harness with mocked data
-              (442 renderer tests). Still needs testing on
-              a real PC: featured title readability on the
-              real feed, and whether the gradient is too
-              strong or too light.
+              (443 renderer tests). Still needs testing on
+              a real PC: Task Manager memory at 1080p,
+              PiP hover-to-click delay, long back-seeks,
+              and stall behaviour on a slow network.
             - The installers are unsigned, so Windows SmartScreen
               may warn on first run. Choose "More info" then
               "Run anyway" if you trust this build.

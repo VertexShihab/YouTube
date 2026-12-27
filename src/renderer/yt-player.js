@@ -367,12 +367,13 @@ export function shouldRamp({ explicit = false, ramped = false, paused = false, e
  *  fetch a level larger than the player on screen. */
 export const HLS_BUFFER_CONFIG = {
   enableWorker: true,
-  maxBufferLength: 60,
-  maxMaxBufferLength: 120,
-  // The 60MB default size cap cuts the 60s length target short at
-  // high bitrates; 96MB lets the length target actually be reached.
-  maxBufferSize: 96 * 1000 * 1000,
-  backBufferLength: 60,
+  // RAM trim: 30s ahead / 20s back / 48MB cap (was 60/60/96MB).
+  // Live HLS still rides out network dips; the old policy held up
+  // to ~96MB of segments for no visible gain.
+  maxBufferLength: 30,
+  maxMaxBufferLength: 45,
+  maxBufferSize: 48 * 1000 * 1000,
+  backBufferLength: 20,
   startFragPrefetch: true,
   capLevelToPlayerSize: true,
 };

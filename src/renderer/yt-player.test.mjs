@@ -166,9 +166,11 @@ test("bufferedAheadAt reads pairs and TimeRanges shapes", () => {
   assert.equal(player.bufferedAheadAt(ranges, 5), 20);
 });
 
-test("HLS_BUFFER_CONFIG is the AniFam buffer policy", () => {
-  assert.equal(player.HLS_BUFFER_CONFIG.maxBufferLength, 60);
-  assert.equal(player.HLS_BUFFER_CONFIG.maxMaxBufferLength, 120);
+test("HLS_BUFFER_CONFIG is the RAM-trimmed buffer policy", () => {
+  assert.equal(player.HLS_BUFFER_CONFIG.maxBufferLength, 30);
+  assert.equal(player.HLS_BUFFER_CONFIG.maxMaxBufferLength, 45);
+  assert.equal(player.HLS_BUFFER_CONFIG.maxBufferSize, 48 * 1000 * 1000);
+  assert.equal(player.HLS_BUFFER_CONFIG.backBufferLength, 20);
   assert.equal(player.HLS_BUFFER_CONFIG.startFragPrefetch, true);
   assert.equal(player.HLS_BUFFER_CONFIG.capLevelToPlayerSize, true);
 });

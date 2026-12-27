@@ -37,9 +37,12 @@
 // exactly as they do to the media element.
 
 /** Seconds of video to keep buffered ahead of the playhead. */
-export const MSE_BUFFER_AHEAD_SECS = 30;
-/** Seconds of already-played video kept for instant back-seeks. */
-export const MSE_BACK_BUFFER_SECS = 30;
+export const MSE_BUFFER_AHEAD_SECS = 18;
+/** Seconds of already-played video kept for instant back-seeks.
+ *  RAM: ahead+back was 60s of decoded-source data (~38MB at a
+ *  5Mbps 1080p rendition, ~120MB at 16Mbps 2160p); 18+12 keeps
+ *  stall headroom and instant short back-seeks at half that. */
+export const MSE_BACK_BUFFER_SECS = 12;
 /**
  * How much old-quality buffer stays in front of the playhead at a
  * quality switch: the switch lands on the first segment boundary

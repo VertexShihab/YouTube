@@ -434,6 +434,16 @@ function build() {
   p.aspectBtn = el("button", { id: "p-aspect", class: "pbtn", type: "button", title: "Aspect ratio (A)", "aria-label": "Aspect ratio", html: ASPECT_SVG(18), onclick: () => cycleAspect(1) });
   p.miniBtn = el("button", { id: "p-mini", class: "pbtn", type: "button", title: "Mini player", "aria-label": "Mini player", html: MINI_SVG(18), onclick: () => enterMini() });
   p.pipBtn = el("button", { id: "p-pip", class: "pbtn", type: "button", title: "Picture-in-picture — always on top (I)", "aria-label": "Picture in picture", html: PIP_SVG(18), onclick: () => togglePip() });
+  // Intent prewarm: pointer/focus reaching the PiP button warms the
+  // hidden PiP window so the click reuses it; no hover, no second
+  // renderer held in RAM for the whole session.
+  const pipIntent = () => {
+    if (p._pipPrewarmed) return;
+    p._pipPrewarmed = true;
+    window.desktop?.pipPrewarm?.().catch(() => {});
+  };
+  p.pipBtn.addEventListener("pointerenter", pipIntent);
+  p.pipBtn.addEventListener("focus", pipIntent);
   // Cinema (YouTube theatre): wide player, Up next below it. Icon
   // only, same round button as the rest of the bar; the tooltip
   // names the view it switches to (Cinema / Default view, T).
@@ -2544,15 +2554,11 @@ export async function openSession(session, slot, opts = {}) {
   if (p.session && p.hasPlayed) { shellSwitching(true); switchPoster(session); }
   if (p.engine) { p.engine.stop(); p.engine = null; }
   p.session = session;
-  // Prewarm the hidden PiP window once per app run, off the critical
-  // path: first PiP click then reuses it instead of paying WebView2
-  // creation + module parse (the 2s+ PiP play delay).
-  if (!p._pipPrewarmed) {
-    p._pipPrewarmed = true;
-    const warm = () => window.desktop?.pipPrewarm?.().catch(() => {});
-    if (typeof requestIdleCallback === "function") requestIdleCallback(warm, { timeout: 4000 });
-    else setTimeout(warm, 1500);
-  }
+  // PiP prewarm is intent-only now (hover/focus on the PiP button,
+  // wired at chrome build): the hidden PiP window is a second
+  // WebView2 renderer held for the whole watch session, a large
+  // slice of the ~750MB seen at 1080p. Hovering the button still
+  // warms it before the click lands.
   p.hasPlayed = false;
   p.playbackFailed = false;
   p.captionIndex = pickCaptionIndex(session.subtitles || []);

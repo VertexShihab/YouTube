@@ -7,6 +7,11 @@ import assert from "node:assert/strict";
 
 const mse = await import("./yt-mse.js");
 
+test("MSE buffer budget is RAM-trimmed (18s ahead, 12s back)", () => {
+  assert.equal(mse.MSE_BUFFER_AHEAD_SECS, 18);
+  assert.equal(mse.MSE_BACK_BUFFER_SECS, 12);
+});
+
 const SEG_SECS = 5;
 const SEG_COUNT = 12; // 60s
 const SEG_BYTES = 1000;
@@ -254,7 +259,7 @@ test("planFetchIndex feeds playhead first, then buffer edge", () => {
   const { segments } = mse.parseSidx(buildSidx(), INIT_BYTES);
   assert.equal(mse.planFetchIndex(segments, [], 0), 0);
   assert.equal(mse.planFetchIndex(segments, [[0, 30]], 0), null); // target reached
-  assert.equal(mse.planFetchIndex(segments, [[0, 30]], 12), 6);
+  assert.equal(mse.planFetchIndex(segments, [[0, 30]], 20), 6); // 18s budget: edge 30 < 38
   assert.equal(mse.planFetchIndex(segments, [[0, 15]], 50), 10); // seek target
   assert.equal(mse.planFetchIndex(segments, [[0, 60]], 59), null);
   // Final segment tail missing inside the tolerance window: fetch
@@ -462,14 +467,14 @@ const bufferedEnd = (video) => {
 test("live-use: seamless switch keeps position, play state, buffer", async () => {
   const { engine, video, log, events } = makeEngine({ fetchDelayMs: 40 });
   await engine.start(R720.stream, { startAt: 0 });
-  await until(() => bufferedEnd(video) >= 30, "initial buffer");
+  await until(() => bufferedEnd(video) >= 20, "initial buffer");
   assert.equal(events.firstAppend, 1);
   assert.deepEqual(log.filter((e) => e[0] === "init"), [["init", 720]]);
 
-  // Play to 12s; buffer runs ahead to 45s of 720p.
+  // Play to 12s; buffer runs ahead to 30s of 720p (18s budget).
   video._time = 12;
   video.dispatch("timeupdate");
-  await until(() => bufferedEnd(video) >= 45, "buffer ahead");
+  await until(() => bufferedEnd(video) >= 30, "buffer ahead");
   const setsBefore = video.timeSets.length;
 
   // Switch to 1080p while playback continues (prefetch is slow).
@@ -502,7 +507,7 @@ test("live-use: seamless switch keeps position, play state, buffer", async () =>
   const segsAfter = log.slice(removeAt).filter((e) => e[0] === "seg");
   assert.ok(segsAfter.every((e) => e[1] === 1080));
   // Buffer is contiguous from 0 (old quality up to 15, new after).
-  await until(() => bufferedEnd(video) >= 45, "1080 buffer ahead");
+  await until(() => bufferedEnd(video) >= 30, "1080 buffer ahead");
   assert.equal(video.buffered.length, 1);
   assert.equal(video.buffered.start(0), 0);
   assert.equal(engine.stream.height, 1080);
@@ -512,12 +517,12 @@ test("live-use: seamless switch keeps position, play state, buffer", async () =>
 test("live-use: VP9 WebM switch is a segment switch, no src swap", async () => {
   const { engine, video, log, events } = makeEngine();
   await engine.start(V720.stream, { startAt: 0 });
-  await until(() => bufferedEnd(video) >= 30, "vp9 initial buffer");
+  await until(() => bufferedEnd(video) >= 20, "vp9 initial buffer");
   assert.deepEqual(log.filter((e) => e[0] === "init"), [["init", 720]]);
   assert.equal(engine.sb.mime, 'video/webm; codecs="vp9"');
   video._time = 12;
   video.dispatch("timeupdate");
-  await until(() => bufferedEnd(video) >= 45, "vp9 buffer ahead");
+  await until(() => bufferedEnd(video) >= 30, "vp9 buffer ahead");
   const setsBefore = video.timeSets.length;
   const srcBefore = video.src;
   assert.equal(await engine.switchTo(V480.stream), true);
@@ -528,7 +533,7 @@ test("live-use: VP9 WebM switch is a segment switch, no src swap", async () => {
   assert.equal(video.src, srcBefore);
   assert.equal(video.pauseCalls, 0);
   assert.deepEqual(events.switches, [[480, 15]]);
-  await until(() => bufferedEnd(video) >= 45, "480 vp9 buffer ahead");
+  await until(() => bufferedEnd(video) >= 30, "480 vp9 buffer ahead");
   assert.equal(video.buffered.length, 1);
   assert.equal(video.buffered.start(0), 0);
   assert.equal(engine.stream.height, 480);
@@ -554,10 +559,10 @@ test("live-use: seek into unbuffered fetches covering segment, ends clean", asyn
 test("live-use: failed changeType rolls back to old rendition", async () => {
   const { engine, video, log, events } = makeEngine();
   await engine.start(R720.stream, { startAt: 0 });
-  await until(() => bufferedEnd(video) >= 30, "initial buffer");
+  await until(() => bufferedEnd(video) >= 20, "initial buffer");
   video._time = 12;
   video.dispatch("timeupdate");
-  await until(() => bufferedEnd(video) >= 45, "buffer ahead");
+  await until(() => bufferedEnd(video) >= 30, "buffer ahead");
   engine.sb.failChangeType = true;
   assert.equal(await engine.switchTo(R480.stream), false);
   assert.equal(engine.stream.height, 720);
@@ -576,10 +581,10 @@ test("live-use: failed changeType rolls back to old rendition", async () => {
 test("live-use: cancelDesired keeps the locked rendition, no fallback signal", async () => {
   const { engine, video, events } = makeEngine({ fetchDelayMs: 60 });
   await engine.start(R720.stream, { startAt: 0 });
-  await until(() => bufferedEnd(video) >= 30, "initial buffer");
+  await until(() => bufferedEnd(video) >= 20, "initial buffer");
   video._time = 12;
   video.dispatch("timeupdate");
-  await until(() => bufferedEnd(video) >= 45, "buffer ahead");
+  await until(() => bufferedEnd(video) >= 30, "buffer ahead");
   // Auto switch to 1080 in flight; the user locks 720 (current).
   const switching = engine.switchTo(R1080.stream);
   engine.cancelDesired();
