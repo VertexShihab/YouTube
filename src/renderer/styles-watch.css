@@ -188,11 +188,11 @@
 #player-root.watch-page .player-bottom { padding: 12px 16px; }
 
 /* Loading card scales with the in-page player, not the window
-   (2026-12-21 report: poster/title/BUFFERING were fullscreen-sized
+   (2026-12-21 report: poster/spinner were fullscreen-sized
    in the watch-page slot and crowded the bottom bar). The player
    shell is a size container, so cqh/cqw here are the player's own
-   height/width; every part of the stack — poster, title, episode,
-   spinner + stage label, gaps — shrinks proportionally as the slot
+   height/width; every part of the stack — poster, spinner, gaps —
+   shrinks proportionally as the slot
    shrinks and caps at the original fullscreen sizes, so a large
    slot never grows it past what fullscreen shows. Fullscreen is
    excluded outright and keeps the original stack untouched; the
@@ -213,22 +213,9 @@
 #player-root.watch-page:not(:fullscreen) .p-load-art-fallback i {
   width: clamp(16px, 4cqh, 28px);
 }
-#player-root.watch-page:not(:fullscreen) .p-load-title {
-  margin-top: clamp(8px, 2.6cqh, 18px);
-  max-width: min(560px, 84cqw);
-  font-size: clamp(15px, 3.9cqh, 26px);
-}
-#player-root.watch-page:not(:fullscreen) .p-load-ep {
-  margin-top: clamp(3px, 0.9cqh, 6px);
-  max-width: min(560px, 84cqw);
-  font-size: clamp(11px, 2.3cqh, 15px);
-}
 #player-root.watch-page:not(:fullscreen) .p-load-status {
   margin-top: clamp(8px, 2.4cqh, 16px);
   gap: clamp(6px, 1.5cqh, 10px);
-}
-#player-root.watch-page:not(:fullscreen) .p-load-stage {
-  font-size: clamp(10px, 2cqh, 13px);
 }
 #player-root.watch-page:not(:fullscreen).loading-stage .player-spinner {
   width: clamp(14px, 3.1cqh, 20px);
@@ -251,6 +238,9 @@
 #player-root .controls #p-mini,
 #player-root .controls #p-pip,
 #player-root .controls #p-full { order: 3; }
+/* Cinema is a windowed layout choice; in fullscreen it does
+   nothing, so the button leaves the bar and returns on exit. */
+#player-root:fullscreen .controls #p-cinema { display: none; }
 
 /* ------------------------------ head ------------------------------ */
 
@@ -759,12 +749,15 @@ body.reduce-motion .wp-rec-thumb img { transition: none; }
 .yt-queue-row.on { background: var(--ov-2); }
 
 /* ---------------- watch loading shell ----------------
-   Instant paint while yt_watch resolves: poster + spinner in the
-   player slot, known title/channel below, skeleton rows only in
-   the Up next column. The overlay sits above the slot (and above
-   the attaching player root) until the session opens, then it is
-   removed; on failure it becomes the error card. It never eats
-   clicks meant for the player chrome. */
+   Instant paint while yt_watch resolves: AniFam loading card in
+   the player slot (blurred poster backdrop + sharp thumbnail
+   card + spinner only, no caption below it), known title/channel below,
+   skeleton rows only in the Up next column. The overlay sits
+   above the slot (and above the attaching player root) until the
+   first frame presents, then crossfades out; on failure it
+   becomes the error card. It never eats clicks meant for the
+   player chrome. Card scales with the slot (cqw on the overlay),
+   capped at AniFam's fullscreen sizes. */
 .yt-watch-load {
   position: absolute;
   inset: 0;
@@ -773,19 +766,22 @@ body.reduce-motion .wp-rec-thumb img { transition: none; }
   overflow: hidden;
   background: #000;
   pointer-events: none;
+  container-type: inline-size;
 }
 .yt-watch-load-poster {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  inset: -40px;
+  width: calc(100% + 80px);
+  height: calc(100% + 80px);
   object-fit: cover;
   display: block;
+  filter: blur(28px) brightness(0.55) saturate(1.2);
+  transform: scale(1.08);
 }
 .yt-watch-load-shade {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(0,0,0,.18), rgba(0,0,0,.46));
+  background: radial-gradient(ellipse at center, transparent 30%, rgba(0,0,0,0.72) 100%);
 }
 .yt-watch-load-center {
   position: absolute;
@@ -794,20 +790,55 @@ body.reduce-motion .wp-rec-thumb img { transition: none; }
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 14px;
   padding: 24px;
   text-align: center;
+  animation: yt-watch-load-in 340ms var(--ease) both;
+}
+@keyframes yt-watch-load-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.yt-watch-load-art {
+  position: relative; flex: none; overflow: hidden;
+  width: min(clamp(150px, 23.6cqw, 320px), 38cqw); aspect-ratio: 16 / 9;
+  border-radius: var(--r); border: 1px solid var(--line-2);
+  background: var(--raised);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.yt-watch-load-art-fallback {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  background: linear-gradient(160deg, var(--raised), var(--card));
+}
+.yt-watch-load-art-initial {
+  font-size: clamp(20px, 3.7cqw, 44px); font-weight: 800; letter-spacing: -0.5px; line-height: 1;
+  color: rgba(255, 255, 255, 0.55);
+}
+.yt-watch-load-art-fallback i {
+  width: 28px; height: 3px; border-radius: var(--pill); background: rgba(255,255,255,0.55);
+}
+.yt-watch-load-art-img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; display: block;
+}
+.yt-watch-load-status {
+  margin-top: clamp(8px, 1.4cqw, 16px);
+  display: flex; align-items: center; justify-content: center; gap: 10px;
 }
 .yt-watch-spinner {
-  width: 52px;
-  height: 52px;
+  width: clamp(14px, 1.7cqw, 20px);
+  height: clamp(14px, 1.7cqw, 20px);
   flex: none;
   border-radius: 50%;
-  border: 4px solid rgba(255,255,255,0.28);
+  border: 3px solid rgba(255,255,255,0.28);
   border-top-color: #fff;
   animation: yt-watch-spin 0.9s linear infinite;
   filter: drop-shadow(0 2px 10px rgba(0,0,0,.55));
 }
+@media (prefers-reduced-motion: reduce) {
+  .yt-watch-load-center { animation: none; }
+}
+body.reduce-motion .yt-watch-load-center { animation: none; }
 @keyframes yt-watch-spin { to { transform: rotate(360deg); } }
 .yt-watch-stage {
   font-size: 13.5px;
@@ -816,7 +847,7 @@ body.reduce-motion .wp-rec-thumb img { transition: none; }
   text-shadow: 0 1px 8px rgba(0,0,0,.75);
 }
 .yt-watch-load-failed { pointer-events: auto; }
-.yt-watch-load-failed .yt-watch-load-poster { filter: brightness(0.55) saturate(0.85); }
+.yt-watch-load-failed .yt-watch-load-poster { filter: blur(28px) brightness(0.45) saturate(0.85); }
 .yt-watch-error-card {
   position: absolute;
   inset: 0;
@@ -875,7 +906,6 @@ body.reduce-motion .wp-rec-thumb img { transition: none; }
 .yt-upnext-sk-lines .sk-line:first-child { margin-top: 4px; }
 @media (max-width: 640px) {
   .yt-upnext-sk-thumb { width: 132px; height: 74px; }
-  .yt-watch-spinner { width: 40px; height: 40px; border-width: 3px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .yt-watch-spinner { animation-duration: 2.4s; }

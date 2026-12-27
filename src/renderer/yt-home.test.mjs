@@ -276,11 +276,11 @@ test("resolveHeroThumb prefers widest natural over rung order", async () => {
   assert.equal(tie.url, "backend");
 });
 
-test("heroThumbCrop fits whole thumbnail, never crops", () => {
+test("heroThumbCrop stretches whole thumbnail, never crops", () => {
   for (const [w, h] of [[1280, 720], [640, 480], [405, 720], [0, 0]]) {
     const c = home.heroThumbCrop(w, h);
-    assert.equal(c.backgroundSize, "contain");
-    assert.equal(c.backgroundPosition, "100% 50%");
+    assert.equal(c.backgroundSize, "100% 100%");
+    assert.equal(c.backgroundPosition, "center");
   }
   assert.equal(home.heroThumbCrop(640, 480).letterboxed, true);
   assert.equal(home.heroThumbCrop(1280, 720).letterboxed, false);

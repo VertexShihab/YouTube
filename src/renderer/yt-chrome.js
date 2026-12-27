@@ -55,6 +55,27 @@ export function countdownKeyAction(code) {
   if (code === "Space" || code === "KeyK") return "replay";
   return null;
 }
+/**
+ * The element sometimes never fires `ended` at the tail: MSE
+ * duration (approxDurationMs) runs a fraction past the last
+ * buffered frame, or the final segment's tail is missing, so the
+ * playhead parks in `waiting` (loading) a hair from the end and
+ * only a +10 seek to the duration shakes `ended` loose — the
+ * auto-next popup then never comes (Shihab). This is the honest
+ * end: within 0.3s of the duration while playing, or stalled at
+ * the buffered edge with under a second of timeline left.
+ */
+export function playbackEnded({ currentTime = 0, duration = 0, paused = false,
+  seeking = false, scrubbing = false, hasPlayed = false,
+  bufferedEnd = 0, waiting = false } = {}) {
+  const d = Number(duration) || 0;
+  const t = Number(currentTime) || 0;
+  if (!hasPlayed || paused || seeking || scrubbing || !(d > 0) || !Number.isFinite(d)) return false;
+  const remaining = d - t;
+  if (remaining <= 0.3) return true;
+  const edge = Number(bufferedEnd) || 0;
+  return !!waiting && edge > 0 && t >= edge - 0.15 && remaining <= 1 && d - edge <= 1;
+}
 export const ASPECTS = [
   ["fit", "Fit Screen", null],
   ["stretch", "Stretch", null],
@@ -373,6 +394,7 @@ function build() {
     captionsOn: prefs().captionsOn === true,
     captionIndex: -1, captionLang: prefs().captionLang || "",
     countdown: null, scrubbing: false, hasPlayed: false,
+    _forcedEnded: false, _endedHandled: false,
     _idle: null, _lastWake: 0, _overChrome: false, _toastTimer: null,
     _spinnerTimer: null, _ambientTimer: null, _ambientRgb: null, _ambientTainted: false,
     _previewVideo: null, _previewAt: 0,
@@ -440,13 +462,11 @@ function build() {
     el("div", { class: "p-load-art-fallback" }, p.loadArtInitial, el("i", {})), p.loadArtImg);
   p.loadArtImg.addEventListener("load", () => p.loadArt.classList.add("has-art"));
   p.loadArtImg.addEventListener("error", () => p.loadArt.classList.remove("has-art"));
-  p.loadTitle = el("div", { class: "p-load-title" });
-  p.loadEp = el("div", { class: "p-load-ep" });
   p.loadStage = el("div", { class: "p-load-stage", role: "status" }, "Loading video…");
   p.loadStatus = el("div", { class: "p-load-status" }, p.loadStage);
   p.loadBackBtn = el("button", { id: "p-load-back", class: "p-back p-load-back", type: "button", title: "Back (Esc)", "aria-label": "Back", html: icon("chevronLeft", 18) });
   p.loadEl = el("div", { class: "p-loading", hidden: true }, p.loadPoster, p.loadBackBtn,
-    el("div", { class: "p-load-card" }, p.loadArt, p.loadTitle, p.loadEp, p.loadStatus));
+    el("div", { class: "p-load-card" }, p.loadArt, p.loadStatus));
   p.ambientEl.after(p.loadEl);
 
   p.nextTitleEl = el("div", { class: "p-next-title" });
@@ -615,18 +635,18 @@ function wireChrome() {
     savePrefs({ volume: v.volume, muted: v.muted });
   });
 
-  v.addEventListener("play", () => { claimAudio("watch"); if (p.countdown) dismissCountdown(); paintPlay(); wake(); ambientSync(); });
+  v.addEventListener("play", () => { claimAudio("watch"); if (p.countdown) dismissCountdown(); if ((v.currentTime || 0) < (v.duration || Infinity) - 2) { p._forcedEnded = false; p._endedHandled = false; } paintPlay(); wake(); ambientSync(); });
   window.addEventListener(AUDIO_OWNER_EVENT, (e) => {
     if (e.detail?.owner && e.detail.owner !== "watch") pauseSessionAudio();
   });
   v.addEventListener("pause", () => { paintPlay(); wake(true); ambientSync(); });
-  v.addEventListener("waiting", () => spinnerArm());
+  v.addEventListener("waiting", () => { if (!checkPlaybackEnd(true)) spinnerArm(); });
   v.addEventListener("playing", () => { p.hasPlayed = true; p.playbackFailed = false; spinnerHide(); shellSwitching(false); });
   v.addEventListener("canplay", () => { p.hasPlayed = true; spinnerHide(); shellSwitching(false); clearSwitchPoster(); });
   v.addEventListener("loadedmetadata", () => { $("p-dur").textContent = formatDuration(v.duration); paintMarks(); paintTime(); });
-  v.addEventListener("timeupdate", () => { paintTime(); updateSkipPill(); renderCues(); });
+  v.addEventListener("timeupdate", () => { paintTime(); updateSkipPill(); renderCues(); checkPlaybackEnd(false); });
   v.addEventListener("progress", () => paintBuffer());
-  v.addEventListener("seeked", () => { paintTime(); paintPlay(); renderCues(); });
+  v.addEventListener("seeked", () => { if ((v.currentTime || 0) < (v.duration || Infinity) - 2) { p._forcedEnded = false; p._endedHandled = false; } paintTime(); paintPlay(); renderCues(); });
   v.addEventListener("ratechange", () => { p.speed = v.playbackRate; });
   v.addEventListener("ended", () => onEnded());
   v.addEventListener("volumechange", () => paintMute());
@@ -643,7 +663,7 @@ function wireChrome() {
     clickTimer = setTimeout(() => {
       const action = pictureClickAction({
         mini: p.mini,
-        ended: v.ended,
+        ended: v.ended || p._forcedEnded,
         chromeHidden: root.classList.contains("idle") || root.classList.contains("chrome-hidden"),
       });
       if (action === "replay") replay();
@@ -791,7 +811,7 @@ function isField(t) {
 
 function togglePlay() {
   const v = P.video;
-  if (v.ended) { replay(); return; }
+  if (v.ended || P._forcedEnded) { replay(); return; }
   if (v.paused) v.play().catch(() => {});
   else v.pause();
 }
@@ -804,6 +824,8 @@ function replay() {
   const p = P;
   if (!p?.video) return;
   if (p.countdown) cancelAutoNext();
+  p._forcedEnded = false;
+  p._endedHandled = false;
   seekTo(0);
   paintPlay();
   wake(true);
@@ -873,6 +895,9 @@ function paintCinema() {
   }
 }
 function toggleCinema() {
+  // Fullscreen hides the button; T must not flip the saved
+  // windowed layout behind it either.
+  if (document.fullscreenElement) return;
   P.cinema = !P.cinema;
   savePrefs({ cinema: P.cinema });
   paintCinema();
@@ -880,14 +905,15 @@ function toggleCinema() {
   toast(P.cinema ? "Cinema mode" : "Default view", 1200);
 }
 function paintPlay() {
-  const paused = P.video.paused || P.video.ended;
+  const ended = P.video.ended || P._forcedEnded;
+  const paused = P.video.paused || ended;
   $("p-play").innerHTML = icon(paused ? "play" : "pause", 17);
   P.miniPlayBtn.innerHTML = icon(paused ? "play" : "pause", 17);
   P.root.classList.toggle("playing", !paused);
   // Ended overlay follows the element, not a flag: play, replay and
   // seek-away all clear `ended`, so the button can never stick.
-  P.root.classList.toggle("ended", !!P.video.ended);
-  if (P.replayBtn) P.replayBtn.hidden = !P.video.ended || P.mini;
+  P.root.classList.toggle("ended", !!ended);
+  if (P.replayBtn) P.replayBtn.hidden = !ended || P.mini;
 }
 function paintMute() {
   const v = P.video;
@@ -1067,15 +1093,13 @@ function spinnerHide() {
 }
 function loadStageShow(stage) {
   // AniFam loading card on every open/buffer: blurred poster
-  // backdrop + sharp thumbnail card + title/channel + spinner
-  // stage. Shown synchronously before attachPlayer is awaited
+  // backdrop + sharp thumbnail card + spinner only, no caption
+  // text below it (Shihab). Shown synchronously before attachPlayer is awaited
   // and hidden on canplay/playing, so it adds no playback delay.
   if (!stage) stage = "Loading video…";
   playbackErrorHide();
   const s = P.session;
   if (stage) P.loadStage.textContent = stage;
-  P.loadTitle.textContent = s?.details?.title || "";
-  P.loadEp.textContent = s?.details?.channelName || "";
   const thumb = s?.thumb || "";
   P.loadPoster.style.backgroundImage = thumb ? `url("${thumb.replace(/"/g, "%22")}")` : "";
   const initial = (s?.details?.title || "").trim().match(/[\p{L}\p{N}]/u)?.[0];
@@ -1094,6 +1118,7 @@ function loadStageShow(stage) {
  *  fresh streams, instead of a black player and a toast. */
 function playbackErrorShow(message, retry) {
   loadStageShow(message || "Playback failed");
+  P.loadEl.classList.add("load-error");
   P.spinner.classList.remove("on");
   let btn = P.loadStatus.querySelector(".p-load-retry");
   if (!btn) {
@@ -1104,6 +1129,7 @@ function playbackErrorShow(message, retry) {
   btn.onclick = () => { btn.hidden = true; retry?.(); };
 }
 function playbackErrorHide() {
+  P.loadEl?.classList.remove("load-error");
   const btn = P.loadStatus?.querySelector(".p-load-retry");
   if (btn) btn.hidden = true;
 }
@@ -1717,9 +1743,36 @@ function stepQueue(dir) {
   dismissCountdown();
   navigateInSurface(next.id);
 }
+/** Tail watchdog: fires the ended path at once when the element
+ *  parks in loading a hair from the end instead of firing
+ *  `ended` (see playbackEnded). The countdown shows immediately;
+ *  a late native `ended` is swallowed by the handled flag. */
+function checkPlaybackEnd(waiting) {
+  const p = P;
+  if (!p?.session || p.countdown || p._endedHandled) return false;
+  const v = p.video;
+  let bufferedEnd = 0;
+  try {
+    for (let i = 0; i < (v.buffered?.length || 0); i++) {
+      if (v.currentTime >= v.buffered.start(i) - 0.25) bufferedEnd = Math.max(bufferedEnd, v.buffered.end(i));
+    }
+  } catch { /* buffered unreadable mid-teardown */ }
+  if (!playbackEnded({
+    currentTime: v.currentTime, duration: v.duration, paused: v.paused,
+    seeking: v.seeking, scrubbing: p.scrubbing, hasPlayed: p.hasPlayed,
+    bufferedEnd, waiting,
+  })) return false;
+  p._forcedEnded = true;
+  spinnerHide();
+  try { v.pause(); } catch { /* ignore */ }
+  onEnded();
+  return true;
+}
 function onEnded() {
   const s = P.session;
-  if (!s) return;
+  if (!s || P._endedHandled) return;
+  P._endedHandled = true;
+  spinnerHide();
   s.onEnded?.();
   paintPlay();
   wake(true);
@@ -2216,6 +2269,8 @@ export async function handoffSessionToPip(session, opts = {}) {
   if (p.engine) { p.engine.stop(); p.engine = null; }
   p.session = session;
   p.hasPlayed = false;
+  p._forcedEnded = false;
+  p._endedHandled = false;
   p.playbackFailed = false;
   p.captionIndex = pickCaptionIndex(session.subtitles || []);
   hideMiniChrome();
@@ -2604,6 +2659,8 @@ export function closeSession() {
   p._pipReturnRequested = false;
   p._autoPipFrom = null;
   p.mini = false; paintCueStyle();
+  p._forcedEnded = false;
+  p._endedHandled = false;
   p.root.classList.remove("mini", "idle", "chrome-hidden", "clean", "watch-page", "countdown");
   p.miniBar.hidden = true;
   p.miniUpNextEl.hidden = true;

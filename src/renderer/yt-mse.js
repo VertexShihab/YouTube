@@ -422,7 +422,14 @@ export function planFetchIndex(segments, ranges, currentTime, targetAhead = MSE_
   if (!containing) return segmentAtTime(segments, t);
   if (containing[1] - t >= targetAhead) return null;
   let idx = segments.findIndex((s) => s.endTime > containing[1] + 0.35);
-  if (idx < 0) return null;
+  if (idx < 0) {
+    // Buffered edge sits inside the final segment's tolerance
+    // window but its tail is still missing: fetch the final
+    // segment, or endOfStream never happens and the element
+    // parks in loading at the end instead of firing `ended`.
+    const last = segments[segments.length - 1];
+    return containing[1] < last.endTime - 0.05 ? segments.length - 1 : null;
+  }
   // Skip segments a later buffered range already covers whole.
   while (idx < segments.length) {
     const seg = segments[idx];
@@ -821,9 +828,19 @@ export class MseVideoEngine {
       this.targetAhead = Math.min(this.targetAhead, 15);
       await this._append(bytes); // a second quota error propagates
     }
-    // Final segment in: tell the element the timeline is complete
-    // so `ended` can fire. A later seek/switch append reopens it.
-    if (index === rendition.segments.length - 1 && this.ms?.readyState === "open") {
+    this._maybeEndOfStream(rendition, index);
+  }
+
+  /** Tell the element the timeline is complete so `ended` can
+   *  fire: the final segment landed, or the buffered tail already
+   *  reaches the timeline end (switch/rollback appends). Without
+   *  this the element waits forever a hair from the end. */
+  _maybeEndOfStream(rendition, index = -1) {
+    if (!this.ms || this.ms.readyState !== "open" || !rendition?.segments?.length) return;
+    const last = rendition.segments[rendition.segments.length - 1];
+    const ranges = bufferedRanges(this.sb);
+    const bufferedEnd = ranges.length ? Math.max(...ranges.map((r) => r[1])) : 0;
+    if (index === rendition.segments.length - 1 || bufferedEnd >= last.endTime - 0.5) {
       try { this.ms.endOfStream(); } catch { /* ignore */ }
     }
   }
@@ -987,7 +1004,10 @@ export class MseVideoEngine {
 
       if (now < this.quotaCooldownUntil) return;
       const idx = planFetchIndex(this.rendition.segments, ranges, t, this.targetAhead);
-      if (idx == null) return; // buffer full; timeupdate wakes us
+      if (idx == null) {
+        this._maybeEndOfStream(this.rendition);
+        return; // buffer full; timeupdate wakes us
+      }
       let bytes;
       try {
         bytes = await this._fetchSegment(this.rendition, idx);

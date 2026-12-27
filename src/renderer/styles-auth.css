@@ -685,9 +685,10 @@
    does not move the fields below it. */
 /* Download modal fields in the player-settings popup style
    (Shihab): Format chips on top, then Quality and Subtitles as
-   pm-field select boxes — label left, box right, list expanding
-   in flow under the box with 3 rows visible and the rest
-   scrolling, exactly like Speed/Quality/language in the sheet.
+   pm-field select boxes, list expanding in flow under the box
+   with 3 rows visible and the rest scrolling, exactly like
+   Speed/Quality/language in the sheet. The AniFam spacing
+   block at the end of this file stacks label over control.
    --pm-u is pinned at the sheet's cap since the modal has no
    player container to scale from; the .p-menu in-flow list rules
    are restated under .dl-pm because they are scoped to the sheet. */
@@ -1048,17 +1049,66 @@ body.reduce-motion .genre-tile.sk { animation: none; }
 .sf-chip { flex: none; min-height: 30px; padding: 5px 12px; font-size: 12.5px; }
 .sf-count { color: var(--muted); font-size: 12.5px; }
 
-/* Download modal, smaller and player-sized (Shihab): width and
-   max-height come inline from downloadModalSize (player rect);
-   padding/type/fields shrink with it. Confirmation popup after
-   a download starts shares the compact scale. */
-.modal.dl-modal { padding: 18px; }
-.modal.dl-modal .m-title { font-size: 17px; margin-bottom: 6px; }
-.modal.dl-modal .m-sub { margin-bottom: 12px; font-size: 12.5px; }
-.modal.dl-modal .dl-pm { --pm-u: 6.6px; margin-bottom: 10px; }
-.modal.dl-modal .opt-hint { font-size: 11.5px; }
-.modal.dl-modal .m-row.right { margin: 4px 0 0; }
-.modal.dl-confirm { padding: 18px; }
-.modal.dl-confirm .m-title { font-size: 17px; margin-bottom: 6px; }
-.dl-confirm-title { margin-bottom: 6px; color: var(--text); font-weight: 600; }
-.dl-confirm-detail { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+/* Download modal, AniFam clean layout (Shihab): width and
+   max-height come inline from downloadModalSize (player rect),
+   but the dialog takes the room it needs. One field per block —
+   label above, control full width — with AniFam's 24px padding
+   and 20px field rhythm, instead of labels squeezed beside the
+   boxes. Format / Quality / Subtitles stay player-settings
+   boxes; only the spacing language changes. Focus is neutral
+   text colour here, never the red accent. */
+.modal.dl-modal { padding: 24px; }
+.modal.dl-modal .m-title { font-size: 20px; line-height: 1.25; margin-bottom: 6px; }
+.modal.dl-modal .m-sub {
+  margin-bottom: 24px; font-size: 13px; line-height: 1.45;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.modal.dl-modal .dl-pm { --pm-u: 7.2px; margin-bottom: 0; }
+.modal.dl-modal .dl-pm .pm-field {
+  flex-direction: column; align-items: stretch; gap: 8px;
+  margin-bottom: 20px;
+}
+.modal.dl-modal .dl-pm .pm-field-label {
+  flex: none; padding-top: 0;
+  font-size: 12.5px; font-weight: 700; color: var(--text-strong);
+}
+.modal.dl-modal .dl-pm .pm-chips { width: 100%; box-sizing: border-box; padding: 4px; }
+.modal.dl-modal .dl-pm .pm-field .pm-chip {
+  min-height: 36px; padding: 8px 12px; font-size: 13px;
+}
+.modal.dl-modal .dl-pm .pm-lang-btn {
+  min-height: 42px; padding: 10px 12px;
+  border-radius: 10px; font-size: 13px;
+}
+/* AniFam subtitle switch row: label left, switch right, the
+   language box below only while on. */
+.modal.dl-modal .dl-subs-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.modal.dl-modal .dl-subs-with { font-weight: 400; color: var(--muted); }
+.modal.dl-modal .dl-subs-head .opt-switch:disabled { opacity: 0.45; cursor: default; }
+.modal.dl-modal .dl-pm .pm-list.pm-select-menu {
+  --pm-select-row: 38px;
+  max-height: calc(var(--pm-select-row) * 3 + 4px + var(--pm-u) * 1.1);
+  margin-top: 8px; border-radius: 10px;
+}
+.modal.dl-modal .dl-pm .pm-select-menu .pm-row {
+  min-height: 38px; padding: 9px 12px; font-size: 13px;
+}
+.modal.dl-modal .dl-size-line {
+  margin-top: 0; min-height: 18px;
+  font-size: 13px; line-height: 1.45;
+}
+.modal.dl-modal .opt-hint { margin: 6px 0 0; font-size: 12px; line-height: 1.5; }
+.modal.dl-modal .m-row.right {
+  margin: 20px 0 0; padding-top: 16px; gap: 10px;
+  border-top: 1px solid var(--line);
+}
+.modal.dl-modal .m-row.right .btn {
+  min-height: 42px; padding: 10px 22px; font-size: 13.5px;
+}
+.modal.dl-modal :focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}

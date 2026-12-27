@@ -944,9 +944,11 @@
     probeReport: function () {
       return invoke("yt_probe_report", {});
     },
-    // opts: { audioOnly, subtitleLang } from the download modal.
-    // subtitleLang null = backend default track, "" = no subtitles,
-    // otherwise that language. Omitted opts keep the old behaviour.
+    // opts: { audioOnly, subtitleLang, audioItag, audioTrackId }
+    // from the download modal. subtitleLang null = backend default
+    // track, "" = no subtitles, otherwise that language.
+    // audioItag/audioTrackId name the exact audio rendition/track;
+    // omitted keeps the playback default.
     downloadStart: function (videoId, maxHeight, opts) {
       opts = opts || {};
       return invoke("yt_download_start", {
@@ -954,6 +956,8 @@
         maxHeight: maxHeight || null,
         audioOnly: !!opts.audioOnly,
         subtitleLang: opts.subtitleLang === undefined ? null : opts.subtitleLang,
+        audioItag: opts.audioItag || null,
+        audioTrackId: opts.audioTrackId || null,
       }).then(function (result) {
         invalidatePrefixes(["downloads"]);
         return result;

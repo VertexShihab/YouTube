@@ -62,7 +62,8 @@ export async function downloadCancel(api, id) {
   return api.downloadCancel(id);
 }
 
-/** Starts with the modal's options (audio-only, subtitle track). */
+/** Starts with the modal's options (audio-only, subtitle track,
+ *  exact audio rendition/track). */
 export async function downloadStartEx(api, videoId, height, opts = {}) {
   if (typeof api?.downloadStart !== "function") {
     throw new Error("Downloads need the updated backend");
@@ -71,6 +72,8 @@ export async function downloadStartEx(api, videoId, height, opts = {}) {
     audioOnly: !!opts.audioOnly,
     // null = backend default track, "" = no subtitles.
     subtitleLang: opts.subtitleLang ?? null,
+    audioItag: opts.audioItag || null,
+    audioTrackId: opts.audioTrackId || null,
   });
 }
 
@@ -127,6 +130,10 @@ export function registerActiveDownload(info) {
     queuePos: info.queuePos || 0,
     quality: info.quality || prev?.quality || 0,
     audioOnly: !!info.audioOnly,
+    audioItag: Number(info.audioItag) || prev?.audioItag || 0,
+    audioBitrate: Number(info.audioBitrate) || prev?.audioBitrate || 0,
+    audioMime: info.audioMime || prev?.audioMime || "",
+    audioTrackId: info.audioTrackId || prev?.audioTrackId || "",
     subtitleLang: info.subtitleLang ?? prev?.subtitleLang ?? null,
     error: "",
     pct: prev?.pct || 0,
@@ -163,6 +170,10 @@ export function noteDownloadProgress(p) {
     queuePos: Number(p.queuePos) || 0,
     quality: Number(p.quality) || prev?.quality || 0,
     audioOnly: p.audioOnly ?? prev?.audioOnly ?? false,
+    audioItag: Number(p.audioItag) || prev?.audioItag || 0,
+    audioBitrate: Number(p.audioBitrate) || prev?.audioBitrate || 0,
+    audioMime: p.audioMime || prev?.audioMime || "",
+    audioTrackId: p.audioTrackId || prev?.audioTrackId || "",
     subtitleLang: prev?.subtitleLang ?? null,
     error: "",
     // The bar never runs backwards when the audio file's size
@@ -205,6 +216,10 @@ export function noteDownloadError(e) {
     queuePos: 0,
     quality: prev?.quality || 0,
     audioOnly: prev?.audioOnly || false,
+    audioItag: prev?.audioItag || 0,
+    audioBitrate: prev?.audioBitrate || 0,
+    audioMime: prev?.audioMime || "",
+    audioTrackId: prev?.audioTrackId || "",
     subtitleLang: prev?.subtitleLang ?? null,
     error: String(e.error || "Download failed"),
     pct: prev?.pct || 0,
@@ -305,6 +320,10 @@ export function entryToProgress(item) {
     queuePos: 0,
     quality: Number(e.quality) || 0,
     audioOnly: !!e.audioOnly,
+    audioItag: Number(e.audioItag) || 0,
+    audioBitrate: Number(e.audioBitrate) || 0,
+    audioMime: e.audioMime || "",
+    audioTrackId: e.audioTrackId || "",
     subtitleLang: e.subtitleLang || null,
     error: e.error || "",
     pct: progressPct({ done: e.bytes, total: e.totalBytes }),
@@ -351,6 +370,71 @@ export function downloadQualityChoices(streams) {
   return out.sort((a, b) => b.height - a.height);
 }
 
+/**
+ * Audio renditions for the modal's Audio box: every bitrate/codec
+ * YouTube offers for the selected track, best first. The backend
+ * lists them on each dash_pair stream (`audioOptions`, metadata
+ * only); the stream's own `audioItag` is the playback default and
+ * stays preselected. Older payloads without options synthesize
+ * the one rendition they carry.
+ */
+export function downloadAudioChoices(streams) {
+  const pairs = (streams || []).filter((st) => st.kind === "dash_pair" && st.audioUrl);
+  const source = pairs.reduce(
+    (best, st) => ((st.audioOptions?.length || 0) > (best?.audioOptions?.length || 0) ? st : best),
+    pairs[0]
+  );
+  if (!source) return [];
+  const raw = source.audioOptions?.length
+    ? source.audioOptions
+    : [{
+        itag: source.audioItag || 0,
+        bitrate: source.audioBitrate || 0,
+        mime: source.audioMime || "",
+        codec: "",
+        contentLength: null,
+        approxDurationMs: source.approxDurationMs || null,
+      }];
+  const seen = new Set();
+  const out = [];
+  for (const o of raw) {
+    const itag = Number(o.itag) || 0;
+    if (seen.has(itag)) continue;
+    seen.add(itag);
+    const mime = String(o.mime || "");
+    const codec = o.codec || (mime.includes("opus") ? "Opus" : mime.includes("mp4a") ? "AAC" : "");
+    out.push({
+      itag,
+      bitrate: Number(o.bitrate) || 0,
+      mime,
+      codec,
+      contentLength: Number(o.contentLength) || 0,
+      approxDurationMs: Number(o.approxDurationMs) || 0,
+      trackId: source.audioTrackId || "",
+      isDefault: !!source.audioItag && itag === Number(source.audioItag),
+      label: [formatBitrate(o.bitrate), codec].filter(Boolean).join(" · ") || "Audio",
+    });
+  }
+  return out.sort((a, b) => b.bitrate - a.bitrate || b.itag - a.itag);
+}
+
+/** Estimated bytes for one audio rendition, 0 unknown. */
+export function downloadAudioChoiceBytes(choice, durationSecs = 0) {
+  if (!choice) return 0;
+  if (choice.contentLength > 0) return choice.contentLength;
+  const secs = Number(durationSecs) || (Number(choice.approxDurationMs) || 0) / 1000;
+  return choice.bitrate && secs > 0 ? Math.round((choice.bitrate / 8) * secs) : 0;
+}
+
+/** "137 kbps Opus" badge for cards, "" when unknown. */
+export function audioBadge(item) {
+  const bitrate = Number(item?.audioBitrate) || 0;
+  if (!bitrate) return "";
+  const mime = String(item?.audioMime || "");
+  const codec = mime.includes("opus") ? "Opus" : mime.includes("mp4a") ? "AAC" : "";
+  return [formatBitrate(bitrate), codec].filter(Boolean).join(" ");
+}
+
 /** "16.6 Mbps" / "128 kbps" for the modal rows. */
 export function formatBitrate(bps) {
   const b = Number(bps) || 0;
@@ -358,14 +442,16 @@ export function formatBitrate(bps) {
   return b >= 1000000 ? `${(b / 1000000).toFixed(1)} Mbps` : `${Math.round(b / 1000)} kbps`;
 }
 
-/** Estimated total bytes for a choice (video + audio), 0 unknown. */
-export function downloadChoiceBytes(choice, durationSecs = 0) {
+/** Estimated total bytes for a choice (video + chosen audio). */
+export function downloadChoiceBytes(choice, durationSecs = 0, audioChoice = null) {
   if (!choice) return 0;
   const video = streamSizeEstimate(choice.stream, durationSecs);
   const secs = Number(durationSecs) ||
     (Number(choice.stream?.approxDurationMs) || 0) / 1000;
-  const audio = choice.audioBitrate && secs > 0
-    ? Math.round((choice.audioBitrate / 8) * secs) : 0;
+  const audio = audioChoice
+    ? downloadAudioChoiceBytes(audioChoice, secs)
+    : choice.audioBitrate && secs > 0
+      ? Math.round((choice.audioBitrate / 8) * secs) : 0;
   return video ? video + audio : 0;
 }
 
@@ -402,10 +488,15 @@ export function downloadSizeLine(streams, height, opts = {}) {
   ) || (streams || []).find((x) => x.kind === "dash_pair" && x.audioUrl);
   const secs = Number(opts.durationSecs) ||
     (Number(st?.approxDurationMs) || 0) / 1000;
-  const audioBytes = st?.audioBitrate && secs > 0
-    ? Math.round((st.audioBitrate / 8) * secs) : 0;
+  const picked = opts.audioChoice || null;
+  const audioBytes = picked
+    ? downloadAudioChoiceBytes(picked, secs)
+    : st?.audioBitrate && secs > 0
+      ? Math.round((st.audioBitrate / 8) * secs) : 0;
   if (opts.audioOnly) {
-    const rate = st?.audioBitrate ? ` · ${formatBitrate(st.audioBitrate)}` : "";
+    const rate = picked
+      ? ` · ${picked.label}`
+      : st?.audioBitrate ? ` · ${formatBitrate(st.audioBitrate)}` : "";
     return audioBytes > 0
       ? `Audio only${rate} · about ${formatBytes(audioBytes)}.`
       : `Audio only${rate} · size is not known until the download starts.`;
@@ -423,56 +514,65 @@ export function downloadSizeLine(streams, height, opts = {}) {
 }
 
 /**
- * Download modal size from the player it was opened over
- * (Shihab: smaller popup, sized to the player). Width follows
- * the player at 40%, clamped 300-384px and to the viewport;
- * height caps at 92% of the player so it never covers it whole.
- * No player (opened elsewhere): a compact 360px.
+ * Download modal size from the player it was opened over.
+ * AniFam's download dialog is the reference: take the room the
+ * fields need instead of squeezing them into a compact card.
+ * Width follows the player at 52%, clamped 400-500px and to the
+ * viewport; height takes what the fields need, capped by the
+ * viewport (a windowed player is shorter than the open list).
+ * No player (opened elsewhere): AniFam's roomy 460px.
  */
 export function downloadModalSize(playerRect, viewport = {}) {
   const vw = Number(viewport.width) || 0;
   const vh = Number(viewport.height) || 0;
   const pw = Number(playerRect?.width) || 0;
   const ph = Number(playerRect?.height) || 0;
-  let width = pw > 0 ? Math.round(pw * 0.4) : 360;
-  width = Math.max(300, Math.min(384, width));
+  let width = pw > 0 ? Math.round(pw * 0.52) : 460;
+  width = Math.max(400, Math.min(500, width));
   if (vw > 0) width = Math.min(width, Math.round(vw * 0.92));
-  let maxHeight = ph > 0 ? Math.round(ph * 0.92) : 560;
-  maxHeight = Math.max(320, Math.min(560, maxHeight));
+  let maxHeight = vh > 0 ? 680 : ph > 0 ? Math.round(ph * 0.96) : 680;
+  maxHeight = Math.max(420, Math.min(680, maxHeight));
   if (vh > 0) maxHeight = Math.min(maxHeight, Math.round(vh * 0.92));
   return { width, maxHeight };
 }
 
 /**
- * Confirmation popup after a download starts / resumes / is
- * already there (Shihab: no confirmation existed). Shows in
- * fullscreen too — openModal hosts it in the fullscreen
- * element. "View downloads" leaves fullscreen first.
+ * AniFam download confirmation, copied from AniFam
+ * downloads.js flashStarted + styles-auth.css .dl-flash/.df-disc:
+ * 74px disc, ring and tick draw themselves, no fill, no glow,
+ * no accent colour. Shihab: no visible text, so AniFam's
+ * .df-text line is dropped; the words live in aria-label only.
  */
-export function downloadConfirmation({ title = "Download started", videoTitle = "", detail = "" } = {}) {
-  return openModal({
-    title,
-    small: true,
-    className: "dl-confirm",
-    bodyHtml:
-      (videoTitle ? `<p class="m-sub dl-confirm-title">${escapeHtml(videoTitle)}</p>` : "") +
-      (detail ? `<p class="dl-confirm-detail">${escapeHtml(detail)}</p>` : "") +
-      `<p class="opt-hint">Progress, pause and resume are in Downloads.</p>`,
-    actions: [
-      {
-        label: "View downloads",
-        onClick: () => {
-          const go = () => { location.hash = "#/downloads"; };
-          if (document.fullscreenElement) {
-            document.exitFullscreen?.().catch(() => {}).finally(go);
-          } else {
-            go();
-          }
-        },
-      },
-      { label: "OK", primary: true },
-    ],
-  });
+export function downloadConfirmationHtml(kind = "started", label = "Download started") {
+  return (
+    `<div class="df-disc" role="img" aria-label="${escapeHtml(label)}">` +
+    '<svg viewBox="0 0 52 52" aria-hidden="true"><circle class="df-ring" cx="26" cy="26" r="23"/><path class="df-tick" d="M15 27.5 22.5 35 37 19.5"/></svg>' +
+    `</div>`
+  );
+}
+
+/**
+ * AniFam timing exactly: fade in, hold 1500ms, fade out, remove
+ * after 240ms. Hosted in the fullscreen element when there is
+ * one so it shows over fullscreen video too. Pointer-events
+ * none (AniFam), so it never blocks the player.
+ */
+export function downloadConfirmation({ title = "Download started", kind = "" } = {}) {
+  const node = document.createElement("div");
+  node.className = "dl-flash";
+  node.setAttribute("role", "status");
+  node.innerHTML = downloadConfirmationHtml(kind, title);
+  (document.fullscreenElement || document.body).append(node);
+  requestAnimationFrame(() => node.classList.add("in"));
+  let gone = false;
+  const close = () => {
+    if (gone) return;
+    gone = true;
+    node.classList.remove("in");
+    setTimeout(() => node.remove(), 240);
+  };
+  setTimeout(close, 1500);
+  return close;
 }
 
 /** Local file path -> playable URL (Tauri asset protocol when present). */
@@ -529,6 +629,7 @@ export function renderActiveCard(p, queuePos = 0) {
   buttons.push(`<button type="button" class="btn small danger yt-download-cancel" data-download-id="${id}">Cancel</button>`);
   const badges = [
     p.audioOnly ? "Audio only" : p.quality ? `${p.quality}p` : "",
+    audioBadge(p),
     p.subtitleLang ? `Subtitles ${p.subtitleLang}` : "",
   ].filter(Boolean).join(" · ");
   return (
@@ -551,6 +652,7 @@ export function renderDownloadItem(item, opts = {}) {
     d.durationSecs ? formatDuration(d.durationSecs) : "",
     d.bytes ? formatBytes(d.bytes) : "",
     d.audioOnly ? "Audio only" : d.quality ? `${d.quality}p` : d.audioPath ? "Video + audio" : "",
+    audioBadge(d),
     d.subtitlePath ? `Subtitles${d.subtitleLang ? ` ${d.subtitleLang}` : ""}` : "",
     d.complete === false ? "Incomplete" : "",
   ].filter(Boolean).join(" · ");
@@ -675,25 +777,35 @@ export function openDownloadModal({ api, videoId, details = {}, streams = [], su
   let audioOnly = false;
   const allTracks = downloadSubtitleTracks(subtitles);
   let subtitleLang = subtitles ? defaultSubtitleLang(allTracks) : null; // null = backend default
+  // AniFam subtitle switch: on shows the language box, off means
+  // no subtitles at all (""). The last language is remembered so
+  // turning it back on restores the pick instead of resetting it.
+  let subsOn = subtitleLang !== "";
+  let lastSubtitleLang = subtitleLang;
   // Preselected track first so it sits in the box's first rows.
   const tracks = [
     ...allTracks.filter((t) => t.languageCode === subtitleLang),
     ...allTracks.filter((t) => t.languageCode !== subtitleLang),
   ];
   const durationSecs = details.durationSecs || 0;
-  // Quality dropdown rows: label + resolution, bitrate + size.
+  // Audio renditions (Shihab: one bitrate only was wrong — YouTube
+  // offers several). The box morphs Quality <-> Audio with the
+  // format; the pick applies to audio-only and to the pair alike.
+  const audioChoices = downloadAudioChoices(streams);
+  let audioItag = (audioChoices.find((a) => a.isDefault) || audioChoices[0])?.itag || 0;
+  const pickedAudio = () => audioChoices.find((a) => a.itag === audioItag) || audioChoices[0] || null;
+  // Quality dropdown rows: label + resolution, bitrate + size,
+  // with the picked audio rendition in the total.
   const choiceMeta = (c) => [
     c.width ? `${c.width}×${c.height}` : "",
-    formatBitrate(c.bitrate + c.audioBitrate),
-    downloadChoiceBytes(c, durationSecs)
-      ? `~${formatBytes(downloadChoiceBytes(c, durationSecs))}` : "",
+    formatBitrate(c.bitrate + (pickedAudio()?.bitrate || c.audioBitrate || 0)),
+    downloadChoiceBytes(c, durationSecs, pickedAudio())
+      ? `~${formatBytes(downloadChoiceBytes(c, durationSecs, pickedAudio()))}` : "",
   ].filter(Boolean).join(" · ");
-  const audioChoice = choices.find((c) => c.audioBitrate) || choices[0];
-  const audioMeta = audioChoice ? [
-    formatBitrate(audioChoice.audioBitrate),
-    audioChoice.audioBitrate && durationSecs
-      ? `~${formatBytes(Math.round((audioChoice.audioBitrate / 8) * durationSecs))}` : "",
-  ].filter(Boolean).join(" · ") : "";
+  const audioRowMeta = (a) => {
+    const bytes = downloadAudioChoiceBytes(a, durationSecs);
+    return bytes ? `~${formatBytes(bytes)}` : "";
+  };
   // Quality + Subtitles are player-settings boxes (Shihab): label
   // left, pm-lang-btn box right, the list expands in flow under the
   // box showing 3 rows with the rest scrolling — the exact
@@ -703,15 +815,26 @@ export function openDownloadModal({ api, videoId, details = {}, streams = [], su
     ? choices.map((c) =>
         `<button type="button" class="pm-row${c.height === height ? " on" : ""}" data-dl-height="${c.height}" role="option" aria-selected="${c.height === height}">` +
         `<span class="pm-row-name">${escapeHtml(c.label)}</span>` +
-        `<span class="dl-row-meta">${escapeHtml(choiceMeta(c))}</span>` +
+        `<span class="dl-row-meta" data-dl-meta="${c.height}">${escapeHtml(choiceMeta(c))}</span>` +
         `<span class="pm-row-check">${icon("check", 14)}</span></button>`
       ).join("")
     : `<div class="pm-row"><span class="pm-row-name">Best available quality</span></div>`;
+  const audioRows = audioChoices.length
+    ? audioChoices.map((a) =>
+        `<button type="button" class="pm-row${a.itag === audioItag ? " on" : ""}" data-dl-audio="${a.itag}" role="option" aria-selected="${a.itag === audioItag}">` +
+        `<span class="pm-row-name">${escapeHtml(a.label)}</span>` +
+        `<span class="dl-row-meta">${escapeHtml(audioRowMeta(a))}</span>` +
+        `<span class="pm-row-check">${icon("check", 14)}</span></button>`
+      ).join("")
+    : `<div class="pm-row"><span class="pm-row-name">Best available audio</span></div>`;
+  const qualityBoxRows =
+    `<div id="yt-dl-quality-rows">${qualityRows}</div>` +
+    `<div id="yt-dl-audio-rows" hidden>${audioRows}</div>`;
+  // No "None" row: the AniFam on/off switch above the box owns
+  // that choice, the box only picks the language.
   const subtitleOptions = subtitles
-    ? [{ value: "", label: "None" },
-       ...tracks.map((t) => ({ value: t.languageCode, label: t.name || t.languageCode }))]
-    : [{ value: "__default", label: "English / default if available" },
-       { value: "", label: "None" }];
+    ? tracks.map((t) => ({ value: t.languageCode, label: t.name || t.languageCode }))
+    : [{ value: "__default", label: "English / default if available" }];
   const subtitleRows = subtitleOptions.map((o) => {
     const on = o.value === "__default" ? subtitleLang === null : o.value === subtitleLang;
     return `<button type="button" class="pm-row${on ? " on" : ""}" data-dl-subtitle="${escapeHtml(o.value)}" role="option" aria-selected="${on}">` +
@@ -727,11 +850,26 @@ export function openDownloadModal({ api, videoId, details = {}, streams = [], su
     `<span class="pm-lang-chev">${icon("chevronDown", 14)}</span></button>` +
     `<div class="pm-list pm-lang-menu pm-select-menu" id="${id}-list" role="listbox" hidden>${rows}</div>` +
     `</div></div>`;
+  // AniFam's subtitle row: label + switch on one line, the
+  // language box below it only while the switch is on.
+  const subtitleField =
+    `<div class="pm-field dl-subs-field">` +
+    `<div class="dl-subs-head">` +
+    `<span class="pm-field-label">Subtitles <span class="dl-subs-with">with this video</span></span>` +
+    `<button type="button" class="opt-switch" id="yt-dl-subs-switch" role="switch" ` +
+    `aria-checked="${subsOn}" aria-label="Download subtitles"${subtitleOptions.length ? "" : " disabled"}><i></i></button>` +
+    `</div>` +
+    `<div class="pm-select" id="yt-dl-subtitles-box"${subsOn ? "" : " hidden"}>` +
+    `<button type="button" class="pm-lang-btn" id="yt-dl-subtitles-btn" aria-haspopup="listbox" aria-expanded="false" title="Subtitles">` +
+    `<span class="pm-lang-name" id="yt-dl-subtitles-name"></span>` +
+    `<span class="pm-lang-chev">${icon("chevronDown", 14)}</span></button>` +
+    `<div class="pm-list pm-lang-menu pm-select-menu" id="yt-dl-subtitles-list" role="listbox" hidden>${subtitleRows}</div>` +
+    `</div></div>`;
   const refreshSize = () => {
     const size = document.getElementById("yt-dl-size");
-    if (size) size.textContent = downloadSizeLine(streams, height, { audioOnly, durationSecs });
+    if (size) size.textContent = downloadSizeLine(streams, height, { audioOnly, durationSecs, audioChoice: pickedAudio() });
   };
-  // Smaller popup, sized to the player it was opened over
+  // AniFam-sized popup, scaled to the player it was opened over
   // (fullscreen player = the screen; windowed = the watch slot).
   const playerEl = document.getElementById("player-root");
   const playerRect = playerEl && !playerEl.hidden ? playerEl.getBoundingClientRect() : null;
@@ -739,13 +877,6 @@ export function openDownloadModal({ api, videoId, details = {}, streams = [], su
     width: typeof window !== "undefined" ? window.innerWidth : 0,
     height: typeof window !== "undefined" ? window.innerHeight : 0,
   });
-  const confirmDetail = () => {
-    const c = choices.find((x) => x.height === height);
-    return [
-      audioOnly ? "Audio only" : `Video + audio${c ? ` · ${c.label}` : ""}`,
-      downloadSizeLine(streams, height, { audioOnly, durationSecs }),
-    ].filter(Boolean).join(" · ");
-  };
   const close = openModal({
     title: "Download video",
     className: "dl-modal",
@@ -760,10 +891,10 @@ export function openDownloadModal({ api, videoId, details = {}, streams = [], su
           `<button type="button" class="pm-chip on" data-dl-format="video">Video + audio</button>` +
           `<button type="button" class="pm-chip" data-dl-format="audio">Audio only</button></div></div>`
         : "") +
-      selectBox("Quality", "yt-dl-quality", qualityRows, "yt-dl-quality-label") +
-      selectBox("Subtitles", "yt-dl-subtitles", subtitleRows) +
+      selectBox("Quality", "yt-dl-quality", qualityBoxRows, "yt-dl-quality-label") +
+      subtitleField +
       `</div>` +
-      `<div class="dl-size-line" id="yt-dl-size">${escapeHtml(downloadSizeLine(streams, height, { durationSecs }))}</div>` +
+      `<div class="dl-size-line" id="yt-dl-size">${escapeHtml(downloadSizeLine(streams, height, { durationSecs, audioChoice: pickedAudio() }))}</div>` +
       `<p class="opt-hint">Plays offline from Downloads. At most two download at once; the rest wait in line.</p>`,
     actions: [
       { label: "Cancel" },
@@ -776,16 +907,17 @@ export function openDownloadModal({ api, videoId, details = {}, streams = [], su
             try {
               const items = typeof api.downloadList === "function" ? await api.downloadList() : [];
               const existing = (items || []).find((i) => i.id === videoId);
-              if (existing && existing.complete !== false &&
-                  (existing.quality || height) === height && !!existing.audioOnly === audioOnly) {
-                downloadConfirmation({
-                  title: "Already downloaded",
-                  videoTitle: details.title || existing.title || "",
-                  detail: confirmDetail(),
-                });
+              const picked = pickedAudio();
+              const samePick = !!existing &&
+                (existing.quality || height) === height &&
+                !!existing.audioOnly === audioOnly &&
+                (!existing.audioItag || !picked?.itag || existing.audioItag === picked.itag) &&
+                (existing.audioTrackId || "") === (picked?.trackId || "");
+              if (existing && existing.complete !== false && samePick) {
+                downloadConfirmation({ title: "Already downloaded" });
                 return;
               }
-              if (existing && existing.complete === false && (await downloadResume(api, videoId))) {
+              if (existing && existing.complete === false && samePick && (await downloadResume(api, videoId))) {
                 registerActiveDownload({
                   id: videoId,
                   title: details.title || existing.title || "Downloading",
@@ -796,22 +928,18 @@ export function openDownloadModal({ api, videoId, details = {}, streams = [], su
                   state: "queued",
                   quality: existing.quality || height,
                   audioOnly: !!existing.audioOnly,
+                  audioItag: existing.audioItag || picked?.itag || 0,
+                  audioBitrate: existing.audioBitrate || picked?.bitrate || 0,
+                  audioMime: existing.audioMime || picked?.mime || "",
+                  audioTrackId: existing.audioTrackId || picked?.trackId || "",
                 });
-                downloadConfirmation({
-                  title: "Resuming download",
-                  videoTitle: details.title || existing.title || "",
-                  detail: confirmDetail(),
-                });
+                downloadConfirmation({ title: "Resuming download" });
                 onStarted?.(height);
                 return;
               }
             } catch { /* list unavailable: start and let the backend guard */ }
             if (active.has(videoId) && ["downloading", "queued"].includes(active.get(videoId).state)) {
-              downloadConfirmation({
-                title: "Already downloading",
-                videoTitle: details.title || "",
-                detail: confirmDetail(),
-              });
+              downloadConfirmation({ title: "Already downloading" });
               return;
             }
             registerActiveDownload({
@@ -822,15 +950,20 @@ export function openDownloadModal({ api, videoId, details = {}, streams = [], su
               state: "queued",
               quality: height,
               audioOnly,
+              audioItag: pickedAudio()?.itag || 0,
+              audioBitrate: pickedAudio()?.bitrate || 0,
+              audioMime: pickedAudio()?.mime || "",
+              audioTrackId: pickedAudio()?.trackId || "",
               subtitleLang,
             });
             try {
-              await downloadStartEx(api, videoId, height, { audioOnly, subtitleLang });
-              downloadConfirmation({
-                title: "Download started",
-                videoTitle: details.title || "",
-                detail: confirmDetail(),
+              await downloadStartEx(api, videoId, height, {
+                audioOnly,
+                subtitleLang,
+                audioItag: pickedAudio()?.itag || null,
+                audioTrackId: pickedAudio()?.trackId || null,
               });
+              downloadConfirmation({ title: "Download started" });
               onStarted?.(height);
             } catch (e) {
               forgetActiveDownload(videoId);
@@ -862,20 +995,42 @@ export function openDownloadModal({ api, videoId, details = {}, streams = [], su
     const name = document.getElementById("yt-dl-quality-name");
     const label = document.getElementById("yt-dl-quality-label");
     if (label) label.textContent = audioOnly ? "Audio" : "Quality";
+    const qRows = document.getElementById("yt-dl-quality-rows");
+    const aRows = document.getElementById("yt-dl-audio-rows");
+    if (qRows) qRows.hidden = audioOnly;
+    if (aRows) aRows.hidden = !audioOnly;
     if (audioOnly) {
-      if (name) name.textContent = ["Audio only", audioMeta].filter(Boolean).join(" · ");
+      const a = pickedAudio();
+      if (name) name.textContent = a
+        ? [a.label, audioRowMeta(a)].filter(Boolean).join(" · ")
+        : "Best available audio";
     } else {
       const c = choices.find((x) => x.height === height) || choices[0];
       if (name) name.textContent = c ? [c.label, choiceMeta(c)].filter(Boolean).join(" · ") : "Best available quality";
     }
-    if (qBtn) qBtn.disabled = audioOnly || !choices.length;
+    if (qBtn) qBtn.disabled = audioOnly ? audioChoices.length <= 1 : !choices.length;
     document.querySelectorAll("#yt-dl-quality-list [data-dl-height]").forEach((b) => {
       const on = Number(b.dataset.dlHeight) === height;
       b.classList.toggle("on", on);
       b.setAttribute("aria-selected", String(on));
     });
+    document.querySelectorAll("#yt-dl-quality-list [data-dl-audio]").forEach((b) => {
+      const on = Number(b.dataset.dlAudio) === audioItag;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", String(on));
+    });
+    // Video row totals follow the picked audio rendition.
+    document.querySelectorAll("#yt-dl-quality-list [data-dl-meta]").forEach((el) => {
+      const c = choices.find((x) => x.height === Number(el.dataset.dlMeta));
+      if (c) el.textContent = choiceMeta(c);
+    });
   };
   const paintSubtitleBox = () => {
+    const sw = document.getElementById("yt-dl-subs-switch");
+    if (sw) sw.setAttribute("aria-checked", String(subsOn));
+    const box = document.getElementById("yt-dl-subtitles-box");
+    if (box) box.hidden = !subsOn;
+    if (!subsOn) setBoxOpen(sBtn, sList, false);
     const name = document.getElementById("yt-dl-subtitles-name");
     const current = subtitleOptions.find((o) =>
       o.value === "__default" ? subtitleLang === null : o.value === subtitleLang);
@@ -903,13 +1058,21 @@ export function openDownloadModal({ api, videoId, details = {}, streams = [], su
       refreshSize();
     });
   });
+  document.querySelectorAll("#yt-dl-quality-list [data-dl-audio]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      audioItag = Number(btn.dataset.dlAudio) || audioItag;
+      setBoxOpen(qBtn, qList, false);
+      paintQualityBox();
+      refreshSize();
+    });
+  });
   document.querySelectorAll("#yt-dl-format [data-dl-format]").forEach((btn) => {
     btn.addEventListener("click", () => {
       audioOnly = btn.dataset.dlFormat === "audio";
       document.querySelectorAll("#yt-dl-format .pm-chip").forEach((b) =>
         b.classList.toggle("on", b === btn)
       );
-      if (audioOnly) setBoxOpen(qBtn, qList, false);
+      setBoxOpen(qBtn, qList, false);
       paintQualityBox();
       refreshSize();
     });
@@ -917,9 +1080,25 @@ export function openDownloadModal({ api, videoId, details = {}, streams = [], su
   document.querySelectorAll("#yt-dl-subtitles-list [data-dl-subtitle]").forEach((btn) => {
     btn.addEventListener("click", () => {
       subtitleLang = btn.dataset.dlSubtitle === "__default" ? null : btn.dataset.dlSubtitle;
+      lastSubtitleLang = subtitleLang;
       setBoxOpen(sBtn, sList, false);
       paintSubtitleBox();
     });
+  });
+  document.getElementById("yt-dl-subs-switch")?.addEventListener("click", () => {
+    subsOn = !subsOn;
+    if (subsOn) {
+      subtitleLang = lastSubtitleLang === "" ? (subtitles ? defaultSubtitleLang(allTracks) : null) : lastSubtitleLang;
+      paintSubtitleBox();
+      // Turning it on opens the language box straight away, like
+      // AniFam revealing its language list.
+      setBoxOpen(qBtn, qList, false);
+      setBoxOpen(sBtn, sList, true);
+    } else {
+      lastSubtitleLang = subtitleLang;
+      subtitleLang = ""; // off = no subtitles
+      paintSubtitleBox();
+    }
   });
   paintQualityBox();
   paintSubtitleBox();
@@ -969,12 +1148,18 @@ export async function mountDownloads(root, deps = {}) {
       state: "queued",
       quality: parked?.quality || entry?.quality || 0,
       audioOnly: parked?.audioOnly ?? entry?.audioOnly ?? false,
+      audioItag: parked?.audioItag || entry?.audioItag || 0,
+      audioBitrate: parked?.audioBitrate || entry?.audioBitrate || 0,
+      audioMime: parked?.audioMime || entry?.audioMime || "",
+      audioTrackId: parked?.audioTrackId || entry?.audioTrackId || "",
     });
     const resumed = await downloadResume(api, id).catch(() => false);
     if (!resumed) {
       await downloadStartEx(api, id, parked?.quality || entry?.quality || 0, {
         audioOnly: parked?.audioOnly ?? entry?.audioOnly ?? false,
         subtitleLang: parked?.subtitleLang || null,
+        audioItag: parked?.audioItag || entry?.audioItag || null,
+        audioTrackId: parked?.audioTrackId || entry?.audioTrackId || null,
       });
     }
   };
@@ -1175,6 +1360,7 @@ export async function mountOfflineWatch(root, videoId, deps = {}) {
     item.durationSecs ? formatDuration(item.durationSecs) : "",
     item.bytes ? formatBytes(item.bytes) : "",
     audioOnly ? "Audio only" : item.quality ? `${item.quality}p` : "",
+    audioBadge(item),
     item.subtitlePath ? `Subtitles${item.subtitleLang ? ` ${item.subtitleLang}` : ""}` : "",
     "Downloaded",
   ].filter(Boolean).join(" · ");
@@ -1255,7 +1441,7 @@ export async function mountOfflineWatch(root, videoId, deps = {}) {
           audioUrl: null,
           label: "Audio",
           height: 0,
-          mime: "audio/mp4",
+          mime: item.audioMime || (String(item.path || "").endsWith(".webm") ? "audio/webm" : "audio/mp4"),
         }
       : {
           kind: item.audioPath ? "dash_pair" : "progressive",
@@ -1264,6 +1450,9 @@ export async function mountOfflineWatch(root, videoId, deps = {}) {
           label: item.quality ? `${item.quality}p` : "Downloaded",
           height: item.quality || 0,
           mime: "video/mp4",
+          audioMime: item.audioMime || (String(item.audioPath || "").endsWith(".webm") ? "audio/webm" : "audio/mp4"),
+          audioBitrate: item.audioBitrate || null,
+          audioItag: item.audioItag || null,
         }],
     subtitles: item.subtitlePath
       ? [{

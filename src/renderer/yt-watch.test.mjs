@@ -327,16 +327,20 @@ test("loading shell without metadata still paints poster fallback + spinner", ()
   assert.ok(!html.includes("undefined"));
 });
 
-test("attach-phase overlay is poster only: chrome spinner is the one indicator", () => {
-  const html = watch.renderWatchLoadOverlay({ thumbnails: [] }, "vid1", null);
-  assert.ok(html.includes("yt-watch-load-poster"));
-  assert.ok(!html.includes("yt-watch-spinner"));
-  assert.ok(!html.includes("yt-watch-stage"));
-  assert.ok(!html.includes("Loading video…"));
-  // The shell phase (no chrome yet): poster + spinner, no text.
-  const shell = watch.renderWatchLoadOverlay({ thumbnails: [] }, "vid1");
-  assert.ok(!shell.includes("Loading video…"));
-  assert.ok(shell.includes("yt-watch-spinner"));
+test("loading overlay is thumbnail + spinner only, no caption below", () => {
+  for (const stage of [null, "loading"]) {
+    const html = watch.renderWatchLoadOverlay(
+      { title: "Song <One>", channelName: "Artist", thumbnails: [] }, "vid1", stage);
+    assert.ok(html.includes("yt-watch-load-poster"), "blurred backdrop");
+    assert.ok(html.includes("yt-watch-load-art-img"), "sharp thumbnail card");
+    assert.ok(html.includes("yt-watch-spinner"));
+    assert.ok(!html.includes("Song"), "no title caption");
+    assert.ok(!html.includes("Artist"), "no channel caption");
+    assert.ok(!html.includes("Buffering"), "no buffering caption");
+    assert.ok(!html.includes("yt-watch-load-title"));
+    assert.ok(!html.includes("yt-watch-load-channel"));
+    assert.ok(!html.includes("yt-watch-load-stage"));
+  }
 });
 
 test("error shell shows message + Retry, no skeleton anywhere", () => {
@@ -377,12 +381,14 @@ test("watchLoadStage escalates so a slow load never looks frozen", () => {
   assert.ok(watch.WATCH_LOAD_TIMEOUT_MS >= 30000);
 });
 
-test("fix3 watch loading: single stage, poster + spinner, no stage text", () => {
+test("watch loading: single card stage, spinner only", () => {
   const html = watch.renderWatchLoadOverlay({ title: "T" }, "abc123XYZ_-", "Loading video…");
   assert.ok(html.includes("yt-watch-spinner"));
+  assert.ok(html.includes("yt-watch-load-art"));
+  assert.ok(!html.includes("Buffering"));
   assert.ok(!html.includes("Loading video…"));
-  assert.ok(!html.includes("yt-watch-stage"));
   const shell = watch.renderWatchLoadingShell({ videoId: "abc123XYZ_-", meta: { title: "T" } });
+  assert.ok(shell.includes("yt-watch-load-art"));
   assert.ok(!shell.includes("Loading video…"));
 });
 

@@ -97,6 +97,27 @@ pub struct ByteRange {
     pub end: u64,
 }
 
+/// One downloadable audio rendition of the selected audio track.
+///
+/// Metadata only: no stream URL rides here. The download modal
+/// lists these bitrates/codecs, and the chosen `itag` is sent back
+/// to the backend, which re-resolves a fresh URL for that exact
+/// format (and track) when the download starts or resumes.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioFormatChoice {
+    pub itag: u32,
+    #[serde(default)]
+    pub bitrate: Option<u64>,
+    pub mime: String,
+    /// Short codec label for the modal (`AAC` / `Opus`).
+    pub codec: String,
+    #[serde(default)]
+    pub content_length: Option<u64>,
+    #[serde(default)]
+    pub approx_duration_ms: Option<u64>,
+}
+
 /// One way to play the video.
 ///
 /// - `kind: "dash_pair"`: `url` is the video stream, `audioUrl` the audio stream;
@@ -141,6 +162,20 @@ pub struct StreamChoice {
     /// known. `None` for progressive/HLS (no separate audio file).
     #[serde(default)]
     pub audio_bitrate: Option<u64>,
+    /// Itag of the audio rendition `audioUrl` currently points at.
+    #[serde(default)]
+    pub audio_itag: Option<u32>,
+    /// Mime of that audio rendition (AAC `audio/mp4`, Opus
+    /// `audio/webm`, ...), so downloads/offline playback name and
+    /// play the file as what it is.
+    #[serde(default)]
+    pub audio_mime: Option<String>,
+    /// Every audio rendition of this stream's track that the
+    /// player response offered (bitrate choices for downloads).
+    /// Playback keeps using `audioUrl`; only a download pick
+    /// re-resolves another itag.
+    #[serde(default)]
+    pub audio_options: Vec<AudioFormatChoice>,
     /// HDR encode (VP9 profile 2, or BT.2020/PQ/HLG colour info).
     /// The backend ranks HDR last at each height, but that intent
     /// was lost across IPC: the renderer re-sorts same-height

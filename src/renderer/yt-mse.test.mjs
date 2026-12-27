@@ -257,6 +257,9 @@ test("planFetchIndex feeds playhead first, then buffer edge", () => {
   assert.equal(mse.planFetchIndex(segments, [[0, 30]], 12), 6);
   assert.equal(mse.planFetchIndex(segments, [[0, 15]], 50), 10); // seek target
   assert.equal(mse.planFetchIndex(segments, [[0, 60]], 59), null);
+  // Final segment tail missing inside the tolerance window: fetch
+  // it, or endOfStream/ended never happens at the tail.
+  assert.equal(mse.planFetchIndex(segments, [[0, 59.8]], 59.5), segments.length - 1);
   // Gap then a later range: fill the gap, not the covered segment.
   assert.equal(mse.planFetchIndex(segments, [[0, 10], [20, 25]], 5, 60), 2);
 });

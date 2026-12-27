@@ -794,6 +794,8 @@ pub fn yt_probe_report() -> ProbeReport {
 /// Range, retry, audio-only and a saved subtitle track).
 /// `subtitle_lang`: `None` = default track (English/manual first),
 /// `Some("")` = no subtitles, `Some(lang)` = that language.
+/// `audio_itag`/`audio_track_id` are the modal's exact audio
+/// rendition/track pick; omitted means the playback default.
 #[tauri::command]
 pub async fn yt_download_start(
     app: AppHandle,
@@ -802,6 +804,8 @@ pub async fn yt_download_start(
     max_height: Option<u32>,
     audio_only: Option<bool>,
     subtitle_lang: Option<String>,
+    audio_itag: Option<u32>,
+    audio_track_id: Option<String>,
 ) -> Result<String, String> {
     start_download(
         &app,
@@ -810,7 +814,18 @@ pub async fn yt_download_start(
         max_height.unwrap_or(0),
         audio_only.unwrap_or(false),
         subtitle_lang,
+        DownloadPick {
+            audio_itag: audio_itag.filter(|i| *i > 0),
+            audio_track_id: audio_track_id.filter(|id| !id.is_empty() && id != "default"),
+        },
     )
+}
+
+/// The exact audio rendition/track a download was started with.
+#[derive(Clone, Default)]
+struct DownloadPick {
+    audio_itag: Option<u32>,
+    audio_track_id: Option<String>,
 }
 
 /// Resumes a parked (paused / failed / interrupted) download from
@@ -832,7 +847,11 @@ pub async fn yt_download_resume(app: AppHandle, state: State<'_, YtState>, id: S
     } else {
         Some(meta.subtitle_lang.clone())
     };
-    start_download(&app, &state, id, meta.quality, meta.audio_only, subtitle_lang)?;
+    let pick = DownloadPick {
+        audio_itag: (meta.audio_itag > 0).then_some(meta.audio_itag),
+        audio_track_id: (!meta.audio_track_id.is_empty()).then(|| meta.audio_track_id.clone()),
+    };
+    start_download(&app, &state, id, meta.quality, meta.audio_only, subtitle_lang, pick)?;
     Ok(true)
 }
 
@@ -843,6 +862,7 @@ fn start_download(
     max_height: u32,
     audio_only: bool,
     subtitle_lang: Option<String>,
+    pick: DownloadPick,
 ) -> Result<String, String> {
     use youtube_core::youtube::downloads as dl;
     let session = state.session();
@@ -881,7 +901,7 @@ fn start_download(
     tauri::async_runtime::spawn(async move {
         let result = run_download(
             &app2, &client, &http, &solver, &gate, &progress_map, &video_id,
-            max_height, audio_only, subtitle_lang, session.as_ref(), &dir, &control,
+            max_height, audio_only, subtitle_lang, pick, session.as_ref(), &dir, &control,
         )
         .await;
         if let Ok(mut g) = cancels.lock() {
@@ -951,6 +971,7 @@ async fn run_download(
     max_height: u32,
     audio_only: bool,
     subtitle_lang: Option<String>,
+    pick: DownloadPick,
     session: Option<&Session>,
     dir: &Path,
     control: &Arc<AtomicU8>,
@@ -958,9 +979,22 @@ async fn run_download(
     use youtube_core::youtube::downloads as dl;
     let quality = if max_height == 0 { 1080 } else { max_height };
     let existing = dl::load_meta(dir, video_id);
-    // Already complete at this quality/mode: nothing to fetch.
+    // Same pick = same quality/mode and, when the modal named an
+    // exact rendition/track, the same itag/track. A different
+    // bitrate is a different download, not "already downloaded",
+    // and its partials must not resume into the new rendition.
+    let same_pick = |m: &dl::DownloadMeta| {
+        m.quality == quality
+            && m.audio_only == audio_only
+            && pick.audio_itag.is_none_or(|itag| m.audio_itag == 0 || m.audio_itag == itag)
+            && match &pick.audio_track_id {
+                Some(track) => &m.audio_track_id == track,
+                None => m.audio_track_id.is_empty(),
+            }
+    };
+    // Already complete at this quality/mode/pick: nothing to fetch.
     if let Some(m) = &existing {
-        if m.state == "complete" && m.quality == quality && m.audio_only == audio_only {
+        if m.state == "complete" && same_pick(m) {
             if let Some(item) = dl::list_all_downloads(dir).into_iter().find(|i| i.id == video_id) {
                 return Ok(item);
             }
@@ -968,12 +1002,24 @@ async fn run_download(
     }
     let resume = existing
         .as_ref()
-        .map(|m| m.state != "complete" && m.quality == quality && m.audio_only == audio_only)
+        .map(|m| m.state != "complete" && same_pick(m))
         .unwrap_or(false);
 
     // Resolve first (fresh URLs), so the queued entry already has
-    // its title/channel/quality persisted before it waits.
-    let info = youtube_core::youtube::player::resolve_stream(client, http, solver, video_id, session, quality).await?;
+    // its title/channel/quality persisted before it waits. The
+    // exact audio itag/track resolves here, not the AAC default.
+    let info = youtube_core::youtube::player::resolve_stream_with_audio_format(
+        client,
+        http,
+        solver,
+        video_id,
+        session,
+        quality,
+        pick.audio_track_id.as_deref(),
+        pick.audio_itag,
+        false,
+    )
+    .await?;
     // Prefer the best H.264 dash_pair (the ladder now leads with VP9
     // WebM per height, which must not land in an .mp4 download),
     // else any dash_pair, else progressive.
@@ -1006,6 +1052,10 @@ async fn run_download(
         total_bytes: existing.as_ref().map(|m| m.total_bytes).unwrap_or(0),
         done_bytes: existing.as_ref().map(|m| m.done_bytes).unwrap_or(0),
         audio_only,
+        audio_itag: stream.audio_itag.unwrap_or(0),
+        audio_bitrate: stream.audio_bitrate.unwrap_or(0),
+        audio_mime: stream.audio_mime.clone().unwrap_or_default(),
+        audio_track_id: stream.audio_track_id.clone().unwrap_or_default(),
         subtitle_lang: subtitle.as_ref().map(|s| s.language_code.clone()).unwrap_or_default(),
         subtitle_name: subtitle.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
         subtitle_none: want_lang.is_empty(),
@@ -1024,6 +1074,10 @@ async fn run_download(
             "channel": meta.channel,
             "quality": quality,
             "audioOnly": audio_only,
+            "audioItag": meta.audio_itag,
+            "audioBitrate": meta.audio_bitrate,
+            "audioMime": meta.audio_mime,
+            "audioTrackId": meta.audio_track_id,
         });
         if let Ok(mut g) = map.lock() {
             g.insert(p.video_id.clone(), payload.clone());
@@ -1048,6 +1102,10 @@ async fn run_download(
                 "channel": meta_q.channel,
                 "quality": quality,
                 "audioOnly": audio_only,
+                "audioItag": meta_q.audio_itag,
+                "audioBitrate": meta_q.audio_bitrate,
+                "audioMime": meta_q.audio_mime,
+                "audioTrackId": meta_q.audio_track_id,
             });
             if let Ok(mut g) = map_q.lock() {
                 g.insert(video_id.to_owned(), payload.clone());
@@ -1090,6 +1148,10 @@ async fn run_download(
             "channel": meta2.channel,
             "quality": quality,
             "audioOnly": audio_only,
+            "audioItag": meta2.audio_itag,
+            "audioBitrate": meta2.audio_bitrate,
+            "audioMime": meta2.audio_mime,
+            "audioTrackId": meta2.audio_track_id,
         });
         if let Ok(mut g) = map2.lock() {
             g.insert(p.video_id.clone(), payload.clone());
@@ -1371,9 +1433,9 @@ fn validate_downloads_dir(candidate: &Path, app_data: &Path, session_dir: &Path)
 /// stem keeps a folder change from sweeping up unrelated files
 /// that happen to share a suffix.
 fn is_download_file(name: &str) -> bool {
-    const SUFFIXES: [&str; 8] = [
-        ".video.mp4", ".audio.m4a", ".thumb.jpg", ".video.part", ".audio.part", ".json",
-        ".sub.vtt", ".sub.part",
+    const SUFFIXES: [&str; 9] = [
+        ".video.mp4", ".audio.m4a", ".audio.webm", ".thumb.jpg", ".video.part", ".audio.part",
+        ".json", ".sub.vtt", ".sub.part",
     ];
     for suffix in SUFFIXES {
         if let Some(stem) = name.strip_suffix(suffix) {

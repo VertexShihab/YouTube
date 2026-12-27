@@ -10,7 +10,7 @@
 import { icon } from "./icons.js";
 import { attachPlayer, qualityOptions } from "./yt-player.js";
 import { escapeHtml, formatDuration } from "./yt-state.js";
-import { liftCues, cueLines, cueFontPx, SUB_COLORS, SUB_EDGES, SUB_BGS, segmentEnabled, queueStep, pictureClickAction, IDLE_MS, CLICK_MS } from "./yt-chrome.js";
+import { liftCues, cueLines, cueFontPx, SUB_COLORS, SUB_EDGES, SUB_BGS, segmentEnabled, queueStep, pictureClickAction, playbackEnded, IDLE_MS, CLICK_MS } from "./yt-chrome.js";
 import { SPEEDS, normalizeSpeed, formatSpeed, preservePitch } from "./yt-speed.js";
 import { setTip, wireTooltips } from "./yt-tooltip.js";
 
@@ -40,6 +40,8 @@ let engine = null;
 let panel = null;
 let countdown = null;
 let returned = false;
+let endedHandled = false;
+let hasPlayed = false;
 
 function toast(msg, ms = 3000) {
   const t = $("pip-toast");
@@ -204,6 +206,8 @@ async function loadSession(payload, { startAt, resumePlay } = {}) {
   S = payload;
   paintCueStyle();
   returned = false;
+  endedHandled = false;
+  hasPlayed = false;
   dismissCountdown();
   closePanel();
   $("pip-title").textContent = S.title || "YouTube";
@@ -309,7 +313,27 @@ function stepQueue(dir) {
   if (!next) { toast(dir > 0 ? "No next video" : "No previous video", 1800); return; }
   goTo(next.id);
 }
+function checkPlaybackEnd(waiting) {
+  if (!S || countdown || endedHandled) return false;
+  let bufferedEnd = 0;
+  try {
+    for (let i = 0; i < (video.buffered?.length || 0); i++) {
+      if (video.currentTime >= video.buffered.start(i) - 0.25) bufferedEnd = Math.max(bufferedEnd, video.buffered.end(i));
+    }
+  } catch { /* ignore */ }
+  if (!playbackEnded({
+    currentTime: video.currentTime, duration: video.duration, paused: video.paused,
+    seeking: video.seeking, hasPlayed, bufferedEnd, waiting,
+  })) return false;
+  setLoading(false);
+  try { video.pause(); } catch { /* ignore */ }
+  onEnded();
+  return true;
+}
 function onEnded() {
+  if (endedHandled) return;
+  endedHandled = true;
+  setLoading(false);
   report();
   const next = queueStep(S?.queue, S?.videoId, 1);
   if (!next || S.autoplayNext === false) return;
@@ -553,10 +577,14 @@ function wire() {
   });
   video.addEventListener("play", () => { paintPlay(); wakeChrome(); report(); });
   video.addEventListener("pause", () => { paintPlay(); wakeChrome(); report(); });
-  video.addEventListener("timeupdate", () => { paintTime(); renderCues(); });
+  video.addEventListener("timeupdate", () => { paintTime(); renderCues(); checkPlaybackEnd(false); });
+  video.addEventListener("waiting", () => checkPlaybackEnd(true));
+  video.addEventListener("seeked", () => {
+    if ((video.currentTime || 0) < (video.duration || Infinity) - 2) endedHandled = false;
+  });
   video.addEventListener("loadedmetadata", paintTime);
   video.addEventListener("canplay", () => setLoading(false));
-  video.addEventListener("playing", () => setLoading(false));
+  video.addEventListener("playing", () => { hasPlayed = true; setLoading(false); });
   video.addEventListener("ended", onEnded);
   // Picture click = clean-view switch (watch rule), never pause.
   // A drag (window move / resize grab) must not count as a click, and
@@ -576,6 +604,7 @@ function wire() {
       const action = pictureClickAction({ chromeHidden: chromeHidden(), ended: video.ended });
       if (action === "replay") {
         dismissCountdown();
+        endedHandled = false;
         engine?.seekTo(0);
         video.play().catch(() => {});
         wakeChrome();

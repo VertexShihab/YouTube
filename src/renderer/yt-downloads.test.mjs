@@ -235,16 +235,16 @@ test("pause/resume/cancel/start-options go through the bridge api", async () => 
   assert.equal(await dl.downloadPause(api, "v1"), true);
   assert.equal(await dl.downloadResume(api, "v1"), true);
   assert.equal(await dl.downloadCancel(api, "v1"), true);
-  await dl.downloadStartEx(api, "v1", 720, { audioOnly: true, subtitleLang: "bn" });
+  await dl.downloadStartEx(api, "v1", 720, { audioOnly: true, subtitleLang: "bn", audioItag: 251, audioTrackId: "hi.5" });
   await dl.downloadStartEx(api, "v2", 0, { subtitleLang: "" }); // "" = no subtitles
   await dl.downloadStartEx(api, "v3", 360); // defaults: video, backend subtitle pick
   assert.deepEqual(calls, [
     ["pause", "v1"],
     ["resume", "v1"],
     ["cancel", "v1"],
-    ["start", "v1", 720, { audioOnly: true, subtitleLang: "bn" }],
-    ["start", "v2", 0, { audioOnly: false, subtitleLang: "" }],
-    ["start", "v3", 360, { audioOnly: false, subtitleLang: null }],
+    ["start", "v1", 720, { audioOnly: true, subtitleLang: "bn", audioItag: 251, audioTrackId: "hi.5" }],
+    ["start", "v2", 0, { audioOnly: false, subtitleLang: "", audioItag: null, audioTrackId: null }],
+    ["start", "v3", 360, { audioOnly: false, subtitleLang: null, audioItag: null, audioTrackId: null }],
   ]);
   // An api without the bridge methods: resume reports false so the
   // caller can fresh-start; the rest fail loudly, never silently.
@@ -278,19 +278,75 @@ test("subtitle tracks for the modal: dedupe, no auto-translated, backend default
   assert.deepEqual(dl.downloadSubtitleTracks(undefined), []);
 });
 
-test("downloadModalSize follows the player, clamped smaller", () => {
-  // Fullscreen 1920x1080 player: capped compact, never huge.
+test("downloadModalSize follows the player, AniFam roomy", () => {
+  // Fullscreen 1920x1080 player: capped roomy, never huge.
   assert.deepEqual(dl.downloadModalSize({ width: 1920, height: 1080 }, { width: 1920, height: 1080 }),
-    { width: 384, maxHeight: 560 });
-  // Windowed watch slot 900x506: 40% width, 92% height.
+    { width: 500, maxHeight: 680 });
+  // Windowed watch slot 900x506: 52% width; height takes what
+  // the open list needs, capped by the viewport, not the player.
   assert.deepEqual(dl.downloadModalSize({ width: 900, height: 506 }, { width: 1400, height: 900 }),
-    { width: 360, maxHeight: 466 });
-  // Small player: floor sizes, still inside the viewport.
+    { width: 468, maxHeight: 680 });
+  // Small player: floor width, viewport-capped height.
   assert.deepEqual(dl.downloadModalSize({ width: 480, height: 270 }, { width: 800, height: 600 }),
-    { width: 300, maxHeight: 320 });
-  // No player: compact default.
+    { width: 400, maxHeight: 552 });
+  // No player: AniFam-sized default.
   assert.deepEqual(dl.downloadModalSize(null, { width: 1400, height: 900 }),
-    { width: 360, maxHeight: 560 });
+    { width: 460, maxHeight: 680 });
   // Narrow viewport wins over the floor.
   assert.equal(dl.downloadModalSize({ width: 900, height: 506 }, { width: 320, height: 600 }).width, 294);
+});
+
+test("audio choices: every rendition, default preselected, exact size", () => {
+  // Live VISIONOS probe shape (dQw4w9WgXcQ): five renditions.
+  const stream = {
+    kind: "dash_pair", height: 720, audioUrl: "https://x/a140",
+    audioItag: 140, audioBitrate: 130677, audioMime: 'audio/mp4; codecs="mp4a.40.2"',
+    audioOptions: [
+      { itag: 139, bitrate: 50152, mime: 'audio/mp4; codecs="mp4a.40.5"', codec: "AAC", contentLength: 1300631 },
+      { itag: 140, bitrate: 130677, mime: 'audio/mp4; codecs="mp4a.40.2"', codec: "AAC", contentLength: 3449447 },
+      { itag: 249, bitrate: 49496, mime: 'audio/webm; codecs="opus"', codec: "Opus", contentLength: 1231355 },
+      { itag: 250, bitrate: 65508, mime: 'audio/webm; codecs="opus"', codec: "Opus", contentLength: 1628559 },
+      { itag: 251, bitrate: 136544, mime: 'audio/webm; codecs="opus"', codec: "Opus", contentLength: 3433755 },
+    ],
+  };
+  const choices = dl.downloadAudioChoices([stream]);
+  assert.deepEqual(choices.map((c) => c.itag), [251, 140, 250, 139, 249]);
+  assert.deepEqual(choices.map((c) => c.label),
+    ["137 kbps · Opus", "131 kbps · AAC", "66 kbps · Opus", "50 kbps · AAC", "49 kbps · Opus"]);
+  assert.equal(choices.find((c) => c.isDefault).itag, 140);
+  assert.equal(dl.downloadAudioChoiceBytes(choices[0], 213), 3433755);
+  assert.match(
+    dl.downloadSizeLine([stream], 720, { audioOnly: true, audioChoice: choices[0] }),
+    /Audio only · 137 kbps · Opus · about 3\.3 MB/);
+  // Legacy payload without options synthesizes its one rendition.
+  const legacy = dl.downloadAudioChoices([
+    { kind: "dash_pair", audioUrl: "https://x/a", audioBitrate: 128000 },
+  ]);
+  assert.equal(legacy.length, 1);
+  assert.equal(legacy[0].label, "128 kbps");
+  assert.equal(dl.audioBadge({ audioBitrate: 136544, audioMime: "audio/webm; codecs=\"opus\"" }), "137 kbps Opus");
+});
+
+test("confirmation is an animated icon with no visible text", () => {
+  const html = dl.downloadConfirmationHtml("started", "Download started");
+  assert.match(html, /class="df-disc"/);
+  assert.match(html, /class="df-ring"/);
+  assert.match(html, /class="df-tick"/);
+  assert.doesNotMatch(html, /accent|dl-confirm/);
+  assert.match(html, /aria-label="Download started"/);
+  const visible = html.replace(/<[^>]+>/g, "").trim();
+  assert.equal(visible, "");
+  assert.match(dl.downloadConfirmationHtml("already", "Already downloaded"), /df-tick/);
+});
+
+test("subtitle switch owns none: AniFam toggle, language box only while on", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("./yt-downloads.js", import.meta.url), "utf8");
+  assert.match(src, /id="yt-dl-subs-switch" role="switch"/);
+  assert.match(src, /aria-label="Download subtitles"/);
+  assert.match(src, /Subtitles <span class="dl-subs-with">with this video<\/span>/);
+  assert.match(src, /id="yt-dl-subtitles-box"\$\{subsOn \? "" : " hidden"\}/);
+  assert.match(src, /subtitleLang = ""; \/\/ off = no subtitles/);
+  assert.match(src, /setBoxOpen\(sBtn, sList, true\)/);
+  assert.doesNotMatch(src, /\{ value: "", label: "None" \}/);
 });

@@ -1,5 +1,6 @@
-//! Offline downloads: save the watched video's H.264 file and AAC audio file
-//! as a pair (`{id}.video.mp4` + `{id}.audio.m4a`) inside the downloads
+//! Offline downloads: save the watched video's H.264 file and chosen
+//! audio file as a pair (`{id}.video.mp4` + `{id}.audio.m4a` for AAC,
+//! `{id}.audio.webm` for Opus) inside the downloads
 //! folder, with metadata in `{id}.json`, so the offline player can play them
 //! synchronized exactly like the online player. HLS-only streams aren't
 //! downloadable (no muxer here).
@@ -92,6 +93,17 @@ pub struct DownloadMeta {
     pub done_bytes: u64,
     #[serde(default)]
     pub audio_only: bool,
+    /// Chosen audio rendition (`itag`); 0 on pre-upgrade entries.
+    /// Resume re-resolves this exact format, not the AAC default.
+    #[serde(default)]
+    pub audio_itag: u32,
+    #[serde(default)]
+    pub audio_bitrate: u64,
+    #[serde(default)]
+    pub audio_mime: String,
+    /// Chosen audio track id; empty = original/default track.
+    #[serde(default)]
+    pub audio_track_id: String,
     /// Chosen subtitle track (single track; file is `{id}.sub.vtt`).
     #[serde(default)]
     pub subtitle_lang: String,
@@ -160,6 +172,10 @@ pub struct DownloadListItem {
     pub error: String,
     pub quality: u32,
     pub audio_only: bool,
+    pub audio_itag: u32,
+    pub audio_bitrate: u64,
+    pub audio_mime: String,
+    pub audio_track_id: String,
     pub downloaded_at: u64,
 }
 
@@ -185,6 +201,37 @@ pub fn write_meta(dir: &Path, meta: &DownloadMeta) {
         if std::fs::write(&tmp, bytes).is_ok() {
             let _ = std::fs::rename(&tmp, meta_path(dir, &meta.id));
         }
+    }
+}
+
+/// File extension for an audio mime: Opus is WebM, AAC (and the
+/// pre-upgrade default) is M4A. Naming Opus `.m4a` would lie to
+/// every player that trusts the extension.
+pub fn audio_extension(mime: &str) -> &'static str {
+    if mime.contains("opus") || mime.starts_with("audio/webm") {
+        "webm"
+    } else {
+        "m4a"
+    }
+}
+
+fn audio_path_for(dir: &Path, id: &str, mime: &str) -> PathBuf {
+    dir.join(format!("{id}.audio.{}", audio_extension(mime)))
+}
+
+/// The saved audio file, whichever container it is. The meta's
+/// mime wins when both exist (a re-download in the other codec
+/// leaves the old file until the new one lands).
+fn existing_audio_path(dir: &Path, id: &str, mime: &str) -> PathBuf {
+    let preferred = audio_path_for(dir, id, mime);
+    if preferred.exists() {
+        return preferred;
+    }
+    let other = audio_path_for(dir, id, if audio_extension(mime) == "webm" { "audio/mp4" } else { "audio/webm" });
+    if other.exists() {
+        other
+    } else {
+        preferred
     }
 }
 
@@ -974,9 +1021,23 @@ async fn download_video_inner(
 ) -> Result<PathBuf, YtError> {
     tokio::fs::create_dir_all(dir).await.map_err(|e| YtError::Other(e.to_string()))?;
     let video_path = dir.join(format!("{video_id}.video.mp4"));
-    let audio_path = dir.join(format!("{video_id}.audio.m4a"));
+    let audio_mime = stream.audio_mime.clone().unwrap_or_default();
+    let audio_path = audio_path_for(dir, video_id, &audio_mime);
     let mut meta = DownloadMeta { id: video_id.to_owned(), ..meta };
     meta.audio_only = options.audio_only;
+    // The stream is the truth for which rendition actually landed
+    // (a vanished pick falls back in the resolver); persist that,
+    // so resume/list never claim a bitrate the file is not.
+    if stream.audio_url.is_some() {
+        meta.audio_itag = stream.audio_itag.unwrap_or(meta.audio_itag);
+        meta.audio_bitrate = stream.audio_bitrate.unwrap_or(meta.audio_bitrate);
+        if !audio_mime.is_empty() {
+            meta.audio_mime = audio_mime;
+        }
+        if let Some(track) = &stream.audio_track_id {
+            meta.audio_track_id = track.clone();
+        }
+    }
     if let Some(sub) = &options.subtitle {
         meta.subtitle_lang = sub.language_code.clone();
         meta.subtitle_name = sub.name.clone();
@@ -1028,6 +1089,7 @@ fn saved_bytes(dir: &Path, id: &str) -> u64 {
     file_len(&dir.join(format!("{id}.video.mp4")))
         + part_saved_bytes(&dir.join(format!("{id}.video.part")))
         + file_len(&dir.join(format!("{id}.audio.m4a")))
+        + file_len(&dir.join(format!("{id}.audio.webm")))
         + part_saved_bytes(&dir.join(format!("{id}.audio.part")))
 }
 
@@ -1056,17 +1118,35 @@ async fn run_transfer(
         }
     }
 
-    // (url, dest, known total) per file, in transfer order.
+    // (url, dest, known total) per file, in transfer order. The
+    // chosen audio rendition declares its size, so progress starts
+    // honest instead of growing when the audio total lands.
+    let audio_known = stream
+        .audio_options
+        .iter()
+        .find(|o| Some(o.itag) == stream.audio_itag)
+        .and_then(|o| o.content_length)
+        .unwrap_or(0);
     let mut files: Vec<(String, PathBuf, u64)> = Vec::new();
     if options.audio_only {
-        files.push((audio_only_target(stream)?, audio_path.to_path_buf(), 0));
+        files.push((audio_only_target(stream)?, audio_path.to_path_buf(), audio_known));
         meta.audio = true;
     } else {
         let (video_url, audio_url) = download_targets(stream)?;
         meta.audio = audio_url.is_some();
         files.push((video_url, video_path.to_path_buf(), stream.content_length.unwrap_or(0)));
         if let Some(au) = audio_url {
-            files.push((au, audio_path.to_path_buf(), 0));
+            files.push((au, audio_path.to_path_buf(), audio_known));
+        }
+    }
+    if !options.resume {
+        // A fresh pick (quality/bitrate/track changed) must not
+        // append to a partial of the old rendition: same `.part`
+        // name, different bytes. Resume keeps them, fresh clears.
+        for (_, dest, _) in &files {
+            let part = dest.with_extension("part");
+            let _ = tokio::fs::remove_file(&part).await;
+            let _ = tokio::fs::remove_file(segments_path(&part)).await;
         }
     }
 
@@ -1155,8 +1235,14 @@ async fn run_transfer(
         // Replacing a video download with audio-only must not leave
         // the old video listed as current.
         let _ = tokio::fs::remove_file(video_path).await;
-    } else if !meta.audio {
-        let _ = tokio::fs::remove_file(audio_path).await;
+    }
+    // The other audio container is stale once this one landed
+    // (AAC <-> Opus re-download), and both are stale with no audio.
+    for ext in ["m4a", "webm"] {
+        let candidate = dir.join(format!("{video_id}.audio.{ext}"));
+        if !meta.audio || candidate != audio_path {
+            let _ = tokio::fs::remove_file(candidate).await;
+        }
     }
     if let Some(sub) = &options.subtitle {
         download_subtitle(http, dir, video_id, sub).await;
@@ -1267,7 +1353,7 @@ pub fn list_all_downloads(dir: &Path) -> Vec<DownloadListItem> {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let video = dir.join(format!("{id}.video.mp4"));
-        let audio = dir.join(format!("{id}.audio.m4a"));
+        let audio = existing_audio_path(dir, id, &meta.audio_mime);
         let thumb = dir.join(format!("{id}.thumb.jpg"));
         let sub = dir.join(format!("{id}.sub.vtt"));
         let video_part = dir.join(format!("{id}.video.part"));
@@ -1318,6 +1404,10 @@ pub fn list_all_downloads(dir: &Path) -> Vec<DownloadListItem> {
             error: meta.error.clone(),
             quality: meta.quality,
             audio_only: meta.audio_only,
+            audio_itag: meta.audio_itag,
+            audio_bitrate: meta.audio_bitrate,
+            audio_mime: meta.audio_mime.clone(),
+            audio_track_id: meta.audio_track_id.clone(),
             downloaded_at: meta.downloaded_at,
         });
     }
@@ -1357,8 +1447,8 @@ pub fn remove_partial(dir: &Path, id: &str) {
         let _ = std::fs::remove_file(dir.join(format!("{id}.{ext}")));
     }
     let video = dir.join(format!("{id}.video.mp4"));
-    let audio = dir.join(format!("{id}.audio.m4a"));
     let meta = load_meta(dir, id);
+    let audio = existing_audio_path(dir, id, meta.as_ref().map(|m| m.audio_mime.as_str()).unwrap_or_default());
     let has_complete = match &meta {
         Some(m) if m.audio_only => audio.exists(),
         Some(_) => video.exists(),
@@ -1368,7 +1458,9 @@ pub fn remove_partial(dir: &Path, id: &str) {
         if let Some(mut m) = meta {
             m.state = "complete".into();
             m.error = String::new();
-            m.done_bytes = file_len(&video) + file_len(&audio);
+            m.done_bytes = file_len(&video)
+                + file_len(&dir.join(format!("{id}.audio.m4a")))
+                + file_len(&dir.join(format!("{id}.audio.webm")));
             m.total_bytes = m.done_bytes;
             write_meta(dir, &m);
         }
@@ -1381,7 +1473,7 @@ pub fn remove_partial(dir: &Path, id: &str) {
 
 /// Removes a download's files (media, meta, thumb, subtitle, partials).
 pub fn remove_download(dir: &Path, id: &str) -> Result<(), YtError> {
-    for ext in ["video.mp4", "audio.m4a", "json", "thumb.jpg", "sub.vtt", "video.part", "audio.part", "sub.part", "video.segments.json", "audio.segments.json"] {
+    for ext in ["video.mp4", "audio.m4a", "audio.webm", "json", "thumb.jpg", "sub.vtt", "video.part", "audio.part", "sub.part", "video.segments.json", "audio.segments.json"] {
         let p = dir.join(format!("{id}.{ext}"));
         if p.exists() {
             std::fs::remove_file(&p).map_err(|e| YtError::Other(e.to_string()))?;
@@ -1655,10 +1747,15 @@ mod tests {
         ).await;
         let dir = temp_dir("audioonly");
         let http = reqwest::Client::new();
+        // Opus pick: the file must be .webm, never Opus-in-.m4a.
+        std::fs::write(dir.join("a1.audio.m4a"), b"old-aac").unwrap();
         let stream = StreamChoice {
             kind: "dash_pair".into(),
             url: format!("{base}/video"),
             audio_url: Some(format!("{base}/audio")),
+            audio_itag: Some(251),
+            audio_bitrate: Some(136_544),
+            audio_mime: Some("audio/webm; codecs=\"opus\"".into()),
             ..Default::default()
         };
         let control = Arc::new(AtomicU8::new(DL_RUN));
@@ -1673,15 +1770,20 @@ mod tests {
         };
         let path = download_video_ex(&http, "a1", &stream, DownloadMeta { title: "A".into(), ..Default::default() }, &dir, control, opts, |_| {})
             .await.unwrap();
-        assert!(path.ends_with("a1.audio.m4a"));
+        assert!(path.ends_with("a1.audio.webm"));
+        assert!(!dir.join("a1.audio.m4a").exists(), "stale AAC container removed");
         assert!(!dir.join("a1.video.mp4").exists(), "audio-only saves no video file");
         assert!(dir.join("a1.sub.vtt").exists(), "subtitle saved beside it");
         let listed = list_all_downloads(&dir);
         assert_eq!(listed.len(), 1);
         assert!(listed[0].complete && listed[0].audio_only);
+        assert_eq!(listed[0].audio_itag, 251);
+        assert_eq!(listed[0].audio_bitrate, 136_544);
+        assert!(listed[0].path.ends_with("a1.audio.webm"));
         assert!(listed[0].subtitle_path.is_some());
         assert_eq!(listed[0].subtitle_lang, "en");
         remove_download(&dir, "a1").unwrap();
+        assert!(!dir.join("a1.audio.webm").exists());
         assert!(!dir.join("a1.sub.vtt").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

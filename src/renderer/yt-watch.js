@@ -534,19 +534,20 @@ export function posterForMeta(meta, videoId) {
 }
 
 /**
- * Poster + spinner + stage label filling the player slot. With
- * `stage: null` the overlay is poster only: once the full page is
- * painted the player chrome attaches over the slot with its own
- * loading title card (spinner + "LOADING VIDEO…"), and a second
- * spinner/stage here doubled the indicator.
+ * AniFam loading card filling the player slot: blurred poster
+ * backdrop + sharp thumbnail card + spinner only, no caption
+ * text below it (Shihab). This overlay stays over the slot through the shell,
+ * the in-place fill and the player attach until the first frame
+ * presents, so the card must live here — the player chrome's own
+ * loading card underneath was never visible on a watch open
+ * (2026-12-27 report: full thumbnail + spinner, no card).
+ * `stage: null` (attach phase) shows the same card; it is one
+ * stage end to end, no second indicator.
  */
 export function renderWatchLoadOverlay(meta, videoId, stage = "loading") {
-  // Single loading stage: poster + spinner, no stage text. The
-  // title is already in the header below; a second "Loading
-  // video" label here plus the chrome title card was the
-  // double-stage flicker. stage=null is the attach phase:
-  // poster only, the chrome spinner is the one indicator then.
   const poster = posterForMeta(meta, videoId);
+  const m = meta || {};
+  const initial = (m.title || "").trim().match(/[\p{L}\p{N}]/u)?.[0];
   return (
     `<div class="yt-watch-load" id="yt-watch-loading" role="status" aria-label="Loading video">` +
     // img-fade+loaded pre-applied: paintPage (yt-shell) tags every
@@ -554,12 +555,13 @@ export function renderWatchLoadOverlay(meta, videoId, stage = "loading") {
     // must never be faded by that pass.
     (poster ? `<img class="yt-watch-load-poster img-fade loaded" src="${escapeHtml(poster)}" alt="" fetchpriority="high" decoding="async" />` : "") +
     `<div class="yt-watch-load-shade"></div>` +
-    (stage
-      ? `<div class="yt-watch-load-center">` +
-        `<span class="yt-watch-spinner" aria-hidden="true"></span>` +
-        `</div>`
-      : "") +
-    `</div>`
+    `<div class="yt-watch-load-center">` +
+    `<div class="yt-watch-load-art" aria-hidden="true">` +
+    `<div class="yt-watch-load-art-fallback"><span class="yt-watch-load-art-initial">${escapeHtml(initial ? initial.toUpperCase() : "Y")}</span><i></i></div>` +
+    (poster ? `<img class="yt-watch-load-art-img img-fade loaded" src="${escapeHtml(poster)}" alt="" decoding="async" />` : "") +
+    `</div>` +
+    `<div class="yt-watch-load-status"><span class="yt-watch-spinner" aria-hidden="true"></span></div>` +
+    `</div></div>`
   );
 }
 
@@ -783,6 +785,8 @@ export function upgradePosterWhenDecoded(overlay, url, { createImage } = {}) {
     if (current) {
       if (current.getAttribute("src") === url) return false;
       current.src = url; // decoded already: paints in the same frame
+      const art = overlay.querySelector?.(".yt-watch-load-art-img") || null;
+      if (art) art.src = url;
       return true;
     }
     // No poster in the shell (none known at click): insert the
@@ -955,7 +959,9 @@ export function fillWatchShell(root, { videoId, details, related, userQueue, cha
   }
   // Fresher poster only once decoded; the shell poster never blanks.
   const overlay = root.querySelector("#yt-watch-loading");
-  if (overlay) upgradePosterWhenDecoded(overlay, posterForMeta(d, videoId));
+  if (overlay) {
+    upgradePosterWhenDecoded(overlay, posterForMeta(d, videoId));
+  }
 
   const titleEl = root.querySelector(".wp-title");
   if (titleEl && d.title && titleEl.textContent !== d.title) {

@@ -819,19 +819,18 @@ export function heroThumbCandidates(video) {
 }
 
 /**
- * Featured art framing: Fit, never Crop. The whole thumbnail is
- * visible (background-size:contain, right-aligned so the title
- * keeps the left side); styles.css paints the same image blurred
- * and darkened behind it, so the empty hero width is filled with
- * the thumbnail's own colours instead of a zoomed crop. Pure.
+ * Featured art framing: Stretch, never Crop (VLC style). The
+ * whole thumbnail fills the card (background-size:100% 100%),
+ * aspect changes to the card's, nothing is cut and there is no
+ * zoom. Pure.
  */
 export function heroThumbCrop(width, height) {
   const w = Number(width) || 0;
   const h = Number(height) || 0;
   const aspect = w && h ? w / h : 16 / 9;
   return {
-    backgroundSize: "contain",
-    backgroundPosition: "100% 50%",
+    backgroundSize: "100% 100%",
+    backgroundPosition: "center",
     letterboxed: aspect > 1.2 && aspect < 1.45,
   };
 }

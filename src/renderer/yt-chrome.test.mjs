@@ -48,6 +48,10 @@ test("cinema mode: icon-only button, tooltip switch, T key, wide layout", async 
   assert.match(watchCss, /body\.cinema \.wp-slot \{[^}]*grid-column: 1 \/ -1/);
   assert.match(watchCss, /body\.cinema \.wp-side \{[^}]*grid-column: 2; grid-row: 2/);
   assert.match(watchCss, /\.controls #p-cinema,/);
+  // Fullscreen: button hidden, T is a no-op (windowed layout
+  // preference untouched); both return on exit.
+  assert.match(watchCss, /#player-root:fullscreen \.controls #p-cinema \{ display: none; \}/);
+  assert.match(chromeJs, /function toggleCinema\(\) \{\r?\n(?:.*\r?\n)*?  if \(document\.fullscreenElement\) return;/);
   // On state is CC-style fill + dot, never the accent colour:
   // filled white screen with a dark centre dot, white button,
   // small white dot under it.
@@ -244,6 +248,17 @@ test("picture click toggles chrome, never pauses (AniFam port)", () => {
   assert.equal(chrome.pictureClickAction({ ended: true }), "replay");
   assert.equal(chrome.pictureClickAction({ ended: true, chromeHidden: true }), "replay");
   assert.equal(chrome.pictureClickAction({ mini: true, ended: true }), "toggle-play");
+});
+
+test("playbackEnded: tail stall counts as ended, mid-video does not", () => {
+  const base = { duration: 230, hasPlayed: true };
+  assert.equal(chrome.playbackEnded({ ...base, currentTime: 229.85 }), true);
+  assert.equal(chrome.playbackEnded({ ...base, currentTime: 229.4, bufferedEnd: 229.45, waiting: true }), true);
+  assert.equal(chrome.playbackEnded({ ...base, currentTime: 229.4, bufferedEnd: 229.45 }), false);
+  assert.equal(chrome.playbackEnded({ ...base, currentTime: 220, bufferedEnd: 220, waiting: true }), false);
+  assert.equal(chrome.playbackEnded({ ...base, currentTime: 229.9, paused: true }), false);
+  assert.equal(chrome.playbackEnded({ ...base, currentTime: 229.9, seeking: true }), false);
+  assert.equal(chrome.playbackEnded({ duration: 230, currentTime: 229.9 }), false);
 });
 
 test("countdown keys: Space replays, Enter advances", () => {

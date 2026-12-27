@@ -37,7 +37,7 @@ use crate::youtube::clients::{Client, ANDROID, TVHTML5, VISIONOS, WEB};
 use crate::youtube::error::YtError;
 use crate::youtube::innertube::{is_login_required, playability_reason, InnertubeClient};
 use crate::youtube::jsc::{Player, Script, Solver};
-use crate::youtube::models::{AudioTrack, ByteRange, Storyboard, StoryboardLevel, StreamChoice, Subtitle, VideoDetails};
+use crate::youtube::models::{AudioFormatChoice, AudioTrack, ByteRange, Storyboard, StoryboardLevel, StreamChoice, Subtitle, VideoDetails};
 use crate::youtube::parse;
 use crate::youtube::sanitize::strip_ads;
 use crate::youtube::session::Session;
@@ -293,7 +293,16 @@ pub fn merge_vp9_streams(existing: Vec<StreamChoice>, web: Vec<StreamChoice>) ->
     // the primary (possibly dubbed) audio.
     let primary = existing.iter().find(|s| s.kind == "dash_pair");
     let primary_audio = primary.and_then(|s| s.audio_url.clone());
-    let primary_track = primary.map(|s| (s.audio_track_id.clone(), s.audio_language.clone(), s.audio_bitrate));
+    let primary_track = primary.map(|s| {
+        (
+            s.audio_track_id.clone(),
+            s.audio_language.clone(),
+            s.audio_bitrate,
+            s.audio_itag,
+            s.audio_mime.clone(),
+            s.audio_options.clone(),
+        )
+    });
     let mut out = existing;
     for mut s in web {
         if s.kind != "dash_pair" {
@@ -309,10 +318,13 @@ pub fn merge_vp9_streams(existing: Vec<StreamChoice>, web: Vec<StreamChoice>) ->
         }
         if let Some(au) = &primary_audio {
             s.audio_url = Some(au.clone());
-            if let Some((track_id, language, audio_bitrate)) = &primary_track {
+            if let Some((track_id, language, audio_bitrate, audio_itag, audio_mime, audio_options)) = &primary_track {
                 s.audio_track_id = track_id.clone();
                 s.audio_language = language.clone();
                 s.audio_bitrate = *audio_bitrate;
+                s.audio_itag = *audio_itag;
+                s.audio_mime = audio_mime.clone();
+                s.audio_options = audio_options.clone();
             }
         }
         out.push(s);
@@ -342,6 +354,7 @@ async fn fetch_vp9(
     session: Option<&Session>,
     max_height: u32,
     audio_track_id: Option<&str>,
+    audio_itag: Option<u32>,
 ) -> Option<(Vec<StreamChoice>, Vec<Subtitle>)> {
     if std::env::var_os("YT_NO_VP9").is_some() { return None; }
     let work = async {
@@ -352,7 +365,7 @@ async fn fetch_vp9(
         let mut captions = extract_subtitles(&resp);
         let needs = needs_solve(&resp);
         let web_player: Option<Player> = if needs { solver.player(http, Script::Web).await.ok() } else { None };
-        let mut streams = solved_streams_filtered(&resp, web_player.as_ref(), solver, audio_track_id, max_height, true).await;
+        let mut streams = solved_streams_filtered(&resp, web_player.as_ref(), solver, audio_track_id, audio_itag, max_height, true).await;
         // Retry with the signature timestamp only when the answer
         // actually carried VP9 formats that failed to solve. A
         // video with no VP9 encode at all (low-res, some live
@@ -385,7 +398,7 @@ async fn fetch_vp9(
                         {
                             captions = second_captions;
                         }
-                        streams = solved_streams_filtered(&second, Some(&pl), solver, audio_track_id, max_height, true).await;
+                        streams = solved_streams_filtered(&second, Some(&pl), solver, audio_track_id, audio_itag, max_height, true).await;
                     }
                 }
             }
@@ -702,9 +715,26 @@ pub fn parse_storyboard_spec(spec: &str, recommended_level: Option<u32>) -> Opti
 /// with no `audioTrack` belongs to the synthetic `default` track.
 /// Falls back to any track's best format when the wanted track has no
 /// usable rendition, so playback never goes silent over a missing dub.
-fn pick_audio_format<'a>(formats: &'a [Value], track_id: Option<&str>, usable: impl Fn(&Value) -> bool) -> Option<&'a Value> {
+fn audio_of_track(f: &Value, track_id: Option<&str>) -> bool {
+    match track_id {
+        None | Some("default") => f.get("audioTrack").is_none(),
+        Some(id) => f.pointer("/audioTrack/id").and_then(Value::as_str) == Some(id),
+    }
+}
+
+fn pick_audio_format<'a>(
+    formats: &'a [Value],
+    track_id: Option<&str>,
+    audio_itag: Option<u32>,
+    usable: impl Fn(&Value) -> bool,
+) -> Option<&'a Value> {
     let rank = |f: &Value| {
-        let itag = f["itag"].as_u64().unwrap_or(0);
+        let itag = value_u64(&f["itag"]).unwrap_or(0);
+        // A download pick is exact: that rendition wins over the
+        // playback default. If YouTube no longer offers it, the
+        // normal default below still gives a playable/downloadable
+        // file instead of failing the whole download.
+        let exact = audio_itag.is_some_and(|wanted| itag == u64::from(wanted));
         let preferred = if itag == 140 {
             4
         } else if itag == 139 {
@@ -714,17 +744,58 @@ fn pick_audio_format<'a>(formats: &'a [Value], track_id: Option<&str>, usable: i
         } else {
             1
         };
-        (preferred, value_u64(&f["bitrate"]).unwrap_or(0))
-    };
-    let of_track = |f: &Value| match track_id {
-        None | Some("default") => f.get("audioTrack").is_none(),
-        Some(id) => f.pointer("/audioTrack/id").and_then(Value::as_str) == Some(id),
+        (exact, preferred, value_u64(&f["bitrate"]).unwrap_or(0))
     };
     formats
         .iter()
-        .filter(|f| is_audio_format(f) && usable(f) && of_track(f))
+        .filter(|f| is_audio_format(f) && usable(f) && audio_of_track(f, track_id))
         .max_by_key(|f| rank(f))
         .or_else(|| formats.iter().filter(|f| is_audio_format(f) && usable(f)).max_by_key(|f| rank(f)))
+}
+
+/// Every usable audio rendition of one track, best bitrate first.
+/// Live VISIONOS probe (dQw4w9WgXcQ, 2026-12-27): 251 Opus
+/// 136544, 140 AAC 130677, 250 Opus 65508, 139 AAC 50152 and
+/// 249 Opus 49496, all direct URLs. The old picker kept only 140
+/// and threw the rest away, so the download modal could only ever
+/// show one bitrate. Multi-track responses repeat the same itags
+/// per track, so this filters to the selected track first.
+fn audio_format_choices(
+    formats: &[Value],
+    track_id: Option<&str>,
+    usable: impl Fn(&Value) -> bool,
+) -> Vec<AudioFormatChoice> {
+    let mut out: Vec<AudioFormatChoice> = Vec::new();
+    for f in formats.iter().filter(|f| is_audio_format(f) && usable(f) && audio_of_track(f, track_id)) {
+        let itag = value_u64(&f["itag"]).unwrap_or(0).min(u32::MAX as u64) as u32;
+        if itag == 0 || out.iter().any(|o| o.itag == itag) {
+            continue;
+        }
+        let mime = f["mimeType"].as_str().unwrap_or_default().to_owned();
+        let codec = if mime.contains("opus") {
+            "Opus"
+        } else if mime.contains("mp4a") {
+            "AAC"
+        } else {
+            "Audio"
+        };
+        out.push(AudioFormatChoice {
+            itag,
+            bitrate: value_u64(&f["bitrate"]).filter(|b| *b > 0),
+            mime,
+            codec: codec.to_owned(),
+            content_length: value_u64(&f["contentLength"]).filter(|b| *b > 0),
+            approx_duration_ms: value_u64(&f["approxDurationMs"]).filter(|b| *b > 0),
+        });
+    }
+    out.sort_by(|a, b| {
+        b.bitrate
+            .unwrap_or(0)
+            .cmp(&a.bitrate.unwrap_or(0))
+            .then_with(|| a.codec.cmp(&b.codec))
+            .then_with(|| b.itag.cmp(&a.itag))
+    });
+    out
 }
 
 /// A player-response number that may arrive as a JSON number or a
@@ -772,6 +843,19 @@ pub fn pick_streams(resp: &Value, max_height: u32) -> Result<Vec<StreamChoice>, 
 /// track, falling back to YouTube's default — never silently a dub
 /// just because the account locale prefers one.
 pub fn pick_streams_with_audio(resp: &Value, max_height: u32, audio_track_id: Option<&str>) -> Result<Vec<StreamChoice>, YtError> {
+    pick_streams_with_audio_format(resp, max_height, audio_track_id, None)
+}
+
+/// [`pick_streams_with_audio`] with one exact audio rendition
+/// (`itag`) chosen for a download. Playback callers pass `None`
+/// and keep the AAC default; every stream still lists all
+/// `audioOptions` of its track for the download modal.
+pub fn pick_streams_with_audio_format(
+    resp: &Value,
+    max_height: u32,
+    audio_track_id: Option<&str>,
+    audio_itag: Option<u32>,
+) -> Result<Vec<StreamChoice>, YtError> {
     let sd = &resp["streamingData"];
     let formats = sd["adaptiveFormats"].as_array().cloned().unwrap_or_default();
     let progressive = sd["formats"].as_array().cloned().unwrap_or_default();
@@ -783,9 +867,13 @@ pub fn pick_streams_with_audio(resp: &Value, max_height: u32, audio_track_id: Op
     let wanted = audio_track_id
         .and_then(|id| tracks.iter().find(|t| t.id == id))
         .or_else(|| default_audio_track(&tracks));
-    let audio = pick_audio_format(&formats, wanted.map(|t| t.id.as_str()), |f| f.get("url").and_then(Value::as_str).is_some());
+    let wanted_id = wanted.map(|t| t.id.as_str());
+    let audio = pick_audio_format(&formats, wanted_id, audio_itag, |f| f.get("url").and_then(Value::as_str).is_some());
     let audio_url = audio.and_then(|f| f["url"].as_str()).map(str::to_owned);
     let audio_bitrate = audio.and_then(|f| value_u64(&f["bitrate"])).filter(|b| *b > 0);
+    let audio_itag_out = audio.and_then(|f| value_u64(&f["itag"])).map(|i| i.min(u32::MAX as u64) as u32);
+    let audio_mime = audio.and_then(|f| f["mimeType"].as_str()).map(str::to_owned);
+    let audio_options = audio_format_choices(&formats, wanted_id, |f| f.get("url").and_then(Value::as_str).is_some());
     let (audio_track_id_out, audio_language) = match (audio, wanted) {
         (Some(_), Some(t)) if t.id != "default" => (Some(t.id.clone()), Some(t.language_code.clone()).filter(|l| !l.is_empty())),
         _ => (None, None),
@@ -832,6 +920,9 @@ pub fn pick_streams_with_audio(resp: &Value, max_height: u32, audio_track_id: Op
                 audio_track_id: audio_track_id_out.clone(),
                 audio_language: audio_language.clone(),
                 audio_bitrate,
+                audio_itag: audio_itag_out,
+                audio_mime: audio_mime.clone(),
+                audio_options: audio_options.clone(),
                 ..Default::default()
             }, f));
         }
@@ -986,6 +1077,7 @@ pub struct StreamCacheKey {
     video_id: String,
     max_height: u32,
     audio_track_id: String,
+    audio_itag: u32,
     signed_in: bool,
     /// Whether the resolution carries the VP9/ASR supplement. A
     /// hover-preview resolution skips that supplement (it plays
@@ -1002,6 +1094,7 @@ impl StreamCacheKey {
             video_id: video_id.to_owned(),
             max_height,
             audio_track_id: audio_track_id.unwrap_or_default().to_owned(),
+            audio_itag: 0,
             signed_in,
             supplemented: true,
         }
@@ -1131,7 +1224,25 @@ pub async fn resolve_stream(client: &InnertubeClient, http: &reqwest::Client, so
 /// 403/expired-URL recovery path must pass it, or it would be handed
 /// the same dead URLs back.
 pub async fn resolve_stream_with_audio(client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, session: Option<&Session>, max_height: u32, audio_track_id: Option<&str>, refresh: bool) -> Result<PlayerInfo, YtError> {
-    resolve_stream_supplemented(client, http, solver, video_id, session, max_height, audio_track_id, refresh, true).await
+    resolve_stream_supplemented(client, http, solver, video_id, session, max_height, audio_track_id, None, refresh, true).await
+}
+
+/// [`resolve_stream_with_audio`] with one exact audio rendition
+/// for a download pick. The cache key carries the itag, so a
+/// 251 download resolve never serves the 140 playback entry.
+#[allow(clippy::too_many_arguments)]
+pub async fn resolve_stream_with_audio_format(
+    client: &InnertubeClient,
+    http: &reqwest::Client,
+    solver: &Solver,
+    video_id: &str,
+    session: Option<&Session>,
+    max_height: u32,
+    audio_track_id: Option<&str>,
+    audio_itag: Option<u32>,
+    refresh: bool,
+) -> Result<PlayerInfo, YtError> {
+    resolve_stream_supplemented(client, http, solver, video_id, session, max_height, audio_track_id, audio_itag, refresh, true).await
 }
 
 /// `supplemented: false` is the hover-preview path: no parallel
@@ -1139,20 +1250,21 @@ pub async fn resolve_stream_with_audio(client: &InnertubeClient, http: &reqwest:
 /// muted lowest-height preview can use — every hover was paying
 /// a second player call (plus solver work) and waiting on it in
 /// the join before the preview could start.
-async fn resolve_stream_supplemented(client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, session: Option<&Session>, max_height: u32, audio_track_id: Option<&str>, refresh: bool, supplemented: bool) -> Result<PlayerInfo, YtError> {
+async fn resolve_stream_supplemented(client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, session: Option<&Session>, max_height: u32, audio_track_id: Option<&str>, audio_itag: Option<u32>, refresh: bool, supplemented: bool) -> Result<PlayerInfo, YtError> {
     let mut key = StreamCacheKey::new(client.origin(), video_id, max_height, audio_track_id, session.is_some());
+    key.audio_itag = audio_itag.unwrap_or(0);
     key.supplemented = supplemented;
     if refresh {
         stream_cache().invalidate(&key);
     } else if let Some(cached) = stream_cache().get(&key, now_secs()) {
         return Ok(cached);
     }
-    let info = resolve_stream_uncached(client, http, solver, video_id, session, max_height, audio_track_id, supplemented).await?;
+    let info = resolve_stream_uncached(client, http, solver, video_id, session, max_height, audio_track_id, audio_itag, supplemented).await?;
     stream_cache().put(key, info.clone(), now_secs());
     Ok(info)
 }
 
-async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, session: Option<&Session>, max_height: u32, audio_track_id: Option<&str>, supplemented: bool) -> Result<PlayerInfo, YtError> {
+async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, session: Option<&Session>, max_height: u32, audio_track_id: Option<&str>, audio_itag: Option<u32>, supplemented: bool) -> Result<PlayerInfo, YtError> {
     let mut info = PlayerInfo { video_id: video_id.to_owned(), ..Default::default() };
     // Assigned on every VISIONOS path below that does not return early.
     let mut last_refusal: Option<YtError>;
@@ -1169,7 +1281,7 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
         player_raw(client, &VISIONOS, video_id, None),
         async {
             if supplemented {
-                fetch_vp9(client, http, solver, video_id, session, max_height, audio_track_id).await
+                fetch_vp9(client, http, solver, video_id, session, max_height, audio_track_id, audio_itag).await
             } else {
                 None
             }
@@ -1188,7 +1300,7 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
                 info.subtitles = extract_subtitles(&resp);
                 info.details = Some(player_details(&resp, video_id));
                 note_player_response(&mut info, &resp);
-                match pick_streams_with_audio(&resp, max_height, audio_track_id) {
+                match pick_streams_with_audio_format(&resp, max_height, audio_track_id, audio_itag) {
                     Ok(streams) => {
                         info.streams = streams;
                         let web_consulted = apply_vp9(&mut info, vp9_fetched.take());
@@ -1218,7 +1330,7 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
                     info.subtitles = extract_subtitles(&resp);
                 }
                 note_player_response(&mut info, &resp);
-                if let Ok(streams) = pick_streams_with_audio(&resp, max_height, audio_track_id) {
+                if let Ok(streams) = pick_streams_with_audio_format(&resp, max_height, audio_track_id, audio_itag) {
                     // Only progressive / HLS streams from ANDROID (its adaptive formats are SABR).
                     let usable: Vec<StreamChoice> = streams.into_iter().filter(|s| s.kind != "dash_pair").collect();
                     if !usable.is_empty() {
@@ -1278,7 +1390,7 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
             // Ask for the web script only if some format needs it.
             let needs_solver = needs_solve(&resp);
             let web_player: Option<Player> = if needs_solver { solver.player(http, Script::Web).await.ok() } else { None };
-            if let Some(streams) = solved_streams(&resp, web_player.as_ref(), solver, audio_track_id, max_height).await {
+            if let Some(streams) = solved_streams(&resp, web_player.as_ref(), solver, audio_track_id, audio_itag, max_height).await {
                 if !streams.is_empty() {
                     info.playability_status = "OK".to_owned();
                     info.streams = streams;
@@ -1292,7 +1404,7 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
                     if let Ok(mut second) = client.call(&WEB, "player", body, session).await {
                         strip_ads(&mut second);
                         note_player_response(&mut info, &second);
-                        if let Some(streams) = solved_streams(&second, Some(&p), solver, audio_track_id, max_height).await {
+                        if let Some(streams) = solved_streams(&second, Some(&p), solver, audio_track_id, audio_itag, max_height).await {
                             if !streams.is_empty() {
                                 info.playability_status = "OK".to_owned();
                                 info.streams = streams;
@@ -1326,7 +1438,7 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
                     info.subtitles = merge_subtitles(std::mem::take(&mut info.subtitles), tv_subs);
                 }
                 note_player_response(&mut info, &resp);
-                if let Some(streams) = solved_streams(&resp, Some(&tv_player), solver, audio_track_id, max_height).await {
+                if let Some(streams) = solved_streams(&resp, Some(&tv_player), solver, audio_track_id, audio_itag, max_height).await {
                     if !streams.is_empty() {
                         info.playability_status = "OK".to_owned();
                         info.streams = streams;
@@ -1384,7 +1496,7 @@ pub fn pick_preview(streams: &[StreamChoice]) -> Option<StreamChoice> {
 /// Resolves a muted hover-preview stream for `video_id`: streams capped at
 /// 360p, then [`pick_preview`].
 pub async fn preview_stream(client: &InnertubeClient, http: &reqwest::Client, solver: &Solver, video_id: &str, session: Option<&Session>) -> Result<StreamChoice, YtError> {
-    let info = resolve_stream_supplemented(client, http, solver, video_id, session, 360, None, false, false).await?;
+    let info = resolve_stream_supplemented(client, http, solver, video_id, session, 360, None, None, false, false).await?;
     pick_preview(&info.streams).ok_or_else(|| YtError::NoPlayableFormat("no preview stream".to_owned()))
 }
 
@@ -1421,8 +1533,8 @@ pub fn needs_solve(resp: &Value) -> bool {
 /// the single highest format — ignoring the quality cap — so a
 /// WEB/TV-resolved video started at the top with no way down when
 /// it buffered.
-async fn solved_streams(resp: &Value, player: Option<&Player>, solver: &Solver, audio_track_id: Option<&str>, max_height: u32) -> Option<Vec<StreamChoice>> { solved_streams_filtered(resp, player, solver, audio_track_id, max_height, false).await }
-async fn solved_streams_filtered(resp: &Value, player: Option<&Player>, solver: &Solver, audio_track_id: Option<&str>, max_height: u32, vp9_only: bool) -> Option<Vec<StreamChoice>> {
+async fn solved_streams(resp: &Value, player: Option<&Player>, solver: &Solver, audio_track_id: Option<&str>, audio_itag: Option<u32>, max_height: u32) -> Option<Vec<StreamChoice>> { solved_streams_filtered(resp, player, solver, audio_track_id, audio_itag, max_height, false).await }
+async fn solved_streams_filtered(resp: &Value, player: Option<&Player>, solver: &Solver, audio_track_id: Option<&str>, audio_itag: Option<u32>, max_height: u32, vp9_only: bool) -> Option<Vec<StreamChoice>> {
     let sd = &resp["streamingData"];
     let formats = sd["adaptiveFormats"].as_array().cloned().unwrap_or_default();
     let progressive = sd["formats"].as_array().cloned().unwrap_or_default();
@@ -1446,12 +1558,16 @@ async fn solved_streams_filtered(resp: &Value, player: Option<&Player>, solver: 
     let wanted = audio_track_id
         .and_then(|id| tracks.iter().find(|t| t.id == id))
         .or_else(|| default_audio_track(&tracks));
-    let audio = pick_audio_format(&formats, wanted.map(|t| t.id.as_str()), |f| f.get("url").is_some() || f.get("signatureCipher").is_some());
+    let wanted_id = wanted.map(|t| t.id.as_str());
+    let audio = pick_audio_format(&formats, wanted_id, audio_itag, |f| f.get("url").is_some() || f.get("signatureCipher").is_some());
     let (track_out, language_out) = match wanted {
         Some(t) if t.id != "default" => (Some(t.id.clone()), Some(t.language_code.clone()).filter(|l| !l.is_empty())),
         _ => (None, None),
     };
     let audio_bitrate = audio.and_then(|f| value_u64(&f["bitrate"])).filter(|b| *b > 0);
+    let audio_itag_out = audio.and_then(|f| value_u64(&f["itag"])).map(|i| i.min(u32::MAX as u64) as u32);
+    let audio_mime = audio.and_then(|f| f["mimeType"].as_str()).map(str::to_owned);
+    let audio_options = audio_format_choices(&formats, wanted_id, |f| f.get("url").is_some() || f.get("signatureCipher").is_some());
     if let Some(a) = audio {
         if let Some(au) = solve_format_url(a, player, solver).await {
             let mut seen: Vec<(u32, u8)> = Vec::new();
@@ -1478,6 +1594,9 @@ async fn solved_streams_filtered(resp: &Value, player: Option<&Player>, solver: 
                         audio_track_id: track_out.clone(),
                         audio_language: language_out.clone(),
                         audio_bitrate,
+                        audio_itag: audio_itag_out,
+                        audio_mime: audio_mime.clone(),
+                        audio_options: audio_options.clone(),
                         ..Default::default()
                     }, v));
                 }
@@ -1958,6 +2077,45 @@ mod tests {
     }
 
     #[test]
+    fn audio_options_list_every_rendition_and_exact_itag_wins() {
+        // Shape from the live VISIONOS probe: five renditions of
+        // one track. Playback still defaults to AAC 140, but the
+        // download choices must carry all five, best first.
+        let mut resp = visionos_fixture();
+        let formats = resp["streamingData"]["adaptiveFormats"].as_array_mut().unwrap();
+        formats.push(json!({"itag": 139, "mimeType": "audio/mp4; codecs=\"mp4a.40.5\"", "url": "https://x/a139", "bitrate": 50152, "contentLength": "1300631"}));
+        formats.push(json!({"itag": 249, "mimeType": "audio/webm; codecs=\"opus\"", "url": "https://x/a249", "bitrate": 49496, "contentLength": "1231355"}));
+        formats.push(json!({"itag": 250, "mimeType": "audio/webm; codecs=\"opus\"", "url": "https://x/a250", "bitrate": 65508, "contentLength": "1628559"}));
+
+        let streams = pick_streams(&resp, 1080).unwrap();
+        let dash = streams.iter().find(|s| s.kind == "dash_pair").unwrap();
+        assert_eq!(dash.audio_itag, Some(140), "playback default unchanged");
+        assert_eq!(
+            dash.audio_options.iter().map(|o| o.itag).collect::<Vec<_>>(),
+            vec![251, 140, 250, 139, 249]
+        );
+        assert_eq!(dash.audio_options[0].codec, "Opus");
+        assert_eq!(dash.audio_options[1].codec, "AAC");
+        assert_eq!(dash.audio_options[3].content_length, Some(1_300_631));
+
+        // A download pick resolves that exact rendition instead.
+        let streams = pick_streams_with_audio_format(&resp, 1080, None, Some(250)).unwrap();
+        let dash = streams.iter().find(|s| s.kind == "dash_pair").unwrap();
+        assert_eq!(dash.audio_itag, Some(250));
+        assert_eq!(dash.audio_bitrate, Some(65_508));
+        assert!(dash.audio_url.as_deref().unwrap().contains("a250"));
+        assert!(dash.audio_mime.as_deref().unwrap().contains("opus"));
+
+        // Multi-track: options belong to the selected track only,
+        // never a same-itag rendition of another language.
+        let resp = multi_audio_fixture();
+        let streams = pick_streams_with_audio_format(&resp, 1080, Some("hi.5"), Some(140)).unwrap();
+        let dash = streams.iter().find(|s| s.kind == "dash_pair").unwrap();
+        assert_eq!(dash.audio_options.len(), 1);
+        assert!(dash.audio_url.as_deref().unwrap().contains("track=hi.5"));
+    }
+
+    #[test]
     fn single_track_video_gets_synthetic_original() {
         let tracks = extract_audio_tracks(&visionos_fixture());
         assert_eq!(tracks.len(), 1);
@@ -2056,7 +2214,7 @@ mod tests {
             {"itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "url": "https://x/a140", "bitrate": 128000}
         ]}});
         let solver = Solver::new(&std::env::temp_dir().join(format!("ytcore-solved-test-{}", std::process::id())));
-        let streams = solved_streams(&resp, None, &solver, None, 720).await.unwrap();
+        let streams = solved_streams(&resp, None, &solver, None, None, 720).await.unwrap();
         let urls: Vec<&str> = streams.iter().filter(|s| s.kind == "dash_pair").map(|s| s.url.as_str()).collect();
         assert_eq!(urls, vec!["https://x/vp9720", "https://x/avc720", "https://x/av1720", "https://x/avc480"]);
         assert!(streams.iter().all(|s| s.audio_url.as_deref() == Some("https://x/a140")));
