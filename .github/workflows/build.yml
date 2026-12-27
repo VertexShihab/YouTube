@@ -65,47 +65,27 @@ jobs:
         with:
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.15
-            - Cinema button hides in fullscreen, where it has
-              no use. The T key also does nothing there, and
-              leaving fullscreen restores the button and your
-              Cinema or Default layout.
-            - Download dialog is cleaner and roomier, in the
-              AniFam style. Format stays on top, with
-              player-settings style Quality and Subtitles
-              boxes showing resolution, bitrate and size.
-            - Subtitles in the download dialog now have an
-              on/off switch. Turning it on opens the language
-              box; turning it off downloads no subtitle file.
-              Your language pick is remembered.
-            - Audio-only downloads list every audio bitrate
-              the video offers, with codec and size, instead
-              of a single fixed track. Opus downloads save as
-              .webm and AAC as .m4a.
-            - Starting a download shows a short animated
-              confirmation with no text, in the AniFam style,
-              including in fullscreen.
-            - Fixed video end: autoplay no longer sits on a
-              loading spinner. The 5 second Up next countdown
-              appears right away when the video finishes.
-            - Featured hero thumbnail now stretches to fill
-              the whole card, with no zoom and no crop.
-            - Loading card matches AniFam: blurred poster
-              backdrop with a sharp thumbnail card and
-              spinner, sized to the player, with no caption
-              text below and no added playback delay.
+            ## What's new in 1.3.16
+            - Home featured card is now a taller cinematic
+              banner. The thumbnail fills it with a focal
+              cover crop instead of stretching, so faces
+              and thumbnail text stay in shape.
+            - Featured title, channel and buttons sit in a
+              frosted glass panel over the artwork, with a
+              lighter scrim so more of the thumbnail shows.
+            - Letterboxed and portrait thumbnails frame
+              from their own focal point, keeping black
+              bars out of the banner.
 
             ## Honest notes
             - Sign-in uses YouTube's unofficial web API. It may
               break when YouTube changes it, and Google may ask
               you to sign in again.
             - Measured in a local harness with mocked data
-              (441 renderer tests) and a live stream probe for
-              the audio bitrates. Still needs testing on a
-              real PC: download switch and bitrate picks,
-              confirmation animation, video-end countdown,
-              featured stretch, loading card, and Cinema
-              hiding in fullscreen.
+              (441 renderer tests). Still needs testing on
+              a real PC: featured face and text crop on the
+              real feed, glass panel readability, and card
+              height on your screen.
             - The installers are unsigned, so Windows SmartScreen
               may warn on first run. Choose "More info" then
               "Run anyway" if you trust this build.

@@ -276,14 +276,14 @@ test("resolveHeroThumb prefers widest natural over rung order", async () => {
   assert.equal(tie.url, "backend");
 });
 
-test("heroThumbCrop stretches whole thumbnail, never crops", () => {
-  for (const [w, h] of [[1280, 720], [640, 480], [405, 720], [0, 0]]) {
-    const c = home.heroThumbCrop(w, h);
-    assert.equal(c.backgroundSize, "100% 100%");
-    assert.equal(c.backgroundPosition, "center");
-  }
+test("heroThumbCrop cover focal framing, never stretch", () => {
+  assert.deepEqual(home.heroThumbCrop(1280, 720), {
+    backgroundSize: "cover", backgroundPosition: "50% 14%", letterboxed: false,
+  });
+  assert.equal(home.heroThumbCrop(640, 480).backgroundPosition, "50% 50%");
   assert.equal(home.heroThumbCrop(640, 480).letterboxed, true);
-  assert.equal(home.heroThumbCrop(1280, 720).letterboxed, false);
+  assert.equal(home.heroThumbCrop(405, 720).backgroundPosition, "50% 18%");
+  assert.equal(home.heroThumbCrop(0, 0).backgroundSize, "cover");
 });
 
 test("renderVideoCard uses real channel avatar and resume progress", () => {
@@ -1036,15 +1036,15 @@ test("fix4 continue disk: epoch-stamped round trip", () => {
 
 test("fix4 hero: first backdrop paints inline with the title", () => {
   const html = home.renderHero([video]);
-  assert.ok(html.includes('class="hero-bg on" style="--hero-img:url(&quot;https://i/2.jpg&quot;)"><span class="hero-art"></span>'));
+  assert.ok(html.includes('class="hero-bg on" style="--hero-img:url(&quot;https://i/2.jpg&quot;);--hero-pos:50% 14%"><span class="hero-art"></span>'));
   // Bottom shade + title text-shadow ride inline (hero CSS files
   // are owned elsewhere); shade must not eat clicks.
   assert.ok(html.includes('class="hero-shade"'));
   assert.ok(html.includes("pointer-events:none"));
   assert.ok(html.includes("text-shadow:0 1px 14px"));
-  // Letterboxed thumbs fit whole too, no crop framing.
+  // Letterboxed thumbs frame from the picture centre.
   const sd = home.renderHero([{ ...video, thumbnails: [{ url: "https://i/sd.jpg", width: 640, height: 480 }] }]);
-  assert.ok(sd.includes("--hero-img:url(&quot;https://i/sd.jpg&quot;)"));
+  assert.ok(sd.includes("--hero-img:url(&quot;https://i/sd.jpg&quot;);--hero-pos:50% 50%"));
 });
 
 test("first-load skeleton: final geometry sections, continue only when reserved", () => {
@@ -1300,7 +1300,7 @@ test("audit skeleton: text lines carry a visible wash in both themes", async () 
   // skeleton text takes the card width, lines get real widths.
   assert.match(css, /\.yt-card\.sk \.yt-card-text \{ flex: 1 1 auto; \}/);
   assert.match(css, /\.yt-home \.sk-line, \.yt-feed-skeleton \.sk-line, \.yt-boot-splash \.sk-line \{ width: 100%; \}/);
-  assert.match(css, /\.hero\.sk \.hero-info \{ width: min\(720px, calc\(100% - 190px\)\); \}/);
+  assert.match(css, /\.hero\.sk \.hero-info \{ width: min\(620px, calc\(100% - 190px\)\); \}/);
 });
 
 // --- permanent feed: token variants, seed rotation, long scroll ---

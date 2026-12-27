@@ -1039,7 +1039,7 @@ body.reduce-motion .yt-boot-splash .sk-line { animation: none; }
    0px wide — the other half of "near-invisible". Give the
    skeleton text column the card width and lines real widths. */
 .yt-card.sk .yt-card-text { flex: 1 1 auto; }
-.hero.sk .hero-info { width: min(720px, calc(100% - 190px)); }
+.hero.sk .hero-info { width: min(620px, calc(100% - 190px)); }
 .yt-home .sk-line, .yt-feed-skeleton .sk-line, .yt-boot-splash .sk-line { width: 100%; }
 .yt-home .sk-line.short, .yt-feed-skeleton .sk-line.short, .yt-boot-splash .sk-line.short { width: 55%; }
 .yt-home .sk-line.wide, .yt-boot-splash .sk-line.wide { width: 70%; }
@@ -1084,10 +1084,10 @@ html[data-boot-route="home"] #view > .loader { display: none; }
 /* Hero: the info block can never reach the chips row below or the
    paging controls at the right, at any width/height. Short windows
    step the title down instead of clipping its top. */
-.hero-info { max-width: min(720px, calc(100% - 190px)); }
+.hero-info { max-width: min(620px, calc(100% - 190px)); }
 @media (max-height: 760px) {
   .hero-info h1 { font-size: 31px; -webkit-line-clamp: 2; line-clamp: 2; }
-  .hero-info { padding-bottom: 24px; }
+  .hero-info { padding: 18px 20px; margin-bottom: 20px; }
   .hero-ctrl { bottom: 24px; }
 }
 @media (max-width: 1100px) {

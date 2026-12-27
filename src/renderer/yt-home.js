@@ -716,15 +716,16 @@ export function renderHero(slides) {
   // Crop position comes from the declared size (heroThumbCrop), so
   // a 4:3 letterboxed thumb is not framed like a 16:9 one.
   const quick = heroQuickThumb(first);
+  const crop = heroThumbCrop(quick?.width, quick?.height);
   return (
     `<section class="hero" id="yt-hero" aria-label="Featured">` +
-    `<div class="hero-bg on"${quick ? ` style="--hero-img:url(&quot;${escapeHtml(quick.url)}&quot;)"` : ""}><span class="hero-art"></span></div><div class="hero-bg"><span class="hero-art"></span></div>` +
+    `<div class="hero-bg on"${quick ? ` style="--hero-img:url(&quot;${escapeHtml(quick.url)}&quot;);--hero-pos:${crop.backgroundPosition}"` : ""}><span class="hero-art"></span></div><div class="hero-bg"><span class="hero-art"></span></div>` +
     // Readability shade (inline: hero CSS lives in styles.css /
     // yt.css, owned elsewhere). The stylesheet ::after already
     // darkens from the left; this adds the bottom band the title,
     // meta and buttons sit in, plus a soft top edge for the dots,
     // so bright thumbs stay readable without hiding the art.
-    `<div class="hero-shade" aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;background:linear-gradient(0deg,rgba(8,6,10,0.62) 0%,rgba(8,6,10,0.28) 34%,transparent 58%),linear-gradient(180deg,rgba(8,6,10,0.22) 0%,transparent 22%)"></div>` +
+    `<div class="hero-shade" aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;background:linear-gradient(0deg,rgba(8,6,10,0.58) 0%,rgba(8,6,10,0.18) 38%,transparent 58%),linear-gradient(90deg,rgba(8,6,10,0.42) 0%,transparent 58%)"></div>` +
     `<div class="hero-info"><div id="yt-hero-info" style="text-shadow:0 1px 14px rgba(0,0,0,0.55),0 1px 3px rgba(0,0,0,0.65)">${renderHeroInfo(first)}</div></div>` +
     (list.length > 1
       ? `<div class="hero-ctrl">` +
@@ -819,19 +820,21 @@ export function heroThumbCandidates(video) {
 }
 
 /**
- * Featured art framing: Stretch, never Crop (VLC style). The
- * whole thumbnail fills the card (background-size:100% 100%),
- * aspect changes to the card's, nothing is cut and there is no
- * zoom. Pure.
+ * Featured art framing, Concept B (Shihab): cover with a focal
+ * point, never stretch. The taller cinematic card keeps the crop
+ * shallow; 16:9 thumbs frame from near the top so faces and
+ * title text survive, letterboxed 4:3 thumbs frame from the
+ * picture centre so the black bars stay out. Pure.
  */
 export function heroThumbCrop(width, height) {
   const w = Number(width) || 0;
   const h = Number(height) || 0;
   const aspect = w && h ? w / h : 16 / 9;
+  const letterboxed = aspect > 1.2 && aspect < 1.45;
   return {
-    backgroundSize: "100% 100%",
-    backgroundPosition: "center",
-    letterboxed: aspect > 1.2 && aspect < 1.45,
+    backgroundSize: "cover",
+    backgroundPosition: letterboxed ? "50% 50%" : aspect < 1 ? "50% 18%" : "50% 14%",
+    letterboxed,
   };
 }
 
@@ -2915,6 +2918,7 @@ function wireHero(root, slides, deps) {
     const back = bgs[1 - front];
     if (!back) return;
     back.style.setProperty("--hero-img", `url("${thumb.url.replace(/"/g, "%22")}")`);
+    back.style.setProperty("--hero-pos", heroThumbCrop(thumb.width, thumb.height).backgroundPosition);
     back.classList.add("on");
     bgs[front]?.classList.remove("on");
     front = 1 - front;

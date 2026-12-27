@@ -1224,8 +1224,8 @@ body.settings-open #bg-art .bg-layer { will-change: auto; }
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
 }
 [data-theme="dark"] .hero-bg::after {
-  background: linear-gradient(90deg, rgba(12, 10, 14, 0.88) 0%, rgba(12, 10, 14, 0.52) 46%, rgba(12, 10, 14, 0.06) 100%),
-    linear-gradient(0deg, rgba(12, 10, 14, 0.72) 2%, transparent 52%);
+  background: linear-gradient(90deg, rgba(12, 10, 14, 0.52) 0%, rgba(12, 10, 14, 0.18) 42%, transparent 68%),
+    linear-gradient(0deg, rgba(12, 10, 14, 0.58) 0%, transparent 52%);
 }
 [data-theme="dark"] .hero-info h1 { letter-spacing: -0.8px; }
 /* Cards: Aeri card_fill 0 / card_stroke 0 / lift 0 — no border, no
