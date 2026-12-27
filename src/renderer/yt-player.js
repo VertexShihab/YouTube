@@ -42,6 +42,7 @@
 
 import { formatDuration, state as appState, isIncognito, onSponsorBlockChange, QUALITY_PREF_EVENT } from "./yt-state.js";
 import { adaptiveQualityDecision, qualityCapHeight, normalizeQualityPref } from "./yt-auto-quality.js";
+import { applySpeed } from "./yt-speed.js";
 import { icon } from "./icons.js";
 import { startPlaybackAttempt, markPlaybackPlaying, notePlayback } from "./diagnostics.js";
 import { MseVideoEngine, mseEligible, mseSupported } from "./yt-mse.js";
@@ -1249,14 +1250,14 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       if (action === "none") {
         if (audioNudged) {
           audioNudged = false;
-          currentAudioEl.playbackRate = videoEl.playbackRate || 1;
+          applySpeed(currentAudioEl, videoEl.playbackRate || 1);
         }
         return;
       }
       if (action === "nudge") {
         if ((currentAudioEl.readyState || 0) >= 2) {
           audioNudged = true;
-          currentAudioEl.playbackRate = (videoEl.playbackRate || 1) * rateFactor;
+          applySpeed(currentAudioEl, (videoEl.playbackRate || 1) * rateFactor);
         }
         return;
       }
@@ -1266,7 +1267,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     if (!force && now - lastAudioSeekAt < 2000) return;
     lastAudioSeekAt = now;
     audioNudged = false;
-    currentAudioEl.playbackRate = videoEl.playbackRate || 1;
+    applySpeed(currentAudioEl, videoEl.playbackRate || 1);
     qoe.audioSeeks++;
     try { currentAudioEl.currentTime = videoEl.currentTime || 0; } catch { /* ignore */ }
   };
@@ -1303,7 +1304,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       currentAudioEl.pause();
     }
   };
-  const onRate = () => { if (currentAudioEl) currentAudioEl.playbackRate = videoEl.playbackRate; };
+  const onRate = () => { if (currentAudioEl) applySpeed(currentAudioEl, videoEl.playbackRate); };
   // The <audio> element has its own volume and mute state: follow the <video>
   // controls' volume slider and mute button.
   const syncVolume = () => {
@@ -1394,7 +1395,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
         currentAudioEl.src = audioSrc;
         currentAudioEl.load();
       }
-      currentAudioEl.playbackRate = videoEl.playbackRate || 1;
+      applySpeed(currentAudioEl, videoEl.playbackRate || 1);
       syncVolume();
       holdAudioUntilFrame();
     } else if (currentAudioEl) {
@@ -2025,7 +2026,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       currentAudioEl.preload = "auto";
       currentAudioEl.load();
     }
-    currentAudioEl.playbackRate = videoEl.playbackRate || 1;
+    applySpeed(currentAudioEl, videoEl.playbackRate || 1);
     syncVolume();
     seekBoth(videoEl.currentTime || 0);
     if (audioGateOpen && !videoEl.paused && !videoEl.ended) currentAudioEl.play().catch(() => {});
@@ -2081,7 +2082,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
             currentAudioEl.preload = "auto";
             currentAudioEl.load();
           }
-          currentAudioEl.playbackRate = videoEl.playbackRate || 1;
+          applySpeed(currentAudioEl, videoEl.playbackRate || 1);
           syncVolume();
           seekBoth(t);
           if (wasPlaying && audioGateOpen) currentAudioEl.play().catch(() => {});
@@ -2737,8 +2738,8 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     getTime() { return videoEl.currentTime || 0; },
     seekTo(t) { seekBoth(Math.max(0, Number(t) || 0), true); },
     setSpeed(rate) {
-      videoEl.playbackRate = Number(rate) || 1;
-      if (currentAudioEl) currentAudioEl.playbackRate = videoEl.playbackRate;
+      applySpeed(videoEl, rate);
+      if (currentAudioEl) applySpeed(currentAudioEl, videoEl.playbackRate);
     },
     setSponsorBlock(on, segments) {
       sponsorOn = !!on;

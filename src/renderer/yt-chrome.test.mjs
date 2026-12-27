@@ -16,11 +16,13 @@ test("aspect cycles Fit/Stretch/Crop/presets and wraps", () => {
   assert.equal(chrome.aspectLabel("crop"), "Crop");
 });
 
-test("speed steps clamp at the ends", () => {
+test("speed steps: presets, then custom range to 8x", () => {
   assert.equal(chrome.nextSpeed(1, 1), 1.25);
-  assert.equal(chrome.nextSpeed(2, 1), 2);
+  assert.equal(chrome.nextSpeed(2, 1), 2.25);
   assert.equal(chrome.nextSpeed(0.5, -1), 0.5);
-  assert.equal(chrome.nextSpeed(9, 1), 1);
+  assert.equal(chrome.nextSpeed(8, 1), 8);
+  assert.equal(chrome.normalizeSpeed("2x"), 2);
+  assert.equal(chrome.normalizeSpeed(99), 8);
 });
 
 test("sponsor categories and muted filter", () => {
@@ -276,4 +278,20 @@ test("withTimeout rejects a hung pip_open and passes a fast one", async () => {
   await assert.rejects(chrome.withTimeout(new Promise(() => {}), 20, "PiP"), /PiP timed out/);
   assert.equal(await chrome.withTimeout(Promise.resolve(7), 1000, "PiP"), 7);
   await assert.rejects(chrome.withTimeout(Promise.reject(new Error("boom")), 1000, "PiP"), /boom/);
+});
+
+test("speed/quality boxes show 3 options, rest scroll, custom inside speed box", async () => {
+  const { readFileSync } = await import("node:fs");
+  const playerCss = readFileSync(new URL("./styles-r22-player.css", import.meta.url), "utf8");
+  const pipCss = readFileSync(new URL("./pip.css", import.meta.url), "utf8");
+  const pipJs = readFileSync(new URL("./pip.js", import.meta.url), "utf8");
+  // Main player: 3-row cap, footer height added for the Speed box.
+  assert.match(playerCss, /\.pm-select-menu \{[^}]*max-height: calc\(var\(--pm-select-row\) \* 3/);
+  assert.match(playerCss, /\.pm-select-menu\.has-footer \{[^}]*\+ 44px\)/);
+  // PiP: custom box (native select cannot cap its popup), 3 rows.
+  assert.match(pipCss, /\.pip-dropdown-menu \{[^}]*max-height: calc\(34px \* 3/);
+  assert.match(pipCss, /\.pip-dropdown-menu\.has-footer \{[^}]*\+ 44px\)/);
+  assert.doesNotMatch(pipJs, /<select id="pip-(speed|quality)-select"/);
+  // Custom speed is the Speed dropdown footer in PiP, not outside.
+  assert.match(pipJs, /dropdown\("speed"[^;]*customFooter\)/s);
 });

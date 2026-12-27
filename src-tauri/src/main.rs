@@ -1409,13 +1409,23 @@ struct PipState {
     handoff: Mutex<Option<serde_json::Value>>,
     last: Mutex<Option<serde_json::Value>>,
     clean_close: AtomicBool,
+    /// The PiP window is kept alive hidden between uses (prewarmed on
+    /// first watch session, hidden on return) so reopening skips
+    /// WebView2 creation + module parse — the 2s+ PiP play delay.
+    /// `visible` is the truth pip_is_open reports; mere existence of
+    /// the hidden window must not read as "PiP is out".
+    visible: AtomicBool,
 }
 
 const PIP_LABEL: &str = "pip";
 const PIP_WIDTH: f64 = 480.0;
 const PIP_HEIGHT: f64 = 270.0;
-/// Extra height the Up next / settings / cast panel adds under the video.
+/// Extra height the Up next panel adds under the video. The settings
+/// panel (Speed + Quality only) asks for its own shorter strip.
 const PIP_PANEL_HEIGHT: f64 = 248.0;
+/// Panel strip currently added to the PiP window height, so switching
+/// panels resizes by the difference instead of growing twice.
+static PIP_PANEL_CURRENT: Mutex<f64> = Mutex::new(0.0);
 /// A handoff/report is one episode's state — anything near this size is
 /// not that, and relaying it would only waste the IPC channel.
 const PIP_PAYLOAD_MAX: usize = 2 * 1024 * 1024;
@@ -1452,9 +1462,12 @@ async fn pip_open(
     state.clean_close.store(false, Ordering::SeqCst);
 
     if let Some(win) = app.get_webview_window(PIP_LABEL) {
-        // Already floating: hand it the new episode and bring it forward
-        // instead of stacking a second PiP window.
+        // Already floating (or prewarmed/hidden from the last use):
+        // hand it the new episode and bring it forward instead of
+        // stacking a second PiP window. This is the fast path — no
+        // WebView2 creation, no module parse.
         let _ = app.emit("pip:handoff", payload);
+        state.visible.store(true, Ordering::SeqCst);
         let _ = win.show();
         let _ = win.set_focus();
         return Ok(());
@@ -1506,6 +1519,40 @@ async fn pip_open(
     }
 
     builder.build().map_err(|e| e.to_string())?;
+    state.visible.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Prewarm: create the PiP window hidden while the user watches, so
+/// the first PiP click takes the reuse path above instead of paying
+/// WebView2 creation + pip.html module parse (~875KB) in front of
+/// the user. Async for the same deadlock reason as pip_open.
+#[tauri::command]
+async fn pip_prewarm(app: AppHandle, state: State<'_, PipState>) -> Result<(), String> {
+    if app.get_webview_window(PIP_LABEL).is_some() {
+        return Ok(());
+    }
+    state.clean_close.store(true, Ordering::SeqCst);
+    let builder = tauri::WebviewWindowBuilder::new(
+        &app,
+        PIP_LABEL,
+        tauri::WebviewUrl::App("pip.html".into()),
+    )
+    .title("YouTube")
+    .inner_size(PIP_WIDTH, PIP_HEIGHT)
+    .min_inner_size(320.0, 180.0)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(true)
+    .maximizable(false)
+    .minimizable(false)
+    .focused(false)
+    .visible(false)
+    .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,LocalNetworkAccessChecks,PrivateNetworkAccessRespectPreflightResults,PrivateNetworkAccessSendPreflights,BlockInsecurePrivateNetworkRequests --autoplay-policy=no-user-gesture-required")
+    .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+    .background_color(tauri::window::Color(12, 10, 14, 255));
+    builder.build().map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -1513,8 +1560,9 @@ async fn pip_open(
 /// checks this before asking PiP to return, so a PiP window that
 /// died without a return event cannot wedge pipOut forever.
 #[tauri::command]
-fn pip_is_open(app: AppHandle) -> bool {
-    app.get_webview_window(PIP_LABEL).is_some()
+fn pip_is_open(app: AppHandle, state: State<'_, PipState>) -> bool {
+    state.visible.load(Ordering::SeqCst)
+        && app.get_webview_window(PIP_LABEL).is_some()
 }
 
 /// The state PiP was opened with. Read, not taken: a PiP reload (or a
@@ -1556,8 +1604,10 @@ fn pip_return(
         "pip:return",
         serde_json::json!({ "state": last, "focus": focus }),
     );
+    state.visible.store(false, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window(PIP_LABEL) {
-        let _ = win.close();
+        // Hide, don't destroy: the next open reuses this window.
+        let _ = win.hide();
     }
     if focus {
         show_main_window(&app);
@@ -1570,7 +1620,9 @@ fn pip_return(
 /// is returned directly so the main player never waits on a dead window.
 #[tauri::command]
 fn pip_request_return(app: AppHandle, state: State<'_, PipState>) {
-    if app.get_webview_window(PIP_LABEL).is_some() {
+    if state.visible.load(Ordering::SeqCst)
+        && app.get_webview_window(PIP_LABEL).is_some()
+    {
         let _ = app.emit("pip:return-request", true);
     } else {
         state.clean_close.store(true, Ordering::SeqCst);
@@ -1595,8 +1647,9 @@ fn pip_close(window: Window, app: AppHandle, state: State<'_, PipState>) {
         let last = state.last.lock().unwrap().clone();
         let _ = app.emit("pip:closed", serde_json::json!({ "state": last }));
     }
+    state.visible.store(false, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window(PIP_LABEL) {
-        let _ = win.close();
+        let _ = win.hide();
     }
 }
 
@@ -1604,7 +1657,7 @@ fn pip_close(window: Window, app: AppHandle, state: State<'_, PipState>) {
 /// under the video, keeping the user's chosen width. The video keeps
 /// its height; the panel is the added strip.
 #[tauri::command]
-fn pip_panel(app: AppHandle, open: bool) {
+fn pip_panel(app: AppHandle, open: bool, panel_height: Option<f64>) {
     let Some(win) = app.get_webview_window(PIP_LABEL) else {
         return;
     };
@@ -1616,11 +1669,18 @@ fn pip_panel(app: AppHandle, open: bool) {
     }
     let width = size.width as f64 / scale;
     let height = size.height as f64 / scale;
-    let next = if open {
-        height + PIP_PANEL_HEIGHT
+    let want = if open {
+        panel_height.unwrap_or(PIP_PANEL_HEIGHT).clamp(120.0, 320.0)
     } else {
-        (height - PIP_PANEL_HEIGHT).max(180.0)
+        0.0
     };
+    let delta = {
+        let mut cur = PIP_PANEL_CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+        let d = want - *cur;
+        *cur = want;
+        d
+    };
+    let next = (height + delta).max(180.0);
     let _ = win.set_size(tauri::LogicalSize::new(width, next));
     // Growing downward from a PiP parked at the bottom edge would push
     // the panel off-screen (under the taskbar / past the monitor), so
@@ -2376,6 +2436,7 @@ fn main() {
                     // resumes there instead of vanishing with the window.
                     if window.label() == PIP_LABEL {
                         if let Some(state) = app.try_state::<PipState>() {
+                            state.visible.store(false, Ordering::SeqCst);
                             if !state.clean_close.load(Ordering::SeqCst) {
                                 let last = state.last.lock().unwrap().clone();
                                 let _ = app.emit(
@@ -2429,6 +2490,7 @@ fn main() {
             social_cancel,
             open_external,
             pip_open,
+            pip_prewarm,
             pip_is_open,
             pip_get_handoff,
             pip_report,

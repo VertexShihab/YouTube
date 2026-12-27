@@ -82,7 +82,10 @@
       // the player falls back to native video PiP, and the rest are
       // harmless no-ops (nothing is listening on the other side).
       pipOpen: fail,
-      pipIsOpen: function () { return Promise.resolve(false); },
+      pipPrewarm: function () {
+      return invoke('pip_prewarm', {});
+    },
+    pipIsOpen: function () { return Promise.resolve(false); },
       pipGetHandoff: function () { return Promise.resolve(null); },
       pipReport: function () { return Promise.resolve(); },
       pipReturn: function () { return Promise.resolve(); },
@@ -295,6 +298,9 @@
     pipOpen: function (payload) {
       return invoke('pip_open', { payload: payload });
     },
+    pipPrewarm: function () {
+      return invoke('pip_prewarm', {});
+    },
     pipIsOpen: function () {
       return invoke('pip_is_open', {});
     },
@@ -314,8 +320,8 @@
       return invoke('pip_close', {});
     },
     // Grow/shrink the PiP window for the panel under the video.
-    pipPanel: function (open) {
-      return invoke('pip_panel', { open: !!open });
+    pipPanel: function (open, height) {
+      return invoke('pip_panel', { open: !!open, panelHeight: height || null });
     },
     onPipState: function (fn) { return onEvent('pip:state', fn); },
     onPipReturn: function (fn) { return onEvent('pip:return', fn); },

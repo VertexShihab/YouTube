@@ -42,7 +42,7 @@ jobs:
         run: cargo test --workspace
 
       - name: Run renderer tests
-        run: node --test src/renderer/yt-cache.test.mjs src/renderer/yt-bridge.test.mjs src/renderer/yt-chrome.test.mjs src/renderer/yt-downloads.test.mjs src/renderer/yt-home.test.mjs src/renderer/yt-library.test.mjs src/renderer/yt-mse.test.mjs src/renderer/yt-player.test.mjs src/renderer/yt-shell.test.mjs src/renderer/yt-shorts.test.mjs src/renderer/yt-state.test.mjs src/renderer/yt-subscriptions.test.mjs src/renderer/yt-watch.test.mjs src/renderer/yt-auto-quality.test.mjs src/renderer/yt-media.test.mjs src/renderer/yt-player-prefs.test.mjs src/renderer/yt-settings.test.mjs src/renderer/yt-profile.test.mjs
+        run: node --test src/renderer/yt-cache.test.mjs src/renderer/yt-bridge.test.mjs src/renderer/yt-chrome.test.mjs src/renderer/yt-downloads.test.mjs src/renderer/yt-home.test.mjs src/renderer/yt-library.test.mjs src/renderer/yt-mse.test.mjs src/renderer/yt-player.test.mjs src/renderer/yt-shell.test.mjs src/renderer/yt-shorts.test.mjs src/renderer/yt-state.test.mjs src/renderer/yt-subscriptions.test.mjs src/renderer/yt-watch.test.mjs src/renderer/yt-auto-quality.test.mjs src/renderer/yt-media.test.mjs src/renderer/yt-player-prefs.test.mjs src/renderer/yt-settings.test.mjs src/renderer/yt-profile.test.mjs src/renderer/yt-speed.test.mjs
 
       - name: Install Tauri CLI (prebuilt)
         # Prebuilt binary from the official tauri-apps/tauri release;
@@ -65,56 +65,40 @@ jobs:
         with:
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.8
-            - A download started with subtitles set to None now
-              stays without subtitles when it is resumed, instead
-              of quietly gaining the default track.
-            - Picture-in-picture opens from the mini player again.
-              The PiP payload is trimmed to fit, errors are shown
-              instead of failing silently, and a stuck or stale PiP
-              state recovers on the next click.
-            - Switching videos inside the mini player no longer
-              leaves a black screen with audio only. Next, previous
-              and Up next picks stay in mini and keep playing.
-            - Downloads upgraded: pause and resume without starting
-              over, live speed and time-left, a queue (two at a
-              time, the rest wait their turn), automatic retry,
-              audio-only downloads, and an optional subtitle file
-              saved with the video. Pause, resume, retry or cancel
-              one download or all of them.
-            - Profile pictures keep their format: an animated GIF
-              stays animated in the top bar and on the Profile
-              page, and JPG/PNG pictures are no longer flattened.
-              Channel avatars get the same treatment.
-            - Settings audit: every page and control checked live.
-              The settings sheet no longer covers the window
-              buttons, proxy settings validate before saving,
-              reset and backup import apply to the playing video,
-              and search inside Settings jumps to the right row.
-            - Feeds fixed: search, subscriptions, library, history
-              and channel pages no longer repeat cards or stall
-              while loading more. Home keeps loading new videos.
-            - Shorts: fast next/previous no longer gets lost while
-              a Short loads, audio errors recover instead of
-              staying muted, and the seekbar can be dragged.
-            - Playback: HDR encodes no longer win over SDR at the
-              same height, Auto quality budgets video plus audio,
-              overlapping SponsorBlock segments skip correctly,
-              and comment like state survives a reload.
-            - Backup covers more settings, clearing the cache
-              reports the space actually freed, and confirm
-              dialogs close with Esc or a backdrop click.
+            ## What's new in 1.3.9
+            - Picture-in-picture starts playing much faster. The
+              PiP window is prepared ahead of time and reused, the
+              video starts at the current position instead of
+              buffering from zero, and there is no extra quality
+              swap rebuffer on open.
+            - PiP left click now cleans the player chrome like the
+              main player: click hides the buttons and seekbar,
+              moving the mouse brings them back, and clicking the
+              video never pauses. Pause and resume stay on the
+              play button and Space, so clicks do not fight with
+              a game.
+            - PiP settings now hold only Speed and Quality, in a
+              smaller popup. Subtitles, SponsorBlock, subtitle
+              style, skip categories and shortcuts stay in the
+              main player settings.
+            - Speed and Quality are dropdown boxes in both PiP and
+              the main player. Each box shows three options and
+              scrolls for the rest, so long quality lists fit.
+            - Custom playback speed up to 8x, in PiP and in the
+              main player: type 1 for 1x, 2 for 2x, anything up
+              to 8. The custom field lives inside the Speed box,
+              the value is saved, and pitch stays natural.
+            - Main and mini player settings popups keep their
+              previous style.
 
             ## Honest notes
             - Sign-in uses YouTube's unofficial web API. It may
               break when YouTube changes it, and Google may ask
               you to sign in again.
             - Fixes were measured in local live harnesses with
-              mocked backends and local media (414 renderer tests,
-              settings 60/60 live checks). PiP window creation,
-              download resume against real servers and animated
-              profile pictures still need testing on a real PC,
-              account and network.
+              mocked backends and local media (418 renderer
+              tests). PiP open time on a real network and 8x
+              audio/video sync still need testing on a real PC.
             - The installers are unsigned, so Windows SmartScreen
               may warn on first run. Choose "More info" then
               "Run anyway" if you trust this build.

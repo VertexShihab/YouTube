@@ -32,7 +32,7 @@ html, body.pip-body {
   background: #000;
   overflow: hidden;
 }
-#pip-stage.idle { cursor: none; }
+#pip-stage.idle, #pip-stage.chrome-hidden { cursor: none; }
 
 #pip-video {
   position: absolute;
@@ -154,10 +154,13 @@ html, body.pip-body {
   background: #fff; border: none;
 }
 
-/* Idle chrome: picture only, like the main player. A panel, a paused
-   frame, the countdown or an error keeps the chrome up (pip.js). */
+/* Idle / click-hidden chrome: picture only, like the main player.
+   A panel, a paused frame, the countdown or an error keeps the
+   chrome up (pip.js); mouse move or a picture click brings it back. */
 #pip-stage.idle #pip-top,
-#pip-stage.idle #pip-bottom {
+#pip-stage.idle #pip-bottom,
+#pip-stage.chrome-hidden #pip-top,
+#pip-stage.chrome-hidden #pip-bottom {
   opacity: 0;
   pointer-events: none;
 }
@@ -317,21 +320,140 @@ html, body.pip-body {
 }
 .pip-ep-badge.dl { color: var(--ok); }
 
-/* Settings rows in the panel: .pm-field comes from styles.css; the
-   subtitle-language chips wrap instead of squeezing into one track. */
-#pip-panel .pm-field { margin-bottom: 6px; }
-#pip-panel .pm-field-label { flex-basis: 78px; white-space: nowrap; }
-#pip-panel .pm-field .pm-chip { padding: 6px 2px; }
-.pip-sub-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.pip-sub-chips .pm-chip {
-  border: 1px solid var(--line);
-  border-radius: var(--pill);
-  padding: 6px 11px;
-  font-size: 11.5px;
+/* Settings panel: Speed + Quality only, compact glass sheet.
+   The window grows by the settings height (176px, pip.js
+   PANEL_HEIGHTS) instead of the Up next strip, so the popup hugs
+   its two rows with no dead space and no scroll. Custom speed is
+   inside the Speed dropdown, so no third row is needed. */
+#pip-panel.pip-panel-settings { flex-basis: 176px; }
+.pip-panel-settings #pip-panel-head { padding: 12px 16px 4px; }
+.pip-panel-settings #pip-panel-title { font-size: 13.5px; letter-spacing: 0.01em; }
+.pip-panel-settings #pip-panel-body {
+  overflow: hidden;
+  padding: 6px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  justify-content: center;
 }
-.pip-sub-chips .pm-chip.on { border-color: transparent; }
+.pip-set-section {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--ov-1);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 9px 10px 9px 14px;
+}
+.pip-set-head {
+  flex: 0 0 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.pip-set-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.pip-set-now {
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--ov-2);
+  border-radius: var(--pill);
+  padding: 2px 9px;
+}
+.pip-set-chips {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 3px;
+  background: var(--ov-1);
+  border-radius: 10px;
+  padding: 3px;
+}
+.pip-set-chips .pm-chip {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 7px 2px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background var(--fast, 120ms) var(--ease), color var(--fast, 120ms) var(--ease);
+}
+.pip-set-chips .pm-chip.on {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .pip-spinner { animation-duration: 1.6s; }
   #pip-top, #pip-bottom, #pip-poster { transition: none; }
 }
+
+/* Speed/Quality dropdown boxes + custom speed (0.1-8x).
+   Custom boxes (not native <select>, whose popup cannot be capped):
+   exactly 3 options show, the rest scroll. Custom speed is a
+   sticky footer INSIDE the Speed box, never a row outside it. */
+.pip-set-controls { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.pip-dropdown { position: relative; }
+.pip-set-select {
+  width: 100%; min-width: 0; padding: 7px 9px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--ov-1); color: var(--text);
+  font: inherit; font-size: 12.5px; font-weight: 700; outline: none; cursor: pointer;
+}
+.pip-dropdown-btn { display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; }
+.pip-dropdown-chev { display: flex; flex: none; color: var(--muted); transition: transform var(--fast, 120ms) var(--ease); }
+.pip-dropdown-btn.on .pip-dropdown-chev { transform: rotate(180deg); }
+.pip-dropdown-menu {
+  position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 6;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 4px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card); box-shadow: var(--shadow-lg, 0 18px 44px rgba(0, 0, 0, 0.4));
+  /* 3 rows of 34px + 2 gaps + padding; footer height added below. */
+  max-height: calc(34px * 3 + 4px + 8px);
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.pip-dropdown-menu.has-footer { max-height: calc(34px * 3 + 4px + 8px + 44px); }
+.pip-dropdown-menu.up { top: auto; bottom: calc(100% + 6px); }
+.pip-dropdown-menu[hidden] { display: none; }
+.pip-dropdown-row {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; flex: 0 0 auto;
+  padding: 0 10px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--text); font: inherit; font-size: 12.5px; font-weight: 650;
+  text-align: left; cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.pip-dropdown-row:hover { background: var(--ov-1); }
+.pip-dropdown-row.on { background: var(--ov-2); color: var(--text-strong, var(--text)); }
+.pip-dropdown-row > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pip-dropdown-check { display: flex; flex: none; }
+.pip-custom-speed {
+  position: sticky; bottom: -4px; background: var(--card);
+  display: flex; align-items: center; gap: 5px;
+  height: 42px; flex: 0 0 auto; margin-top: 2px; padding: 6px 4px 2px;
+  border-top: 1px solid var(--line);
+}
+.pip-custom-speed input {
+  width: 58px; min-width: 0; padding: 5px 7px;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--ov-1); color: var(--text);
+  font: inherit; font-size: 12.5px; font-weight: 700;
+  font-variant-numeric: tabular-nums; outline: none;
+}
+.pip-custom-speed span { font-size: 11px; font-weight: 700; color: var(--muted); }
+.pip-custom-speed button {
+  margin-left: auto; padding: 5px 10px; border: 0; border-radius: var(--pill);
+  background: var(--text-strong, var(--text)); color: var(--card);
+  font: inherit; font-size: 12px; font-weight: 800; cursor: pointer;
+}
+.pip-custom-speed input::-webkit-outer-spin-button,
+.pip-custom-speed input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.pip-custom-speed input { -moz-appearance: textfield; appearance: textfield; }

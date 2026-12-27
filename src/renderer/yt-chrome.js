@@ -18,6 +18,8 @@ import { escapeHtml, formatDuration, state, setSponsorBlock, isIncognito, onInco
 import { attachPlayer, qualityOptions } from "./yt-player.js";
 import { mediaController } from "./yt-media.js";
 import { layerCount } from "./yt-shell.js";
+import { SPEEDS, normalizeSpeed, formatSpeed, nextSpeed, preservePitch } from "./yt-speed.js";
+export { SPEEDS, normalizeSpeed, formatSpeed, nextSpeed };
 
 /* ------------------------------ pure helpers ------------------------------ */
 
@@ -52,7 +54,6 @@ export function countdownKeyAction(code) {
   if (code === "Space" || code === "KeyK") return "replay";
   return null;
 }
-export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 export const ASPECTS = [
   ["fit", "Fit Screen", null],
   ["stretch", "Stretch", null],
@@ -73,11 +74,6 @@ export function aspectLabel(key) {
   return a[1];
 }
 
-export function nextSpeed(rate, dir = 1) {
-  const at = SPEEDS.indexOf(Number(rate));
-  if (at < 0) return 1;
-  return SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, at + dir))];
-}
 
 /** Distinct SponsorBlock categories present, in first-seen order. */
 export function sponsorCategories(segments) {
@@ -337,7 +333,7 @@ function build() {
     session: null, engine: null, mini: false, pipOut: false,
     menuOpen: false, openSelect: null, keysOpen: false, subStyleOpen: false, skipOpen: false,
     aspect: ASPECTS.some((a) => a[0] === prefs().aspect) ? prefs().aspect : "fit",
-    speed: SPEEDS.includes(prefs().speed) ? prefs().speed : 1,
+    speed: normalizeSpeed(prefs().speed),
     ambient: prefs().ambient === true,
     seekPreview: prefs().seekPreview !== false,
     autoPip: prefs().autoPip !== false,
@@ -480,7 +476,7 @@ function build() {
   }
   video.muted = !!saved.muted;
   paintMute();
-  video.playbackRate = p.speed;
+  preservePitch(video); video.playbackRate = p.speed;
 
   wireChrome();
   wirePipEvents();
@@ -498,10 +494,10 @@ function build() {
     // subtitle style apply to the video on screen at once, not only
     // to the next one. Values were validated by yt-player-prefs.js;
     // re-check here so a hand-edited store cannot break the player.
-    if (SPEEDS.includes(pr.speed) && pr.speed !== p.speed) {
-      p.speed = pr.speed;
-      p.engine?.setSpeed?.(pr.speed);
-      p.video.playbackRate = pr.speed;
+    if (normalizeSpeed(pr.speed) !== p.speed) {
+      p.speed = normalizeSpeed(pr.speed);
+      p.engine?.setSpeed?.(p.speed);
+      preservePitch(p.video); preservePitch(p.video); p.video.playbackRate = p.speed;
     }
     if (ASPECTS.some((a) => a[0] === pr.aspect) && pr.aspect !== p.aspect) {
       p.aspect = pr.aspect;
@@ -770,11 +766,11 @@ function volumeBy(delta) {
   toast(`Volume ${Math.round(v.volume * 100)}%`, 1200);
 }
 function setSpeed(rate, announce) {
-  P.speed = rate;
-  if (P.engine) P.engine.setSpeed(rate);
-  P.video.playbackRate = rate;
-  savePrefs({ speed: rate });
-  if (announce) toast(`Speed ${rate}x`, 1200);
+  P.speed = normalizeSpeed(rate);
+  if (P.engine) P.engine.setSpeed(P.speed);
+  preservePitch(P.video); P.video.playbackRate = P.speed;
+  savePrefs({ speed: P.speed });
+  if (announce) toast(`Speed ${formatSpeed(P.speed)}`, 1200);
   if (P.menuOpen) paintMenu();
 }
 function toggleFullscreen() {
@@ -1262,16 +1258,16 @@ function field(label, chips) {
     el("span", { class: "pm-field-label" }, label),
     el("div", { class: "pm-chips" }, chips));
 }
-function selectField(label, key, options, currentLabel = null) {
+function selectField(label, key, options, currentLabel = null, footer = null) {
   const open = P.openSelect === key;
   const current = options.find((o) => o.active) || options[0];
-  const menu = el("div", { class: "pm-list pm-lang-menu pm-select-menu", role: "listbox", hidden: !open },
+  const menu = el("div", { class: "pm-list pm-lang-menu pm-select-menu" + (footer ? " has-footer" : ""), role: "listbox", hidden: !open },
     options.map((o) => el("button", {
       class: "pm-row" + (o.active ? " on" : ""), type: "button", role: "option",
       "aria-selected": String(!!o.active),
       onclick: () => { P.openSelect = null; o.onclick(); if (P.menuOpen) paintMenu(); },
     }, el("span", { class: "pm-row-name" }, o.label),
-       el("span", { class: "pm-row-check", html: icon("check", 14) }))));
+       el("span", { class: "pm-row-check", html: icon("check", 14) }))), footer);
   return el("div", { class: "pm-field pm-select-field" },
     el("span", { class: "pm-field-label" }, label),
     el("div", { class: "pm-select" },
@@ -1288,6 +1284,11 @@ function placeOpenSelect() {
   requestAnimationFrame(() => {
     const menu = $("p-menu").querySelector(".pm-select-menu:not([hidden]), .pm-lang-menu:not([hidden])");
     if (!menu || !P.menuOpen) return;
+    // Only 3 options show; scroll so the current pick is one of them.
+    const active = menu.querySelector(".pm-row.on");
+    if (active && active.offsetTop + active.offsetHeight > menu.clientHeight) {
+      menu.scrollTop = active.offsetTop - 4;
+    }
     const sheet = $("p-menu").getBoundingClientRect();
     const box = menu.parentElement.getBoundingClientRect();
     const list = menu.getBoundingClientRect();
@@ -1299,8 +1300,29 @@ function placeOpenSelect() {
 function paintMenu() {
   const s = P.session;
   if (!s) return;
+  const customSpeedInput = el("input", {
+    class: "pm-custom-speed-input", type: "number", min: "0.1", max: "8", step: "0.05",
+    value: String(P.speed), "aria-label": "Custom speed, 0.1 to 8",
+    title: "Custom speed (0.1-8). Type 1 for 1x, 2 for 2x, max 8.",
+  });
+  const applyCustomSpeed = () => {
+    const rate = normalizeSpeed(customSpeedInput.value, P.speed);
+    P.openSelect = null;
+    setSpeed(rate, true);
+  };
+  customSpeedInput.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") { e.preventDefault(); applyCustomSpeed(); }
+  });
+  customSpeedInput.addEventListener("click", (e) => e.stopPropagation());
+  const customSpeedRow = el("div", { class: "pm-custom-speed" },
+    el("span", { class: "pm-custom-speed-label" }, "Custom"),
+    customSpeedInput,
+    el("span", { class: "pm-custom-speed-x" }, "x"),
+    el("button", { class: "pm-custom-speed-apply", type: "button", onclick: applyCustomSpeed }, "Apply"));
   const speedField = selectField("Speed", "speed",
-    SPEEDS.map((sp) => ({ label: `${sp}x`, active: P.speed === sp, onclick: () => setSpeed(sp) })));
+    SPEEDS.map((sp) => ({ label: formatSpeed(sp), active: P.speed === sp, onclick: () => setSpeed(sp) })),
+    formatSpeed(P.speed), customSpeedRow);
   const qOpts = qualityOptions(s.streams);
   // The label follows the stream actually playing (engine height),
   // never the cap pick: Auto starts under the cap and may downshift,
@@ -2186,6 +2208,15 @@ export async function openSession(session, slot, opts = {}) {
   closeMenu();
   if (p.engine) { p.engine.stop(); p.engine = null; }
   p.session = session;
+  // Prewarm the hidden PiP window once per app run, off the critical
+  // path: first PiP click then reuses it instead of paying WebView2
+  // creation + module parse (the 2s+ PiP play delay).
+  if (!p._pipPrewarmed) {
+    p._pipPrewarmed = true;
+    const warm = () => window.desktop?.pipPrewarm?.().catch(() => {});
+    if (typeof requestIdleCallback === "function") requestIdleCallback(warm, { timeout: 4000 });
+    else setTimeout(warm, 1500);
+  }
   p.hasPlayed = false;
   p.playbackFailed = false;
   p.captionIndex = pickCaptionIndex(session.subtitles || []);
@@ -2208,7 +2239,7 @@ export async function openSession(session, slot, opts = {}) {
   $("p-dur").textContent = session.details?.durationSecs ? formatDuration(session.details.durationSecs) : "--:--";
   spinnerShow();
   loadStageShow("Loading video…");
-  p.video.playbackRate = p.speed;
+  preservePitch(p.video); p.video.playbackRate = p.speed;
 
   const api = session.youtube || window.youtube;
   p.engine = await attachPlayer(p.video, null, session.streams, {

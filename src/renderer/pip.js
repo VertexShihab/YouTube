@@ -10,7 +10,8 @@
 import { icon } from "./icons.js";
 import { attachPlayer, qualityOptions } from "./yt-player.js";
 import { escapeHtml, formatDuration } from "./yt-state.js";
-import { liftCues, cueStyleCss, sponsorCategories, segmentEnabled, queueStep, SPEEDS } from "./yt-chrome.js";
+import { liftCues, cueStyleCss, segmentEnabled, queueStep, pictureClickAction, IDLE_MS, CLICK_MS } from "./yt-chrome.js";
+import { SPEEDS, normalizeSpeed, formatSpeed, preservePitch } from "./yt-speed.js";
 
 // PiP is its own window (boot.js does not load here): same native
 // context-menu suppression as the main window, text fields exempt.
@@ -52,6 +53,44 @@ function setLoading(on, label) {
 }
 function paintPlay() {
   $("pip-play").innerHTML = icon(video.paused || video.ended ? "play" : "pause", 18);
+}
+
+/* Clean chrome, same rule as the watch player (yt-chrome.js): a left
+ * click on the picture hides every control, the next click (or any
+ * mouse move / hover) brings them back; the click NEVER pauses or
+ * resumes — that is the play button (and Space/K) only. While
+ * playing, chrome also auto-hides after IDLE_MS with no mouse move;
+ * paused, a panel, the countdown or an error keeps it up so the
+ * controls stay reachable. */
+let idleTimer = null;
+let lastWake = 0;
+let overChrome = false;
+function chromeHeld() {
+  return video.paused || video.ended || !!panel || !!countdown || !$("pip-error").hidden;
+}
+function wakeChrome() {
+  const stage = $("pip-stage");
+  stage.classList.remove("idle", "chrome-hidden");
+  lastWake = performance.now();
+  clearTimeout(idleTimer);
+  idleTimer = null;
+  if (chromeHeld() || overChrome) return;
+  const tick = () => {
+    const remain = IDLE_MS - (performance.now() - lastWake);
+    if (remain > 0) { idleTimer = setTimeout(tick, remain); return; }
+    idleTimer = null;
+    if (!chromeHeld() && !overChrome) stage.classList.add("idle");
+  };
+  idleTimer = setTimeout(tick, IDLE_MS);
+}
+function hideChrome() {
+  clearTimeout(idleTimer);
+  idleTimer = null;
+  $("pip-stage").classList.add("idle", "chrome-hidden");
+}
+function chromeHidden() {
+  const stage = $("pip-stage");
+  return stage.classList.contains("idle") || stage.classList.contains("chrome-hidden");
 }
 function paintCc() {
 }
@@ -144,9 +183,18 @@ async function loadSession(payload, { startAt, resumePlay } = {}) {
   if (engine) { engine.stop(); engine = null; }
   setLoading(true, "Loading video…");
   $("pip-error").hidden = true;
+  const at = startAt != null ? startAt : S.time || 0;
   engine = await attachPlayer(video, null, S.streams || [], {
     youtube: window.youtube,
     videoId: S.videoId,
+    // Start AT the handoff position: without startAt the engine
+    // buffered from 0, then loadSession seeked after metadata and
+    // rebuffered — the 2s+ PiP play delay. Same for the start
+    // quality: PiP is 480px wide, start at the handed-over height
+    // (capped 720) with no low-start ramp swap to rebuffer again.
+    startAt: at,
+    startCap: Math.min(S.qualityHeight || 720, 720),
+    startPreferHeight: Math.min(S.qualityHeight || 720, 720),
     onSponsorSegments: (segments) => {
       S.sponsorSegments = segments;
       // Segments fetched by toggling On live: show their category
@@ -171,13 +219,9 @@ async function loadSession(payload, { startAt, resumePlay } = {}) {
       $("pip-error").hidden = false;
     },
   });
-  engine.setSpeed(S.speed || 1);
-  const at = startAt != null ? startAt : S.time || 0;
-  if (at > 0) {
-    const seek = () => engine?.seekTo(at);
-    if (video.readyState >= 1) seek();
-    else video.addEventListener("loadedmetadata", seek, { once: true });
-  }
+  preservePitch(video); engine.setSpeed(normalizeSpeed(S.speed || 1));
+  // No post-metadata seek: attachPlayer already started at `at`
+  // (startAt above). Seeking again here discarded the first buffer.
   if (resumePlay === false || S.playing === false) video.pause();
   applyCaptions();
   paintPlay();
@@ -260,17 +304,23 @@ function returnToMain(focus) {
   window.desktop?.pipReturn?.(payload, !!focus).catch(() => {});
 }
 
+const PANEL_HEIGHTS = { settings: 176, upnext: 248 };
 function closePanel() {
   if (!panel) return;
   panel = null;
+  openDropdown = null;
   $("pip-panel").hidden = true;
+  $("pip-panel").classList.remove("pip-panel-settings");
+  wakeChrome();
   window.desktop?.pipPanel?.(false).catch(() => {});
 }
 function openPanel(kind) {
   if (panel === kind) { closePanel(); return; }
   panel = kind;
   $("pip-panel").hidden = false;
-  window.desktop?.pipPanel?.(true).catch(() => {});
+  $("pip-panel").classList.toggle("pip-panel-settings", kind === "settings");
+  wakeChrome();
+  window.desktop?.pipPanel?.(true, PANEL_HEIGHTS[kind] || 248).catch(() => {});
   if (kind === "upnext") paintUpNext();
   else paintSettings();
 }
@@ -290,69 +340,101 @@ function paintUpNext() {
     btn.addEventListener("click", () => goTo(btn.dataset.id));
   });
 }
+function persistSpeed(rate) {
+  try {
+    const key = "youtube.player.prefs";
+    const prefs = JSON.parse(localStorage.getItem(key) || "{}") || {};
+    localStorage.setItem(key, JSON.stringify({ ...prefs, speed: rate }));
+  } catch { /* private mode */ }
+}
+function setPipSpeed(rate) {
+  const speed = normalizeSpeed(rate, video.playbackRate || 1);
+  preservePitch(video);
+  engine?.setSpeed(speed);
+  video.playbackRate = speed;
+  if (S) S.speed = speed;
+  persistSpeed(speed);
+  report();
+  paintSettings();
+}
+let openDropdown = null;
 function paintSettings() {
+  // PiP settings is Speed + Quality only (Shihab, 2026-12-27), both
+  // as dropdown boxes showing exactly 3 options, the rest scroll.
+  // Native <select> cannot cap its popup, so these are custom boxes
+  // like the main player. Custom speed 0.1-8x lives INSIDE the
+  // Speed box as a sticky footer, not as a row outside it.
   $("pip-panel-title").textContent = "Player settings";
   const qOpts = qualityOptions(S.streams || []);
-  const chip = (label, on, attrs) =>
-    `<button type="button" class="pm-chip${on ? " on" : ""}" ${attrs}>${escapeHtml(label)}</button>`;
-  const cats = sponsorCategories(S.sponsorSegments || []);
+  const speed = normalizeSpeed(video.playbackRate || S?.speed || 1);
+  const speedOpts = [...SPEEDS, ...(SPEEDS.includes(speed) ? [] : [speed])];
+  const qualityValue = engine?.autoQuality === false ? String(engine?.height || 0) : "0";
+  const qualityLabel = qualityValue === "0" ? "Auto"
+    : (qOpts.find((o) => String(o.value) === qualityValue)?.label || qualityValue + "p");
+  const dropdown = (key, label, current, options, footer = "") => {
+    const open = openDropdown === key;
+    return `<div class="pip-dropdown" data-dropdown="${key}">` +
+      `<button type="button" class="pip-set-select pip-dropdown-btn${open ? " on" : ""}" ` +
+      `aria-haspopup="listbox" aria-expanded="${open}" aria-label="${label}">` +
+      `<span>${escapeHtml(current)}</span><span class="pip-dropdown-chev">${icon("chevronDown", 14)}</span></button>` +
+      `<div class="pip-dropdown-menu${key === "quality" ? " up" : ""}${footer ? " has-footer" : ""}" role="listbox"${open ? "" : " hidden"}>` +
+      options.map((o) =>
+        `<button type="button" class="pip-dropdown-row${o.active ? " on" : ""}" role="option" ` +
+        `aria-selected="${!!o.active}" data-value="${escapeHtml(o.value)}">` +
+        `<span>${escapeHtml(o.label)}</span>` +
+        (o.active ? `<span class="pip-dropdown-check">${icon("check", 14)}</span>` : "") +
+        `</button>`).join("") + footer + `</div></div>`;
+  };
+  const customFooter =
+    `<div class="pip-custom-speed"><span>Custom</span>` +
+    `<input id="pip-speed-custom" type="number" min="0.1" max="8" step="0.05" value="${speed}" aria-label="Custom speed, 0.1 to 8" title="Custom speed (0.1-8). Type 1 for 1x, 2 for 2x, max 8."><span>x</span>` +
+    `<button id="pip-speed-apply" type="button">Apply</button></div>`;
   $("pip-panel-body").innerHTML =
-    `<div class="pm-field"><span class="pm-field-label">Speed</span><div class="pm-chips">` +
-    SPEEDS.map((sp) => chip(`${sp}x`, video.playbackRate === sp, `data-speed="${sp}"`)).join("") +
+    `<div class="pip-set-section"><div class="pip-set-head">` +
+    `<span class="pip-set-label">Speed</span><span class="pip-set-now">${escapeHtml(formatSpeed(speed))}</span></div>` +
+    `<div class="pip-set-controls">` +
+    dropdown("speed", "Speed", formatSpeed(speed),
+      speedOpts.map((sp) => ({ value: sp, label: formatSpeed(sp), active: sp === speed })), customFooter) +
     `</div></div>` +
     (qOpts.length
-      ? `<div class="pm-field"><span class="pm-field-label">Quality</span><div class="pm-chips">` +
-        chip("Auto", engine?.autoQuality !== false, `data-quality="0"`) +
-        qOpts.map((o) => chip(o.label, engine?.autoQuality === false && (engine?.height || 0) === o.value, `data-quality="${o.value}"`)).join("") +
+      ? `<div class="pip-set-section"><div class="pip-set-head">` +
+        `<span class="pip-set-label">Quality</span><span class="pip-set-now">${escapeHtml(qualityLabel)}</span></div>` +
+        `<div class="pip-set-controls">` +
+        dropdown("quality", "Quality", qualityLabel, [
+          { value: "0", label: "Auto", active: qualityValue === "0" },
+          ...qOpts.map((o) => ({ value: o.value, label: o.label, active: String(o.value) === qualityValue })),
+        ]) +
         `</div></div>`
-      : "") +
-    `<div class="pm-field"><span class="pm-field-label">Subtitles</span><div class="pm-chips">` +
-    chip("Off", !(S.captionsOn && S.captionIndex >= 0), `data-cc="-1"`) +
-    (S.subtitles || []).map((t, i) => chip(t.name || t.languageCode || `Track ${i + 1}`, S.captionsOn && S.captionIndex === i, `data-cc="${i}"`)).join("") +
-    `</div></div>` +
-    `<div class="pm-field"><span class="pm-field-label">SponsorBlock</span><div class="pm-chips">` +
-    chip("Off", S.sponsorBlock === false, `data-sb="off"`) +
-    chip("On", S.sponsorBlock !== false, `data-sb="on"`) +
-    cats.map((c) => chip(c, !(S.sbMuted || []).includes(c), `data-sb-cat="${escapeHtml(c)}"`)).join("") +
-    `</div></div>`;
+      : "");
   const body = $("pip-panel-body");
-  body.querySelectorAll("[data-speed]").forEach((b) => b.addEventListener("click", () => {
-    engine?.setSpeed(Number(b.dataset.speed));
-    S.speed = Number(b.dataset.speed);
-    paintSettings();
-  }));
-  body.querySelectorAll("[data-quality]").forEach((b) => b.addEventListener("click", async () => {
-    await engine?.setQuality(Number(b.dataset.quality));
-    paintSettings();
-  }));
-  body.querySelectorAll("[data-cc]").forEach((b) => b.addEventListener("click", () => {
-    const i = Number(b.dataset.cc);
-    S.captionIndex = i;
-    S.captionsOn = i >= 0;
-    applyCaptions();
-    paintSettings();
-  }));
-  body.querySelectorAll("[data-sb]").forEach((b) => b.addEventListener("click", () => {
-    S.sponsorBlock = b.dataset.sb === "on";
-    try { localStorage.setItem("yt.sponsorblock", S.sponsorBlock ? "on" : "off"); } catch { /* main applies on return */ }
-    engine?.setSponsorBlock(S.sponsorBlock, S.sponsorSegments);
-    paintSettings();
-    report();
-  }));
-  body.querySelectorAll("[data-sb-cat]").forEach((b) => b.addEventListener("click", () => {
-    const c = b.dataset.sbCat;
-    const enabling = (S.sbMuted || []).includes(c);
-    S.sbMuted = enabling ? S.sbMuted.filter((x) => x !== c) : [...(S.sbMuted || []), c];
-    try {
-      const prefs = JSON.parse(localStorage.getItem("youtube.player.prefs") || "{}");
-      prefs.sbMuted = S.sbMuted;
-      localStorage.setItem("youtube.player.prefs", JSON.stringify(prefs));
-    } catch { /* main applies on return */ }
-    // Live: enabling while inside that segment skips now.
-    if (enabling && S.sponsorBlock !== false) engine?.setSponsorBlock(true, S.sponsorSegments);
-    paintSettings();
-    report();
-  }));
+  body.querySelectorAll(".pip-dropdown").forEach((dd) => {
+    const key = dd.dataset.dropdown;
+    dd.querySelector(".pip-dropdown-btn").addEventListener("click", () => {
+      openDropdown = openDropdown === key ? null : key;
+      paintSettings();
+    });
+    dd.querySelectorAll(".pip-dropdown-row").forEach((row) => {
+      row.addEventListener("click", async () => {
+        openDropdown = null;
+        if (key === "speed") setPipSpeed(row.dataset.value);
+        else { await engine?.setQuality(Number(row.dataset.value)); paintSettings(); }
+      });
+    });
+    // Only 3 options show; scroll so the current pick is one of them.
+    const menu = dd.querySelector(".pip-dropdown-menu:not([hidden])");
+    const active = menu?.querySelector(".pip-dropdown-row.on");
+    if (menu && active && active.offsetTop + active.offsetHeight > menu.clientHeight) {
+      menu.scrollTop = active.offsetTop - 4;
+    }
+  });
+  const custom = body.querySelector("#pip-speed-custom");
+  const applyCustom = () => { openDropdown = null; setPipSpeed(custom?.value); };
+  body.querySelector("#pip-speed-apply")?.addEventListener("click", applyCustom);
+  custom?.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") { e.preventDefault(); applyCustom(); }
+  });
+  custom?.addEventListener("click", (e) => e.stopPropagation());
 }
 
 function wire() {
@@ -395,19 +477,52 @@ function wire() {
     const d = video.duration || 0;
     if (d > 0) engine?.seekTo((e.target.value / 1000) * d);
   });
-  video.addEventListener("play", () => { paintPlay(); report(); });
-  video.addEventListener("pause", () => { paintPlay(); report(); });
+  video.addEventListener("play", () => { paintPlay(); wakeChrome(); report(); });
+  video.addEventListener("pause", () => { paintPlay(); wakeChrome(); report(); });
   video.addEventListener("timeupdate", paintTime);
   video.addEventListener("loadedmetadata", paintTime);
   video.addEventListener("canplay", () => setLoading(false));
   video.addEventListener("playing", () => setLoading(false));
   video.addEventListener("ended", onEnded);
+  // Picture click = clean-view switch (watch rule), never pause.
+  // A drag (window move / resize grab) must not count as a click, and
+  // clicks on chrome never reach the video element, so buttons and
+  // the seekbar keep their own actions with no game-style conflict.
   let clickTimer = null;
-  video.addEventListener("click", () => {
+  let downAt = null;
+  video.addEventListener("pointerdown", (e) => { downAt = [e.clientX, e.clientY]; });
+  video.addEventListener("click", (e) => {
+    if (e.button !== 0) return;
+    if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
     clearTimeout(clickTimer);
-    clickTimer = setTimeout(() => (video.paused ? video.play().catch(() => {}) : video.pause()), 200);
+    clickTimer = setTimeout(() => {
+      const action = pictureClickAction({ chromeHidden: chromeHidden(), ended: video.ended });
+      if (action === "replay") {
+        dismissCountdown();
+        engine?.seekTo(0);
+        video.play().catch(() => {});
+        wakeChrome();
+      } else if (action === "show-chrome") wakeChrome();
+      else hideChrome();
+    }, CLICK_MS);
   });
   video.addEventListener("dblclick", () => { clearTimeout(clickTimer); returnToMain(true); });
+  // Mouse move / hover brings chrome back; hovering the bars holds it.
+  const stage = $("pip-stage");
+  stage.addEventListener("mousemove", () => wakeChrome(), { passive: true });
+  stage.addEventListener("mouseleave", () => { overChrome = false; wakeChrome(); }, { passive: true });
+  for (const bar of [$("pip-top"), $("pip-bottom")]) {
+    bar.addEventListener("mouseenter", () => { overChrome = true; wakeChrome(); }, { passive: true });
+    bar.addEventListener("mouseleave", () => { overChrome = false; wakeChrome(); }, { passive: true });
+  }
+  wakeChrome();
+  // Clicking outside an open Speed/Quality box closes just the box.
+  document.addEventListener("click", (e) => {
+    if (openDropdown && !e.target.closest?.(".pip-dropdown")) {
+      openDropdown = null;
+      paintSettings();
+    }
+  });
   document.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target;
@@ -421,7 +536,8 @@ function wire() {
       case "KeyP": stepQueue(-1); break;
       case "KeyI": case "Escape":
         e.preventDefault();
-        if (panel) closePanel();
+        if (openDropdown) { openDropdown = null; paintSettings(); }
+        else if (panel) closePanel();
         else if (countdown) dismissCountdown();
         else returnToMain(true);
         break;

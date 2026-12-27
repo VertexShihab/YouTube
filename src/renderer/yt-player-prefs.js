@@ -16,13 +16,15 @@
 // does not. The remembered per-video pick (yt.audio-language) stays
 // recorded-only and is never auto-applied.
 
+import { SPEEDS, normalizeSpeed, formatSpeed } from "./yt-speed.js";
+
 export const PLAYER_PREFS_KEY = "youtube.player.prefs";
 export const PLAYER_PREFS_EVENT = "yt:player-prefs";
 
 /* Mirrors yt-chrome.js SPEEDS / ASPECTS / SUB_* (the player popup's
  * own lists). yt-player-prefs.test.mjs asserts they stay equal, so
  * Settings can never offer a value the player does not understand. */
-export const PREF_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+export const PREF_SPEEDS = SPEEDS;
 export const PREF_ASPECTS = [
   ["fit", "Fit Screen"],
   ["stretch", "Stretch"],
@@ -74,7 +76,7 @@ export function normalizePlayerPrefs(raw) {
   const st = p.subStyle && typeof p.subStyle === "object" ? p.subStyle : {};
   const audio = typeof p.audioPref === "string" ? p.audioPref.trim().toLowerCase() : "";
   return {
-    speed: PREF_SPEEDS.includes(Number(p.speed)) ? Number(p.speed) : DEFAULT_PLAYER_PREFS.speed,
+    speed: normalizeSpeed(p.speed, DEFAULT_PLAYER_PREFS.speed),
     aspect: pick(PREF_ASPECTS, p.aspect, DEFAULT_PLAYER_PREFS.aspect),
     subStyle: {
       size: pick(PREF_SUB_SIZES, st.size, DEFAULT_PLAYER_PREFS.subStyle.size),
@@ -186,7 +188,10 @@ export function renderPlayerPrefsSection(prefs) {
     row("Default playback speed",
       "Videos start at this speed. Changing it here also applies to the video playing now.",
       select("yt-pp-speed", "Default playback speed",
-        PREF_SPEEDS.map((s) => [s, s === 1 ? "Normal (1x)" : `${s}x`]), p.speed)) +
+        [...PREF_SPEEDS, ...(PREF_SPEEDS.includes(p.speed) ? [] : [p.speed])]
+          .map((s) => [s, s === 1 ? "Normal (1x)" : formatSpeed(s)]), p.speed) +
+      `<span class="yt-pp-custom-speed"><input id="yt-pp-speed-custom" type="number" min="0.1" max="8" step="0.05" value="${p.speed}" aria-label="Custom default speed, 0.1 to 8" title="Custom speed (0.1-8)"><span>x</span>` +
+      `<button id="yt-pp-speed-apply" type="button">Apply</button></span>`) +
     `<div class="stg-divider"></div>` +
     row("Default aspect ratio",
       "Fit shows the whole picture. Crop is the only mode that cuts the edges.",
@@ -236,7 +241,11 @@ export function wirePlayerPrefsSection(root, { store, onChange } = {}) {
     return prefs;
   };
   const on = (id, fn) => root.querySelector(id)?.addEventListener("change", (e) => fn(e.target.value));
-  on("#yt-pp-speed", (v) => apply({ speed: Number(v) || 1 }));
+  on("#yt-pp-speed", (v) => apply({ speed: normalizeSpeed(v) }));
+  const customSpeed = root.querySelector("#yt-pp-speed-custom");
+  const applyCustom = () => { if (customSpeed) apply({ speed: normalizeSpeed(customSpeed.value) }); };
+  root.querySelector("#yt-pp-speed-apply")?.addEventListener("click", applyCustom);
+  customSpeed?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyCustom(); } });
   on("#yt-pp-aspect", (v) => apply({ aspect: v }));
   on("#yt-pp-audio", (v) => apply({ audioPref: v }));
   on("#yt-pp-sub-size", (v) => apply({ subStyle: { size: v } }));

@@ -48,10 +48,13 @@ test("normalize: defaults, valid values kept, junk falls back", () => {
   assert.deepEqual(p.subStyle, { size: "xl", color: "yellow", edge: "outline", bg: "off" });
 
   const junk = normalizePlayerPrefs({
-    speed: 9, aspect: "wide", subPos: "high", audioPref: "'; DROP",
+    speed: "junk", aspect: "wide", subPos: "high", audioPref: "'; DROP",
     subStyle: { size: "huge", color: "red", edge: "glow", bg: "blur" },
   });
   assert.deepEqual(junk, normalizePlayerPrefs(null));
+  // Custom speed: any 0.1-8 value kept, above 8 clamps to 8.
+  assert.equal(normalizePlayerPrefs({ speed: 3.5 }).speed, 3.5);
+  assert.equal(normalizePlayerPrefs({ speed: 9 }).speed, 8);
   assert.equal(normalizePlayerPrefs({ subPos: 500 }).subPos, 92);
   assert.equal(normalizePlayerPrefs({ subPos: 0 }).subPos, 8);
 });
@@ -120,6 +123,7 @@ test("rendered section shows stored picks and the preview cue", () => {
   assert.match(html, /<option value="l" selected>L<\/option>/);
   assert.match(html, /id="yt-pp-cue" style="[^"]*color:#7ee8ff/);
   assert.match(html, /Subtitle preview/);
+  assert.match(html, /id="yt-pp-speed-custom"[^>]*max="8"/);
 });
 
 test("rendered section keeps an unlisted stored language selectable", () => {
