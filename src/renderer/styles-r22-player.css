@@ -462,10 +462,11 @@ body.reduce-motion .p-ambient { transition: none; }
 }
 .p-replay[hidden] { display: none; }
 .p-replay:hover {
-  background: rgba(255, 255, 255, 0.10);
-  border-color: rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(12px) saturate(1.3);
-  -webkit-backdrop-filter: blur(12px) saturate(1.3);
+  /* Transparent, no blur (Shihab): icon + label only, even on hover. */
+  background: transparent;
+  border-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 .p-replay-icon { filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.75)) drop-shadow(0 2px 12px rgba(0, 0, 0, 0.5)); }
 .p-replay:active { transform: translate(-50%, -50%) scale(0.97); }
@@ -629,4 +630,73 @@ body.reduce-motion .p-replay { animation: none; }
 .p-menu .pm-custom-speed {
   bottom: calc(var(--pm-u) * -0.9);
   background: var(--bg);
+}
+
+/* ---- DOM cue overlay (subtitle style, WebView2-proof) ----
+   Native ::cue paint ignored the style picks on Shihab's PC
+   (v1.3.10: S + green rendered huge white defaults) while desktop
+   Chromium obeyed the same sheet. The track runs hidden for timing
+   and this overlay paints size/colour/outline/backdrop/position
+   from data attributes + --cue-px/--cue-top, so no VTT STYLE block
+   or engine cue default can override a pick. */
+.p-cue-overlay {
+  position: absolute; left: 50%; top: var(--cue-top, 84%);
+  transform: translate(-50%, -100%);
+  z-index: 4; max-width: 84%; text-align: center;
+  pointer-events: none;
+  font-family: var(--app-font, "DM Sans"), "Segoe UI", "Nirmala UI",
+    "Noto Sans Bengali", "Hind Siliguri", "Noto Sans Devanagari", system-ui, sans-serif;
+  font-weight: 600; line-height: 1.35;
+  font-size: var(--cue-px, 20px);
+}
+.p-cue-overlay[hidden] { display: none; }
+.p-cue-text {
+  display: inline-block; padding: 0.08em 0.4em; border-radius: 0.3em;
+  white-space: pre-wrap; overflow-wrap: break-word;
+}
+.p-cue-overlay[data-color="white"] .p-cue-text { color: #ffffff; }
+.p-cue-overlay[data-color="yellow"] .p-cue-text { color: #ffe14d; }
+.p-cue-overlay[data-color="cyan"] .p-cue-text { color: #7ee8ff; }
+.p-cue-overlay[data-color="green"] .p-cue-text { color: #a6f28f; }
+.p-cue-overlay[data-bg="off"] .p-cue-text { background-color: transparent; }
+.p-cue-overlay[data-bg="soft"] .p-cue-text { background-color: rgba(0, 0, 0, 0.55); }
+.p-cue-overlay[data-bg="solid"] .p-cue-text { background-color: #000; }
+.p-cue-overlay[data-edge="off"] .p-cue-text { text-shadow: none; }
+.p-cue-overlay[data-edge="shadow"] .p-cue-text { text-shadow: 0 0.1em 0.24em rgba(0, 0, 0, 0.92); }
+.p-cue-overlay[data-edge="outline"] .p-cue-text {
+  text-shadow: -0.055em -0.055em 0 #000, 0.055em -0.055em 0 #000,
+    -0.055em 0.055em 0 #000, 0.055em 0.055em 0 #000, 0 0 0.09em rgba(0, 0, 0, 0.8);
+}
+#player-root.mini .p-cue-overlay { font-size: 12px; max-width: 92%; }
+
+/* Colour swatch dots: stylesheet fills, not inline background
+   (inline fills did not paint on Shihab's PC — every dot read
+   white in the v1.3.10 screenshot, same as the theme presets). */
+.pm-dot-white { background: #ffffff; }
+.pm-dot-yellow { background: #ffe14d; }
+.pm-dot-cyan { background: #7ee8ff; }
+.pm-dot-green { background: #a6f28f; }
+
+/* Every Off/On toggle one size: the Thumbnail preview size
+   (Shihab). Subtitles/SponsorBlock/Skip rows were narrower. */
+.pm-subs-row .pm-subs-toggle,
+.pm-skip-row .pm-subs-toggle {
+  flex: 0 0 clamp(102px, calc(var(--pm-u) * 17), 124px);
+}
+
+/* Subtitle language box: full width under the Subtitles row, the
+   language name fully visible — never truncated with an ellipsis. */
+.p-menu .pm-lang {
+  flex: none; width: 100%; box-sizing: border-box;
+  margin: calc(var(--pm-u) * 0.6) 0 calc(var(--pm-u) * 1);
+}
+.p-menu .pm-lang-btn { width: 100%; box-sizing: border-box; }
+.p-menu .pm-lang-name {
+  overflow: visible; text-overflow: clip; white-space: normal;
+  overflow-wrap: anywhere; line-height: 1.3;
+}
+.p-menu .pm-lang-menu .pm-row { height: auto; min-height: var(--pm-select-row); }
+.p-menu .pm-lang-menu .pm-row-name {
+  overflow: visible; text-overflow: clip; white-space: normal;
+  overflow-wrap: anywhere;
 }

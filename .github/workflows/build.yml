@@ -65,46 +65,37 @@ jobs:
         with:
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.10
-            - Quality switching no longer flashes a black screen
-              or resets the time to 0:00. Auto still adapts to
-              your network, and a quality you pick manually now
-              stays locked until you choose Auto again.
-            - While a video plays in the mini player or PiP,
-              clicking another video keeps you on the same page
-              (Home, Search, and so on) and plays it in the mini
-              player or PiP. Expanding the mini player or PiP
-              goes to the watch page.
-            - Mini expand and Back no longer flash a poster or
-              skeleton; the watch page paints from cache with the
-              live player.
-            - PiP no longer flashes white on open, and its
-              settings are a compact AniFam-style sheet that
-              floats over the video and scales with the PiP
-              window instead of making the window grow. Speed
-              and Quality boxes show three options and scroll
-              for the rest; custom speed up to 8x lives inside
-              the Speed box.
-            - Player settings lists no longer overlap the rows
-              below them, the now-playing quality line is
-              readable on its own row, and quality toasts are
-              gone.
-            - The channel row (Subscribe, Like, Dislike, Share,
-              Save, Download) now stays on one line and scales
-              with the window size.
+            ## What's new in 1.3.11
+            - VP9 is back as the preferred stream at every
+              height, and quality switches now splice VP9
+              segments directly, so switching quality stays
+              seamless with no black flash and no time reset.
+              The now-playing line shows vp9 when VP9 plays.
+            - Subtitle style works now: size, colour, outline,
+              backdrop, and position all apply live, in the
+              main player and PiP. The subtitle language box
+              is full width and shows the whole language name.
+            - All On/Off toggles in player settings are the
+              same size. The Replay button is transparent
+              with no blur.
+            - Theme preset previews show their real colours
+              in light and dark, and opening Settings dims
+              the title bar with the rest of the window.
+            - PiP settings Speed and Quality boxes open and
+              pick correctly. In PiP, Space no longer pauses
+              or resumes; use the mouse play button, so games
+              keep their Space key.
 
             ## Honest notes
             - Sign-in uses YouTube's unofficial web API. It may
               break when YouTube changes it, and Google may ask
               you to sign in again.
             - Fixes were measured in local live harnesses with
-              mocked backends and local media (427 renderer
-              tests). Real-stream quality switching, PiP open
-              on a real network, and same-page mini/PiP clicks
-              still need testing on a real PC.
-            - For seamless quality switches the player may use
-              the H.264 stream at the same height instead of
-              VP9 when both are offered.
+              mocked backends, local media, and real VP9 stream
+              bytes (431 renderer tests; quality switches had
+              0 black samples). Real-PC playback, subtitle
+              style on a real video, and PiP behaviour still
+              need testing on a real PC.
             - The installers are unsigned, so Windows SmartScreen
               may warn on first run. Choose "More info" then
               "Run anyway" if you trust this build.

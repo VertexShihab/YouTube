@@ -709,7 +709,8 @@ test("replay overlay is transparent glass, no solid disc", async () => {
   assert.match(block, /background: transparent/);
   assert.match(block, /box-shadow: none/);
   assert.doesNotMatch(block, /rgba\(12, 10, 14/);
-  assert.match(css, /\.p-replay:hover \{[^}]*rgba\(255, 255, 255, 0\.10\)/);
+  assert.match(css, /\.p-replay:hover \{[^}]*background: transparent/);
+  assert.match(css, /\.p-replay:hover \{[^}]*backdrop-filter: none/);
 });
 
 // --- audit fix (static): preload prev, crop range, avatar, seed poster ---

@@ -493,21 +493,25 @@ export function renderAppearancePage() {
   const applied = getAppliedPresetId();
   const presetCards = THEME_PRESETS.map((p) => {
     const on = applied === p.id;
-    const bg = p.dark?.["--bg"] || "#0c0a0e";
-    const accent = p.accent || "#8191dc";
-    const lightBg = p.light?.["--bg"] || "#f6f4f8";
     return (
       // No role/tabindex on the card: the Apply button inside is
       // the keyboard control (a focusable card wrapping a button
       // is nested interactive). Card click still applies by mouse.
+      // Preview colours come from the stylesheet per data-preset
+      // (styles-settings.css --thm-* vars, kept in sync with
+      // themes.js by yt-settings.test.mjs), not inline style
+      // attributes: on the user's PC the inline backgrounds did
+      // not paint and every card read pale/blank in light theme
+      // (2026-12-27 screenshot), while the same markup painted
+      // in headless Chromium.
       `<div class="thm-card${on ? " on" : ""}" data-preset="${p.id}">` +
-      `<div class="thm-preview" style="background:${bg}"><span class="thm-preview-bar"></span>` +
+      `<div class="thm-preview"><span class="thm-preview-bar"></span>` +
       `<span class="thm-preview-line wide"></span><span class="thm-preview-line"></span>` +
-      `<span class="thm-preview-pill" style="background:${accent}"></span>` +
-      `<span class="thm-preview-light" style="background:${lightBg}"><span style="background:${accent}"></span></span></div>` +
+      `<span class="thm-preview-pill"></span>` +
+      `<span class="thm-preview-light"><span></span></span></div>` +
       `<div class="thm-meta"><b>${escapeHtml(p.name)}</b><em>${escapeHtml(p.desc.replace("anime you're viewing", "video you're viewing"))}</em></div>` +
       `<div class="thm-foot"><span class="thm-swatches">${(p.swatches || [])
-        .map((s) => `<span class="thm-swatch" style="background:${s}"></span>`)
+        .map(() => `<span class="thm-swatch"></span>`)
         .join("")}</span>` +
       `<button type="button" class="btn small thm-apply" data-preset-apply="${p.id}" aria-label="Apply ${escapeHtml(p.name)}"${on ? " disabled" : ""}>${on ? "Applied" : "Apply"}</button></div></div>`
     );
@@ -765,10 +769,17 @@ async function openSettingsInner(deps, startPage) {
   const close = () => {
     unregister();
     overlay.classList.remove("open");
-    document.body.classList.remove("settings-open");
     document.getElementById("settings-btn")?.classList.remove("stg-open");
     clearTimeout(closeTimer);
-    closeTimer = setTimeout(() => overlay.remove(), 170);
+    // settings-open (title-bar dim strip) drops with the scrim
+    // fade, not before it; a sheet reopened inside the fade keeps
+    // the class.
+    closeTimer = setTimeout(() => {
+      overlay.remove();
+      if (!document.querySelector(".stg-overlay.open")) {
+        document.body.classList.remove("settings-open");
+      }
+    }, 170);
     if (openSheetClose === close) openSheetClose = null;
     if (openSheetShow === showPage) openSheetShow = null;
     // Focus goes back where it came from (the gear, usually);

@@ -206,6 +206,26 @@ export const SUB_EDGES = [
 ];
 export const SUB_BGS = [["off", "Off", "transparent"], ["soft", "Box", "rgba(0, 0, 0, 0.55)"], ["solid", "Solid", "#000"]];
 
+/** Plain cue lines for the DOM cue overlay: tags/timestamps stripped,
+ *  entities decoded, blank spacer cues (ASR emits them) dropped, and
+ *  the result folded to at most two lines. Only the LAST active cue
+ *  shows: ASR rolling cues overlap by ~10ms and stacking both
+ *  doubled the line; the newest cue is the current one. */
+export function cueLines(texts) {
+  const list = (texts || []).map((t) => String(t || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/gi, " ").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"').replace(/&#0?39;|&apos;/gi, "'")
+    .replace(/&amp;/gi, "&"))
+    .map((t) => t.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean))
+    .filter((lines) => lines.length);
+  if (!list.length) return [];
+  const lines = list[list.length - 1];
+  return lines.length > 2
+    ? [lines[0], lines.slice(1).join(" ")]
+    : lines;
+}
+
 export function cueStyleCss(style, playerHeight = 0) {
   const st = style || {};
   const pct = (SUB_SIZES.find((s) => s[0] === st.size) || SUB_SIZES[1])[2];
@@ -458,12 +478,25 @@ function build() {
 
   p.cueStyle = document.createElement("style");
   document.head.append(p.cueStyle);
+  // DOM cue overlay: native ::cue paint did not follow the Subtitle
+  // style picks on Shihab's PC (S + green still rendered huge white
+  // default cues in WebView2, v1.3.10 screenshot) while the same CSS
+  // worked in desktop Chromium. The track now runs mode="hidden"
+  // for timing only and this overlay paints every control itself —
+  // size/colour/outline/backdrop/position cannot be overridden by
+  // the VTT's embedded STYLE or the engine's cue defaults.
+  p.cueOverlay = el("div", { class: "p-cue-overlay", "aria-hidden": "true", hidden: true },
+    el("span", { class: "p-cue-text" }));
+  p.cueText = p.cueOverlay.firstChild;
+  shell.append(p.cueOverlay);
   paintCueStyle();
-  // Cue size follows the PLAYER height: re-measure on every player
-  // resize (watch <-> fullscreen <-> mini), never the viewport.
+  // Cue size follows the PLAYER (shell) height: re-measure on every
+  // player resize (watch <-> fullscreen <-> mini), never the
+  // viewport and never the root (fixed inset:0 before slotting, so
+  // its height was the whole window — S rendered at window scale).
   if (typeof ResizeObserver !== "undefined" && !p._cueResizeObs) {
     p._cueResizeObs = new ResizeObserver(() => paintCueStyle());
-    p._cueResizeObs.observe(root);
+    p._cueResizeObs.observe(shell);
   }
   paintAspect();
   root.classList.toggle("ambient-on", p.ambient);
@@ -509,8 +542,7 @@ function build() {
     }
     if (Number.isFinite(pr.subPos) && pr.subPos !== p.subPos) {
       p.subPos = Math.max(8, Math.min(92, Math.round(pr.subPos)));
-      applySubPosToCues();
-      if (p.session) applyCaptions();
+      paintCueStyle();
     }
     if (p.menuOpen && p.session) paintMenu();
   });
@@ -557,9 +589,9 @@ function wireChrome() {
   v.addEventListener("playing", () => { p.hasPlayed = true; p.playbackFailed = false; spinnerHide(); shellSwitching(false); });
   v.addEventListener("canplay", () => { p.hasPlayed = true; spinnerHide(); shellSwitching(false); clearSwitchPoster(); });
   v.addEventListener("loadedmetadata", () => { $("p-dur").textContent = formatDuration(v.duration); paintMarks(); paintTime(); });
-  v.addEventListener("timeupdate", () => { paintTime(); updateSkipPill(); });
+  v.addEventListener("timeupdate", () => { paintTime(); updateSkipPill(); renderCues(); });
   v.addEventListener("progress", () => paintBuffer());
-  v.addEventListener("seeked", () => { paintTime(); paintPlay(); });
+  v.addEventListener("seeked", () => { paintTime(); paintPlay(); renderCues(); });
   v.addEventListener("ratechange", () => { p.speed = v.playbackRate; });
   v.addEventListener("ended", () => onEnded());
   v.addEventListener("volumechange", () => paintMute());
@@ -1058,8 +1090,30 @@ function updateSkipPill() {
 
 function paintCueStyle() {
   if (!P?.cueStyle) return;
-  const h = P.root?.clientHeight || P.video?.clientHeight || 0;
+  const h = P.shell?.clientHeight || P.video?.clientHeight || 0;
   P.cueStyle.textContent = cueStyleCss(P.subStyle, h);
+  const ov = P.cueOverlay;
+  if (!ov) return;
+  const st = P.subStyle || {};
+  ov.dataset.color = SUB_COLORS.some((c) => c[0] === st.color) ? st.color : "white";
+  ov.dataset.edge = SUB_EDGES.some((c) => c[0] === st.edge) ? st.edge : "shadow";
+  ov.dataset.bg = SUB_BGS.some((c) => c[0] === st.bg) ? st.bg : "soft";
+  const px = P.mini ? 12 : cueFontPx(st.size, h);
+  if (px > 0) ov.style.setProperty("--cue-px", `${px}px`);
+  ov.style.setProperty("--cue-top", `${Math.max(8, Math.min(92, P.subPos || 84))}%`);
+}
+/** Paints the active cue into the DOM overlay (hidden track). */
+function renderCues() {
+  const ov = P?.cueOverlay;
+  if (!ov) return;
+  const track = P.captionTrack?.track;
+  const on = P.captionsOn && P.captionIndex >= 0 && track && track.mode !== "disabled";
+  const lines = on ? cueLines([...(track.activeCues || [])].map((c) => c.text)) : [];
+  const text = lines.join("\n");
+  if (P._cueText === text) return;
+  P._cueText = text;
+  P.cueText.textContent = text;
+  ov.hidden = !text;
 }
 /** One cue's placement, mirroring liftCues' baked-in settings:
  *  bottom anchored at `pos`% of player height, centred, 84% wide.
@@ -1106,6 +1160,8 @@ async function applyCaptions() {
   if (!P.captionsOn || P.captionIndex < 0 || !subs[P.captionIndex]) {
     if (P.captionTrack?.track) P.captionTrack.track.mode = "disabled";
     P._captionKey = null;
+    P._cueText = null;
+    renderCues();
     paintCc();
     return;
   }
@@ -1116,10 +1172,10 @@ async function applyCaptions() {
   // screen (seen in the live-use harness). Only a real change
   // (video / language / position) builds a fresh element, with the
   // old track disabled first.
-  const key = `${P.session.videoId}|${P.captionIndex}|${P.subPos}`;
+  const key = `${P.session.videoId}|${P.captionIndex}`;
   if (P._captionKey === key && P.captionTrack) {
-    if (P.captionTrack.track) P.captionTrack.track.mode = "showing";
-    applySubPosToCues();
+    if (P.captionTrack.track) P.captionTrack.track.mode = "hidden";
+    renderCues();
     paintCc();
     return;
   }
@@ -1155,12 +1211,20 @@ async function applyCaptions() {
   });
   // Direct-load fallback cues arrive with YouTube placement;
   // place them (and blob cues, belt-and-braces) once parsed.
-  track.addEventListener("load", () => { if (P.captionTrack === track) applySubPosToCues(); });
+  track.addEventListener("load", () => { if (P.captionTrack === track) renderCues(); });
   track.src = src;
   P.video.append(track);
   P.captionTrack = track;
   P._captionKey = key;
-  if (track.track) track.track.mode = "showing";
+  P._cueText = null;
+  if (track.track) {
+    // Hidden: timing/activeCues only, the DOM overlay paints.
+    track.track.mode = "hidden";
+    track.track.addEventListener("cuechange", () => {
+      if (P.captionTrack === track) renderCues();
+    });
+  }
+  renderCues();
   paintCc();
 }
 function pickCaptionIndex(subs) {
@@ -1414,8 +1478,7 @@ function paintMenu() {
     el("span", { class: "pm-field-label" }, "Subtitles"),
     el("div", { class: "pm-chips pm-subs-toggle" },
       chip("Off", !subsOn, () => { selectCaption(-1); paintMenu(); }, !subs.length),
-      chip("On", subsOn, () => { selectCaption(pickCaptionIndex(subs)); paintMenu(); }, !subs.length)),
-    langSelect);
+      chip("On", subsOn, () => { selectCaption(pickCaptionIndex(subs)); paintMenu(); }, !subs.length)));
   const subsNote = !subs.length ? el("div", { class: "pm-empty pm-subs-note" }, "No subtitles for this video") : null;
 
   const cats = sponsorCategories(s.sponsorSegments);
@@ -1481,7 +1544,7 @@ function paintMenu() {
   // Keyboard shortcuts. The SponsorBlock Off/On row stays in the
   // play group; only the collapsible Skip box moves down.
   const groups = [
-    group("play", null, speedField, qualityField, qualityNote, subsRow, subsNote, sbRow, sbNote, ambientRow, previewRow),
+    group("play", null, speedField, qualityField, qualityNote, subsRow, langSelect, subsNote, sbRow, sbNote, ambientRow, previewRow),
     subsOn && subs.length ? subStyleGroup() : null,
     sbCats ? group("skip", null, sbCats) : null,
     group("keys", null, keysToggle(), P.keysOpen ? keysGuide() : null),
@@ -1515,7 +1578,7 @@ function subStyleGroup() {
         return el("button", {
           class: "pm-chip pm-swatch" + (on ? " on" : ""), type: "button", title: text, "aria-label": text,
           onclick: () => styleSub({ [key]: value }),
-        }, el("span", { class: "pm-dot", style: `background:${extra}` }));
+        }, el("span", { class: `pm-dot pm-dot-${value}` }));
       }
       return chip(text, on, () => styleSub({ [key]: value }));
     });
@@ -1553,8 +1616,7 @@ function styleSub(patch) {
 function setSubPos(pos) {
   P.subPos = Math.max(8, Math.min(92, Math.round(pos)));
   savePrefs({ subPos: P.subPos });
-  applySubPosToCues(); // on-screen cue moves now, not after a refetch
-  applyCaptions(); // cue line is also baked into the lifted VTT
+  paintCueStyle(); // overlay top moves now, no refetch
   paintMenu();
 }
 function keysToggle() {
@@ -1756,7 +1818,7 @@ function syncSurface() {
 }
 function hideMiniChrome() {
   const p = P;
-  p.mini = false;
+  p.mini = false; paintCueStyle();
   p.miniUpNextEl.hidden = true;
   p.root.classList.remove("mini");
   p.miniBar.hidden = true;
@@ -1792,7 +1854,7 @@ export function enterMini() {
   }
   closeMenu();
   stopPreview();
-  p.mini = true;
+  p.mini = true; paintCueStyle();
   if (p.session) p.session.startAt = p.video.currentTime || p.session.startAt || 0;
   p.root.classList.remove("idle", "chrome-hidden", "clean", "watch-page");
   p.root.classList.add("mini");
@@ -1826,7 +1888,7 @@ export function exitMini() {
 }
 function leaveMiniToSlot(slot) {
   const p = P;
-  p.mini = false;
+  p.mini = false; paintCueStyle();
   p.miniUpNextEl.hidden = true;
   p.root.classList.remove("mini");
   p.miniBar.hidden = true;
@@ -2187,7 +2249,7 @@ function wirePipEvents() {
       // PiP switched video: land on the return surface with it.
       if (returnTo === "mini") {
         // Show mini shell first so the switch loads into it.
-        p.mini = true;
+        p.mini = true; paintCueStyle();
         p.root.classList.add("mini");
         document.body.append(p.root);
         p.root.hidden = false;
@@ -2208,7 +2270,7 @@ function wirePipEvents() {
     if (st && Number.isFinite(st.time)) seekTo(st.time);
     if (returnTo === "mini") {
       const wasMini = p.mini;
-      p.mini = false; // enterMini re-adds chrome at saved position
+      p.mini = false; paintCueStyle(); // enterMini re-adds chrome at saved position
       enterMini();
       if (!wasMini && st && st.playing === false) p.video.pause();
       else if (st && st.playing !== false) p.video.play().catch(() => {});
@@ -2490,7 +2552,7 @@ export function closeSession() {
   p._pipReturnTo = null;
   p._pipReturnRequested = false;
   p._autoPipFrom = null;
-  p.mini = false;
+  p.mini = false; paintCueStyle();
   p.root.classList.remove("mini", "idle", "chrome-hidden", "clean", "watch-page", "countdown");
   p.miniBar.hidden = true;
   p.miniUpNextEl.hidden = true;

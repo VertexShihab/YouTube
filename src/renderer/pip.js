@@ -10,7 +10,7 @@
 import { icon } from "./icons.js";
 import { attachPlayer, qualityOptions } from "./yt-player.js";
 import { escapeHtml, formatDuration } from "./yt-state.js";
-import { liftCues, cueStyleCss, segmentEnabled, queueStep, pictureClickAction, IDLE_MS, CLICK_MS } from "./yt-chrome.js";
+import { liftCues, cueLines, cueFontPx, SUB_COLORS, SUB_EDGES, SUB_BGS, segmentEnabled, queueStep, pictureClickAction, IDLE_MS, CLICK_MS } from "./yt-chrome.js";
 import { SPEEDS, normalizeSpeed, formatSpeed, preservePitch } from "./yt-speed.js";
 
 // PiP is its own window (boot.js does not load here): same native
@@ -61,7 +61,8 @@ function paintPlay() {
 /* Clean chrome, same rule as the watch player (yt-chrome.js): a left
  * click on the picture hides every control, the next click (or any
  * mouse move / hover) brings them back; the click NEVER pauses or
- * resumes — that is the play button (and Space/K) only. While
+ * resumes — that is the mouse play button only (no Space/K in PiP,
+ * Shihab 2026-12-27; the watch player keeps Space/K). While
  * playing, chrome also auto-hides after IDLE_MS with no mouse move;
  * paused, a panel, the countdown or an error keeps it up so the
  * controls stay reachable. */
@@ -138,6 +139,7 @@ async function applyCaptions() {
   if (!S?.captionsOn || S.captionIndex < 0 || !subs[S.captionIndex]) {
     if (captionTrack.track) captionTrack.track.mode = "disabled";
     captionTrack.removeAttribute("src");
+    renderCues();
     return;
   }
   const sub = subs[S.captionIndex];
@@ -152,21 +154,49 @@ async function applyCaptions() {
   } catch { /* direct track fallback */ }
   captionTrack.label = sub.name || sub.languageCode || "Subtitles";
   captionTrack.srclang = sub.languageCode || "en";
-  if (captionTrack.getAttribute("src") !== src) captionTrack.src = src;
-  if (captionTrack.track) captionTrack.track.mode = "showing";
+  if (captionTrack.getAttribute("src") !== src) {
+    captionTrack.src = src;
+    cueText = null;
+    if (captionTrack.track && !captionTrack.track._cueWired) {
+      captionTrack.track._cueWired = true;
+      captionTrack.track.addEventListener("cuechange", renderCues);
+    }
+  }
+  // Hidden: timing/activeCues only, the DOM overlay paints (native
+  // ::cue ignored the subtitle style picks in WebView2).
+  if (captionTrack.track) captionTrack.track.mode = "hidden";
+  renderCues();
 }
 
-let cueStyleEl = null;
+let cueText = null;
+function renderCues() {
+  const ov = $("pip-cue");
+  if (!ov) return;
+  const track = captionTrack?.track;
+  const on = S?.captionsOn && S.captionIndex >= 0 && track && track.mode !== "disabled";
+  const text = on ? cueLines([...(track.activeCues || [])].map((c) => c.text)).join("\n") : "";
+  if (cueText === text) return;
+  cueText = text;
+  ov.firstChild.textContent = text;
+  ov.hidden = !text;
+}
+
 /** Cue paint follows the main player's subtitle style (handed over
  *  in the payload); wire() runs before the handoff, so this paints
- *  again on every loadSession. */
+ *  again on every loadSession. DOM overlay, same contract as the
+ *  main player — native ::cue ignored the picks in WebView2. */
 function paintCueStyle() {
-  if (!cueStyleEl) {
-    cueStyleEl = document.createElement("style");
-    document.head.append(cueStyleEl);
-  }
-  cueStyleEl.textContent = cueStyleCss(S?.subStyle || {}).replaceAll("#video", "#pip-video")
-    .replace("#player-root.mini #pip-video::cue{font-size:12px;}", "#pip-video::cue{font-size:16px;}");
+  const ov = $("pip-cue");
+  if (!ov) return;
+  const st = S?.subStyle || {};
+  ov.dataset.color = SUB_COLORS.some((c) => c[0] === st.color) ? st.color : "white";
+  ov.dataset.edge = SUB_EDGES.some((c) => c[0] === st.edge) ? st.edge : "shadow";
+  ov.dataset.bg = SUB_BGS.some((c) => c[0] === st.bg) ? st.bg : "soft";
+  const stageH = $("pip-stage")?.clientHeight || 270;
+  const px = Math.max(12, Math.min(28, cueFontPx(st.size, stageH) || 16));
+  ov.style.setProperty("--cue-px", `${px}px`);
+  const pos = Number.isFinite(S?.subPos) ? S.subPos : 84;
+  ov.style.setProperty("--cue-top", `${Math.max(8, Math.min(92, pos))}%`);
 }
 
 async function loadSession(payload, { startAt, resumePlay } = {}) {
@@ -425,12 +455,20 @@ function paintSettings() {
   const body = $("pip-settings-body");
   body.querySelectorAll(".pip-dropdown").forEach((dd) => {
     const key = dd.dataset.dropdown;
-    dd.querySelector(".pip-dropdown-btn").addEventListener("click", () => {
+    // stopPropagation is load-bearing: paintSettings() replaces the
+    // sheet body, so by the time the click bubbles to the document
+    // handler the target is detached and closest("#pip-settings-
+    // sheet") misses — the handler read that as an outside click
+    // and closed the whole sheet, so the box never opened on the
+    // user's PC (2026-12-27, reproduced with real mouse clicks).
+    dd.querySelector(".pip-dropdown-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
       openDropdown = openDropdown === key ? null : key;
       paintSettings();
     });
     dd.querySelectorAll(".pip-dropdown-row").forEach((row) => {
-      row.addEventListener("click", async () => {
+      row.addEventListener("click", async (e) => {
+        e.stopPropagation();
         openDropdown = null;
         if (key === "speed") setPipSpeed(row.dataset.value);
         else { await engine?.setQuality(Number(row.dataset.value)); paintSettings(); }
@@ -449,7 +487,10 @@ function paintSettings() {
   });
   const custom = body.querySelector("#pip-speed-custom");
   const applyCustom = () => { openDropdown = null; setPipSpeed(custom?.value); };
-  body.querySelector("#pip-speed-apply")?.addEventListener("click", applyCustom);
+  body.querySelector("#pip-speed-apply")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    applyCustom();
+  });
   custom?.addEventListener("keydown", (e) => {
     e.stopPropagation();
     if (e.key === "Enter") { e.preventDefault(); applyCustom(); }
@@ -501,7 +542,7 @@ function wire() {
   });
   video.addEventListener("play", () => { paintPlay(); wakeChrome(); report(); });
   video.addEventListener("pause", () => { paintPlay(); wakeChrome(); report(); });
-  video.addEventListener("timeupdate", paintTime);
+  video.addEventListener("timeupdate", () => { paintTime(); renderCues(); });
   video.addEventListener("loadedmetadata", paintTime);
   video.addEventListener("canplay", () => setLoading(false));
   video.addEventListener("playing", () => setLoading(false));
@@ -544,6 +585,10 @@ function wire() {
   // Click outside the sheet closes it; inside, outside an open
   // Speed/Quality box closes just the box.
   document.addEventListener("click", (e) => {
+    // A click that already re-rendered the sheet leaves a detached
+    // target; that is an inside click handled above, never an
+    // outside click (see the dropdown stopPropagation note).
+    if (!e.target.isConnected) return;
     if (panel === "settings" && !e.target.closest?.("#pip-settings-sheet, #pip-settings")) {
       closePanel();
     } else if (openDropdown && !e.target.closest?.(".pip-dropdown")) {
@@ -556,7 +601,13 @@ function wire() {
     const t = e.target;
     if (t && ((t.tagName === "INPUT" && t.type !== "range") || t.tagName === "TEXTAREA")) return;
     switch (e.code) {
-      case "Space": case "KeyK": e.preventDefault(); video.paused ? video.play().catch(() => {}) : video.pause(); break;
+      // No Space/K pause-resume in PiP (Shihab, 2026-12-27): pause
+      // and resume are the mouse play button only, so game keys
+      // never fight the PiP window. The watch player keeps Space/K.
+      // Space is swallowed so a focused button cannot be keyboard-
+      // activated either; text inputs returned above, so typing a
+      // custom speed still works.
+      case "Space": e.preventDefault(); break;
       case "ArrowRight": case "KeyL": engine?.seekTo((video.currentTime || 0) + 10); break;
       case "ArrowLeft": case "KeyJ": engine?.seekTo(Math.max(0, (video.currentTime || 0) - 10)); break;
       case "KeyM": $("pip-mute").click(); break;

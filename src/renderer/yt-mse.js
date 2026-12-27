@@ -5,11 +5,17 @@
 // (the restart feel Shihab reported). YouTube instead keeps playing
 // the buffered segments and lets upcoming segments arrive in the
 // new quality. The googlevideo adaptive formats allow exactly
-// that: they are fragmented MP4 (ftyp+moov init segment, an `sidx`
-// segment index, then moof/mdat media segments), and the backend
-// now exposes initRange/indexRange/contentLength per stream
+// that: the MP4 encodes are fragmented MP4 (ftyp+moov init
+// segment, an `sidx` segment index, then moof/mdat media
+// segments) and the VP9 encodes are WebM (EBML+Segment+Tracks
+// init, a `Cues` index, then Cluster media segments) — this is
+// the same MSE path youtube.com itself plays VP9 through. The
+// backend exposes initRange/indexRange/contentLength per stream
 // (StreamChoice), so the renderer can fetch init + index, parse
-// the segment table, and append segments to a SourceBuffer.
+// the segment table (sidx or Cues), and append segments to a
+// SourceBuffer. VP9 therefore keeps its same-height priority
+// (sharper per bit) AND switches seamlessly: no src swap, no
+// black frame, no freeze-frame hold on the normal path.
 //
 // A quality switch then is: prefetch the new rendition's init +
 // index + the segment at the switch point (a segment boundary a
@@ -57,16 +63,26 @@ function validRange(r) {
     r.start >= 0 && r.end >= r.start;
 }
 
+/** Whether a stream is a VP9 WebM encode (the youtube.com codec). */
+export function isVp9Webm(stream) {
+  const mime = mseMime(stream);
+  return mime.startsWith("video/webm") &&
+    (mime.includes("vp9") || mime.includes("vp09"));
+}
+
 /**
  * Whether a stream carries everything segment playback needs:
- * a dash_pair H.264 MP4 with init/index ranges, a known file size
- * past the index, and a known duration (the stream's own
+ * a dash_pair MP4 (H.264/AV1, sidx index) or VP9 WebM (Cues
+ * index) with init/index ranges, a known file size past the
+ * index, and a known duration (the stream's own
  * approxDurationMs or the caller's durationSecs).
  */
 export function mseEligible(stream, durationSecs = 0) {
   if (!stream || stream.kind !== "dash_pair" || !stream.url) return false;
   const mime = mseMime(stream);
-  if (!mime.startsWith("video/mp4") || !(mime.includes("avc1") || mime.includes("av01"))) return false;
+  const mp4 = mime.startsWith("video/mp4") &&
+    (mime.includes("avc1") || mime.includes("av01"));
+  if (!mp4 && !isVp9Webm(stream)) return false;
   if (!validRange(stream.initRange) || !validRange(stream.indexRange)) return false;
   const size = Number(stream.contentLength) || 0;
   if (!(size > stream.indexRange.end)) return false;
@@ -165,6 +181,190 @@ export function parseSidx(bytes, indexStart = 0) {
     timePos += duration;
   }
   return { timescale, segments, duration: timePos };
+}
+
+/* ---- WebM (VP9) init + Cues parsing ----
+ * googlevideo VP9 layout, verified live 2026-12-27 (720p:
+ * init 0-219, index 220-860, first Cluster at 861): the init
+ * range is EBML + Segment header + SeekHead + Info + Tracks;
+ * the index range is the Cues element (one CuePoint per
+ * Cluster: CueTime in TimestampScale units, CueClusterPosition
+ * relative to the Segment data start); Clusters follow the
+ * index contiguously. MSE appends init, then Clusters — the
+ * exact bytes youtube.com feeds its SourceBuffer. */
+
+const EBML = {
+  segment: "18538067",
+  info: "1549a966",
+  timestampScale: "2ad7b1",
+  cues: "1c53bb6b",
+  cuePoint: "bb",
+  cueTime: "b3",
+  cueTrackPositions: "b7",
+  cueClusterPosition: "f1",
+};
+
+/** One EBML element header at `pos`: {id, size, dataStart} or null.
+ *  size is -1 for the unknown-size form (Segment/Cluster). */
+function ebmlHeader(buf, pos, end) {
+  if (pos >= end) return null;
+  const first = buf[pos];
+  if (!first) return null;
+  let idLen = 1;
+  for (let mask = 0x80; !(first & mask); mask >>= 1) idLen++;
+  if (idLen > 4 || pos + idLen >= end) return null;
+  let id = "";
+  for (let i = 0; i < idLen; i++) id += buf[pos + i].toString(16).padStart(2, "0");
+  const sizeAt = pos + idLen;
+  const sizeFirst = buf[sizeAt];
+  if (!sizeFirst) return null;
+  let sizeLen = 1;
+  for (let mask = 0x80; !(sizeFirst & mask); mask >>= 1) sizeLen++;
+  if (sizeLen > 8 || sizeAt + sizeLen > end) return null;
+  let size = sizeFirst & (0xff >> sizeLen);
+  let unknown = size === (0xff >> sizeLen);
+  for (let i = 1; i < sizeLen; i++) {
+    size = size * 256 + buf[sizeAt + i];
+    if (buf[sizeAt + i] !== 0xff) unknown = false;
+  }
+  return { id, size: unknown ? -1 : size, dataStart: sizeAt + sizeLen };
+}
+
+function ebmlUint(buf, start, size) {
+  let value = 0;
+  for (let i = 0; i < size; i++) value = value * 256 + buf[start + i];
+  return value;
+}
+
+/**
+ * Facts the Cues table needs from the WebM init segment: the
+ * Segment data offset (CueClusterPosition is relative to it)
+ * and TimestampScale in milliseconds (CueTime unit; googlevideo
+ * uses 1,000,000ns = 1ms). Null when the bytes are not the
+ * expected EBML/Segment shape.
+ */
+export function parseWebmInit(bytes) {
+  const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  let pos = 0;
+  let segmentDataOffset = -1;
+  let timestampScaleMs = 1;
+  // Walk top-level elements until the Segment, then its children
+  // (SeekHead / Info / Tracks) for TimestampScale.
+  while (pos < buf.length) {
+    const head = ebmlHeader(buf, pos, buf.length);
+    if (!head) return null;
+    if (head.id === EBML.segment) {
+      segmentDataOffset = head.dataStart;
+      let child = head.dataStart;
+      const segEnd = head.size >= 0
+        ? Math.min(buf.length, head.dataStart + head.size)
+        : buf.length;
+      while (child < segEnd) {
+        const el = ebmlHeader(buf, child, segEnd);
+        if (!el || el.size < 0) break;
+        if (el.id === EBML.info) {
+          let inner = el.dataStart;
+          const infoEnd = Math.min(segEnd, el.dataStart + el.size);
+          while (inner < infoEnd) {
+            const item = ebmlHeader(buf, inner, infoEnd);
+            if (!item || item.size < 0) break;
+            if (item.id === EBML.timestampScale && item.size > 0 && item.size <= 8) {
+              timestampScaleMs = ebmlUint(buf, item.dataStart, item.size) / 1e6;
+            }
+            inner = item.dataStart + item.size;
+          }
+        }
+        child = el.dataStart + el.size;
+      }
+      break;
+    }
+    if (head.size < 0) return null;
+    pos = head.dataStart + head.size;
+  }
+  if (segmentDataOffset < 0 || !(timestampScaleMs > 0)) return null;
+  return { segmentDataOffset, timestampScaleMs };
+}
+
+/**
+ * Parses the WebM `Cues` index into the same segment table
+ * parseSidx returns: [{index, start, end, startTime, endTime,
+ * duration}] with inclusive byte ends. A Cluster runs from its
+ * CueClusterPosition to the next Cluster (the last to
+ * contentLength); its time runs to the next CueTime (the last
+ * to durationSecs). Returns null for anything malformed — the
+ * caller then stays off the MSE path instead of guessing.
+ */
+export function parseWebmCues(bytes, { segmentDataOffset = 0, timestampScaleMs = 1,
+  contentLength = 0, durationSecs = 0 } = {}) {
+  const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  // The index range normally starts exactly at Cues; scan a
+  // little in case a SeekHead or Void precedes it.
+  let pos = 0;
+  let cues = null;
+  while (pos < buf.length) {
+    const head = ebmlHeader(buf, pos, buf.length);
+    if (!head) return null;
+    if (head.id === EBML.cues) { cues = head; break; }
+    if (head.size < 0) return null;
+    pos = head.dataStart + head.size;
+  }
+  if (!cues || cues.size < 0) return null;
+  const cuesEnd = Math.min(buf.length, cues.dataStart + cues.size);
+  const points = [];
+  let at = cues.dataStart;
+  while (at < cuesEnd) {
+    const point = ebmlHeader(buf, at, cuesEnd);
+    if (!point || point.size < 0) return null;
+    const pointEnd = Math.min(cuesEnd, point.dataStart + point.size);
+    if (point.id === EBML.cuePoint) {
+      let time = null;
+      let clusterPos = null;
+      let inner = point.dataStart;
+      while (inner < pointEnd) {
+        const el = ebmlHeader(buf, inner, pointEnd);
+        if (!el || el.size < 0) return null;
+        const elEnd = Math.min(pointEnd, el.dataStart + el.size);
+        if (el.id === EBML.cueTime) {
+          time = ebmlUint(buf, el.dataStart, el.size) * timestampScaleMs / 1000;
+        } else if (el.id === EBML.cueTrackPositions) {
+          let sub = el.dataStart;
+          while (sub < elEnd) {
+            const item = ebmlHeader(buf, sub, elEnd);
+            if (!item || item.size < 0) return null;
+            if (item.id === EBML.cueClusterPosition) {
+              clusterPos = ebmlUint(buf, item.dataStart, item.size);
+            }
+            sub = item.dataStart + item.size;
+          }
+        }
+        inner = elEnd;
+      }
+      if (time == null || clusterPos == null) return null;
+      points.push({ time, start: segmentDataOffset + clusterPos });
+    }
+    at = pointEnd;
+  }
+  if (!points.length) return null;
+  for (let i = 1; i < points.length; i++) {
+    if (!(points[i].time > points[i - 1].time) ||
+        !(points[i].start > points[i - 1].start)) return null;
+  }
+  const size = Number(contentLength) || 0;
+  const dur = Number(durationSecs) || 0;
+  const segments = points.map((point, i) => {
+    const next = points[i + 1];
+    const endTime = next ? next.time
+      : (dur > point.time ? dur : point.time + (i > 0 ? point.time - points[i - 1].time : 5));
+    return {
+      index: i,
+      start: point.start,
+      end: next ? next.start - 1 : (size > point.start ? size - 1 : point.start),
+      startTime: point.time,
+      endTime,
+      duration: endTime - point.time,
+    };
+  });
+  return { segments, duration: segments[segments.length - 1].endTime };
 }
 
 /** Index of the segment covering time `t` (clamped to the table). */
@@ -517,9 +717,24 @@ export class MseVideoEngine {
         this.fetchRange(url, index.start, index.end, ctl.signal),
       ]);
     }
-    const parsed = parseSidx(indexBytes, index.start);
-    if (!parsed || !parsed.segments.length) {
-      throw new Error("stream segment index (sidx) unreadable");
+    let parsed;
+    if (isVp9Webm(stream)) {
+      const initFacts = parseWebmInit(initBytes);
+      if (!initFacts) throw new Error("stream WebM init segment unreadable");
+      parsed = parseWebmCues(indexBytes, {
+        segmentDataOffset: initFacts.segmentDataOffset,
+        timestampScaleMs: initFacts.timestampScaleMs,
+        contentLength: Number(stream.contentLength) || 0,
+        durationSecs: (Number(stream.approxDurationMs) || 0) / 1000 || this.durationSecs,
+      });
+      if (!parsed || !parsed.segments.length) {
+        throw new Error("stream segment index (WebM Cues) unreadable");
+      }
+    } else {
+      parsed = parseSidx(indexBytes, index.start);
+      if (!parsed || !parsed.segments.length) {
+        throw new Error("stream segment index (sidx) unreadable");
+      }
     }
     const size = Number(stream.contentLength) || 0;
     const segments = parsed.segments.map((s) => ({

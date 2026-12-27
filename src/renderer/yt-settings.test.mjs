@@ -195,3 +195,29 @@ test("libraryImportToast is one combined message", () => {
     "Imported 12 subscriptions, 3 playlists — subscriptions were not added to your account (backend unavailable)",
   );
 });
+
+test("preset preview colours live in the stylesheet, in sync with themes.js", async () => {
+  // 2026-12-27: inline style backgrounds did not paint on the
+  // user's PC (every card pale in light theme), so preview /
+  // pill / swatch colours moved to per-preset CSS vars. This
+  // guards both halves: no inline backgrounds in the card
+  // markup, and every var matching the preset's real colours.
+  const { readFileSync } = await import("node:fs");
+  const { THEME_PRESETS } = await import("./themes.js");
+  const css = readFileSync(new URL("./styles-settings.css", import.meta.url), "utf8");
+  const html = settings.renderAppearancePage();
+  assert.ok(!html.includes('class="thm-preview" style='), "preview must not rely on inline style");
+  assert.ok(!html.includes('class="thm-swatch" style='), "swatches must not rely on inline style");
+  for (const p of THEME_PRESETS) {
+    const dark = p.dark?.["--bg"] || "#0c0a0e";
+    const card = p.dark?.["--card"] || "#1c1820";
+    const accent = p.accent || "#8191dc";
+    const light = p.light?.["--bg"] || "#f6f4f8";
+    const rule = `.thm-card[data-preset="${p.id}"] { --thm-dark: ${dark}; --thm-card-dark: ${card}; --thm-accent: ${accent}; --thm-light: ${light}; }`;
+    assert.ok(css.includes(rule), `missing/drifted preview colours for ${p.id}`);
+    assert.ok(html.includes(`data-preset="${p.id}"`), `card missing for ${p.id}`);
+  }
+  // Title-bar dim strip while settings is open (separate-strip fix).
+  assert.ok(css.includes("body.settings-open::before"), "titlebar dim strip missing");
+  assert.ok(css.includes("pointer-events: none"), "dim strip must not block window controls");
+});

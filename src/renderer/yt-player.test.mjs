@@ -391,14 +391,21 @@ test("pickQuality same-height tie: MSE-ready, then bitrate, wins", () => {
   const noMse = dup.map(({ initRange, indexRange, contentLength, ...rest }) => rest);
   assert.equal(player.pickQuality(noMse, 720).url, "v720-full"); // bitrate decides
   assert.equal(player.streamBitrateKbps(dup[1]), 2400);
-  // MSE-readiness beats codec: the MSE-ready avc1 720 wins over
-  // VP9 720, because a VP9 pick makes every quality switch a
-  // black-frame src swap instead of a segment switch.
+  // A VP9 encode without ranges would src-swap every switch
+  // (black frame), so the MSE-ready avc1 720 beats it...
   const codecs = [
     ...dup,
     { kind: "dash_pair", url: "v720-vp9", audioUrl: "a", height: 720, width: 1280, bitrate: 1500000, mime: 'video/webm; codecs="vp09.00.31.08"' },
   ];
   assert.equal(player.pickQuality(codecs, 720).url, "v720-full");
+  // ...but VP9 with init/index (Cues) ranges is MSE-ready too,
+  // so VP9 priority holds AND switches stay seamless.
+  const vp9Mse = codecs.map((s) => s.url === "v720-vp9"
+    ? { ...s, contentLength: 100000, approxDurationMs: 60000,
+        initRange: { start: 0, end: 219 }, indexRange: { start: 220, end: 860 } }
+    : s);
+  assert.equal(player.streamMseReady(vp9Mse.find((s) => s.url === "v720-vp9")), true);
+  assert.equal(player.pickQuality(vp9Mse, 720).url, "v720-vp9");
   // Without an MSE-ready twin, VP9 still wins the height.
   const noMseCodecs = codecs.map(({ initRange, indexRange, contentLength, ...rest }) => rest);
   assert.equal(player.pickQuality(noMseCodecs, 720).url, "v720-vp9");
@@ -412,6 +419,13 @@ test("pickSwitchStream lands on the MSE twin at the target height", () => {
     { kind: "dash_pair", url: "v480-vp9", audioUrl: "a", height: 480, bitrate: 800000, mime: 'video/webm; codecs="vp09.00.30.08"' },
   ];
   assert.equal(player.pickSwitchStream(ladder, 720).url, "v720-avc");
+  // VP9 carrying Cues ranges is itself the MSE twin and wins the
+  // switch over the avc1 twin (codec ladder among MSE twins).
+  const vp9Ladder = ladder.map((s) => s.url === "v720-vp9"
+    ? { ...s, contentLength: 100000, approxDurationMs: 60000,
+        initRange: { start: 0, end: 219 }, indexRange: { start: 220, end: 860 } }
+    : s);
+  assert.equal(player.pickSwitchStream(vp9Ladder, 720).url, "v720-vp9");
   // No MSE twin at 480: the plain pick stands (src swap + frame hold).
   assert.equal(player.pickSwitchStream(ladder, 480).url, "v480-vp9");
   // An undecodable MSE twin (supportedFn says no) is not preferred

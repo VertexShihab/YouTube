@@ -700,3 +700,36 @@ html, body.pip-body, #pip-root, #pip-stage, #pip-video { background: #000; }
   padding: 0 calc(var(--pip-set-u) * 1.5);
   font-size: clamp(10.5px, calc(var(--pip-set-u) * 1.5), 12px);
 }
+
+/* DOM cue overlay: same paint contract as the main player
+   (styles-r22-player.css .p-cue-overlay) — native ::cue ignored
+   the subtitle style picks in WebView2, so the track runs hidden
+   and pip.js paints the active cue here. */
+#pip-cue {
+  position: absolute; left: 50%; top: var(--cue-top, 84%);
+  transform: translate(-50%, -100%);
+  z-index: 4; max-width: 92%; text-align: center;
+  pointer-events: none;
+  font-family: var(--app-font, "DM Sans"), "Segoe UI", "Nirmala UI",
+    "Noto Sans Bengali", "Hind Siliguri", "Noto Sans Devanagari", system-ui, sans-serif;
+  font-weight: 600; line-height: 1.35;
+  font-size: var(--cue-px, 16px);
+}
+#pip-cue[hidden] { display: none; }
+#pip-cue .p-cue-text {
+  display: inline-block; padding: 0.08em 0.4em; border-radius: 0.3em;
+  white-space: pre-wrap; overflow-wrap: break-word;
+}
+#pip-cue[data-color="white"] .p-cue-text { color: #ffffff; }
+#pip-cue[data-color="yellow"] .p-cue-text { color: #ffe14d; }
+#pip-cue[data-color="cyan"] .p-cue-text { color: #7ee8ff; }
+#pip-cue[data-color="green"] .p-cue-text { color: #a6f28f; }
+#pip-cue[data-bg="off"] .p-cue-text { background-color: transparent; }
+#pip-cue[data-bg="soft"] .p-cue-text { background-color: rgba(0, 0, 0, 0.55); }
+#pip-cue[data-bg="solid"] .p-cue-text { background-color: #000; }
+#pip-cue[data-edge="off"] .p-cue-text { text-shadow: none; }
+#pip-cue[data-edge="shadow"] .p-cue-text { text-shadow: 0 0.1em 0.24em rgba(0, 0, 0, 0.92); }
+#pip-cue[data-edge="outline"] .p-cue-text {
+  text-shadow: -0.055em -0.055em 0 #000, 0.055em -0.055em 0 #000,
+    -0.055em 0.055em 0 #000, 0.055em 0.055em 0 #000, 0 0 0.09em rgba(0, 0, 0, 0.8);
+}

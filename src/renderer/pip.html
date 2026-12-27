@@ -23,6 +23,7 @@
     <div id="pip-stage" class="loading">
       <video id="pip-video" playsinline></video>
       <div id="pip-poster" aria-hidden="true"></div>
+      <div id="pip-cue" class="p-cue-overlay" aria-hidden="true" hidden><span class="p-cue-text"></span></div>
 
       <!-- Top bar: drag region + title, then CC / Cast / player settings
            / Up next / expand / close at the TOP of the PiP window (user
@@ -69,7 +70,7 @@
       <!-- Bottom transport: prev / play / next, seek, time, volume. -->
       <footer id="pip-bottom">
         <button id="pip-prev" class="pbtn" type="button" title="Previous video (P)" aria-label="Previous video"></button>
-        <button id="pip-play" class="pbtn" type="button" title="Play/Pause (Space)" aria-label="Play or pause"></button>
+        <button id="pip-play" class="pbtn" type="button" title="Play/Pause" aria-label="Play or pause"></button>
         <button id="pip-next" class="pbtn" type="button" title="Next video (N)" aria-label="Next video"></button>
         <span id="pip-cur" class="pip-time">0:00</span>
         <input id="pip-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek" />

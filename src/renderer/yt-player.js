@@ -16,9 +16,10 @@
 // segment (yt-mse.js) — a quality change keeps the buffered
 // old-quality seconds playing and upcoming segments arrive in the
 // new quality, position and the separate <audio> element
-// untouched, like YouTube. Same-height picks prefer the
-// MSE-ready encode over a src-only one so this path is the norm,
-// not the exception. Streams without segment info (progressive,
+// untouched, like YouTube. VP9 WebM carries ranges too (Cues
+// index), so same-height picks keep VP9 priority and still take
+// this path; only a src-only encode loses to an MSE-ready twin.
+// Streams without segment info (progressive,
 // HLS) and any MSE failure fall back to a src swap at the same
 // position with the last presented frame held over the element
 // until the new rendition presents — no black frame, and the
@@ -76,10 +77,15 @@ export function streamBitrateKbps(stream) {
 }
 
 /** Whether a stream can take the MSE segment path (codec + ranges;
- *  duration is checked by mseEligible at load time). */
+ *  duration is checked by mseEligible at load time). VP9 WebM
+ *  counts: its index range is the Cues table, so it segment-
+ *  switches exactly like the MP4 encodes (yt-mse.js). */
 export function streamMseReady(stream) {
+  const mime = String(stream?.mime || "");
   return !!stream && stream.kind === "dash_pair" &&
-    (String(stream.mime || "").includes("avc1") || String(stream.mime || "").includes("av01")) &&
+    (mime.includes("avc1") || mime.includes("av01") ||
+      (mime.startsWith("video/webm") &&
+        (mime.includes("vp9") || mime.includes("vp09")))) &&
     !!stream.initRange && !!stream.indexRange &&
     (Number(stream.contentLength) || 0) > (stream.indexRange?.end || 0);
 }
@@ -109,12 +115,14 @@ export function streamMseUsable(stream) {
 /**
  * Same-height tie-break: MSE-ready first, then codec (VP9 over
  * H.264), then the higher declared bitrate, then the wider frame.
- * MSE first is deliberate: a VP9 pick plays via src, so every
- * quality switch was a src swap — black frame, position reset to
- * 0:00 in the chrome, full rebuffer (measured 166 black samples
- * over 10 local switches). The MSE twin at the same height makes
- * the switch a segment switch with the buffer still playing.
- * VP9 still wins when no MSE-ready twin exists at the height.
+ * VP9 WebM is MSE-ready (Cues index, yt-mse.js), so the normal
+ * ladder picks VP9 at the height AND segment-switches with the
+ * buffer still playing — sharpness and no black frame together.
+ * MSE first still matters for a VP9 encode that somehow arrives
+ * without ranges: that pick would src-swap every switch (black
+ * frame, 0:00 flash, rebuffer — measured 166 black samples over
+ * 10 local switches), so an MSE-ready H.264 twin beats it. VP9
+ * still wins when no MSE-ready twin exists at the height.
  */
 export function betterSameHeight(a, b) {
   if (!a) return b;
@@ -158,9 +166,11 @@ export function pickQuality(streams, wantHeight) {
 /**
  * The stream a quality switch to `wantHeight` should land on:
  * pickQuality's height, but at that height an MSE-eligible,
- * decodable twin beats a src-only encode (VP9), so the switch is
- * a segment switch whenever the ladder allows one. Falls back to
- * the plain pick when no twin qualifies.
+ * decodable twin beats a src-only encode, so the switch is
+ * a segment switch whenever the ladder allows one. Among MSE
+ * twins the codec ladder decides, so VP9 lands when it carries
+ * ranges (the normal case). Falls back to the plain pick when
+ * no twin qualifies.
  */
 export function pickSwitchStream(streams, wantHeight, { durationSecs = 0, supportedFn = null } = {}) {
   const base = pickQuality(streams, wantHeight);

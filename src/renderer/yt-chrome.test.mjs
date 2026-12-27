@@ -338,3 +338,15 @@ test("PiP poster: small thumb picked, preload bounded and honest", async () => {
   const broken = () => ({ set src(v) { this._src = v; }, decode: () => Promise.reject(new Error("x")) });
   assert.equal(await chrome.preloadPoster("https://i/bad.jpg", { createImage: broken }), false);
 });
+
+test("cueLines strips tags/entities, drops spacers, folds to two lines", () => {
+  assert.deepEqual(chrome.cueLines(["<c.colorE5E5E5>Hi <i>there</i></c>"]), ["Hi there"]);
+  assert.deepEqual(chrome.cueLines([" \n[Music]"]), ["[Music]"]);
+  assert.deepEqual(chrome.cueLines([" ", ""]), []);
+  assert.deepEqual(chrome.cueLines(["Tom &amp; Jerry &#39;show&#39;"]), ["Tom & Jerry 'show'"]);
+  // ASR rolling overlap: only the newest cue shows, never doubled.
+  assert.deepEqual(chrome.cueLines(["We're no strangers to", "love."]), ["love."]);
+  assert.deepEqual(chrome.cueLines(["One\nTwo\nThree four"]), ["One", "Two Three four"]);
+  assert.deepEqual(chrome.cueLines([]), []);
+  assert.deepEqual(chrome.cueLines(null), []);
+});

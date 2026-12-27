@@ -42,6 +42,32 @@
 }
 .stg-overlay.open .stg-scrim { opacity: 1; }
 
+/* Title-bar strip dim (2026-12-27, light + dark screenshots): the
+   overlay starts below the 56px title bar so window controls and
+   dragging stay live, but that left the bar as a separate undimmed
+   strip over the scrim. This fixed strip paints the same 0.45 dim
+   over the title bar (sidebar brand included) with pointer-events
+   none, so controls, profile and drag still receive every click
+   through it. body.settings-open is dropped after the close fade
+   (yt-settings.js), so the strip fades with the scrim. */
+body.settings-open::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--topbar-h, 56px);
+  z-index: 111;
+  background: rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  animation: stg-titlebar-dim 160ms linear;
+}
+@keyframes stg-titlebar-dim {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+body.reduce-motion.settings-open::before { animation: none; }
+
 /* The sidebar gear reads as the open section while the sheet is up,
    the same pill the active nav item wears. */
 #settings-btn.stg-open {
@@ -606,12 +632,34 @@ body.reduce-motion .stg-sheet { transform: none; }
   border-color: color-mix(in srgb, var(--stg-mark) 55%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--stg-mark) 55%, transparent);
 }
+/* Per-preset real colours, mirrored from themes.js (dark --bg /
+   dark --card / accent / light --bg; Poster = stock). Stylesheet
+   vars, not inline style attributes — see yt-settings.js. The
+   sync test in yt-settings.test.mjs fails if these drift. */
+.thm-card[data-preset="poster"] { --thm-dark: #0c0a0e; --thm-card-dark: #1c1820; --thm-accent: #8191dc; --thm-light: #f6f4f8; }
+.thm-card[data-preset="crimson"] { --thm-dark: #0e0a0c; --thm-card-dark: #1f161b; --thm-accent: #ff3048; --thm-light: #f8f3f5; }
+.thm-card[data-preset="violet"] { --thm-dark: #0b0a12; --thm-card-dark: #1a1628; --thm-accent: #8b5cf6; --thm-light: #f5f3fa; }
+.thm-card[data-preset="ocean"] { --thm-dark: #080d12; --thm-card-dark: #141e29; --thm-accent: #2f9bff; --thm-light: #f2f6fa; }
+.thm-card[data-preset="emerald"] { --thm-dark: #08100c; --thm-card-dark: #14211a; --thm-accent: #2fbf71; --thm-light: #f2f7f3; }
+.thm-card[data-preset="amber"] { --thm-dark: #100c07; --thm-card-dark: #211a10; --thm-accent: #f5a301; --thm-light: #f9f5ee; }
+.thm-card[data-preset="sakura"] { --thm-dark: #100a0e; --thm-card-dark: #22161f; --thm-accent: #ff4da6; --thm-light: #faf3f7; }
+.thm-card[data-preset="apple-music"] { --thm-dark: #000000; --thm-card-dark: #161618; --thm-accent: #fa586a; --thm-light: #fbf7f8; }
+.thm-card[data-preset="appletify"] { --thm-dark: #000000; --thm-card-dark: #141414; --thm-accent: #fa243c; --thm-light: #faf7f7; }
+.thm-card[data-preset="darky"] { --thm-dark: #000000; --thm-card-dark: #101013; --thm-accent: #fa586a; --thm-light: #f7f7f8; }
+.thm-card[data-preset="clarity"] { --thm-dark: #0a0f0c; --thm-card-dark: #17211a; --thm-accent: #1db954; --thm-light: #f3f8f4; }
+.thm-card[data-preset="fluent"] { --thm-dark: #202020; --thm-card-dark: #2c2c2c; --thm-accent: #4cc2ff; --thm-light: #f3f3f3; }
+.thm-card[data-preset="material3"] { --thm-dark: #1a1110; --thm-card-dark: #2e201d; --thm-accent: #ffb4a9; --thm-light: #fdf6f4; }
+.thm-card[data-preset="lyric-glow"] { --thm-dark: #09090b; --thm-card-dark: #17171d; --thm-accent: #67d9ff; --thm-light: #f4f8fb; }
+.thm-card[data-preset="graphite"] { --thm-dark: #0a0a0b; --thm-card-dark: #1a1a1d; --thm-accent: #c9c4d4; --thm-light: #f5f5f6; }
 .thm-preview {
   position: relative;
   height: 76px;
   border-radius: var(--r);
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  /* Dark surface left, light surface right: both halves of the
+     preset read at a glance in either app theme. */
+  background: linear-gradient(100deg, var(--thm-dark, #0c0a0e) 0 68%, var(--thm-light, #f6f4f8) 68% 100%);
 }
 .thm-preview-bar {
   position: absolute;
@@ -619,8 +667,8 @@ body.reduce-motion .stg-sheet { transform: none; }
   bottom: 0;
   left: 0;
   width: 22%;
-  background: rgba(255, 255, 255, 0.07);
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--thm-card-dark, #1c1820);
+  border-right: 1px solid rgba(255, 255, 255, 0.10);
 }
 .thm-preview-line {
   position: absolute;
@@ -629,8 +677,8 @@ body.reduce-motion .stg-sheet { transform: none; }
   border-radius: var(--pill);
   background: rgba(255, 255, 255, 0.55);
 }
-.thm-preview-line.wide { top: 16px; width: 46%; }
-.thm-preview-line:not(.wide) { top: 30px; width: 32%; background: rgba(255, 255, 255, 0.28); }
+.thm-preview-line.wide { top: 16px; width: 33%; }
+.thm-preview-line:not(.wide) { top: 30px; width: 24%; background: rgba(255, 255, 255, 0.28); }
 .thm-preview-pill {
   position: absolute;
   left: 30%;
@@ -638,23 +686,24 @@ body.reduce-motion .stg-sheet { transform: none; }
   width: 52px;
   height: 16px;
   border-radius: var(--pill);
+  background: var(--thm-accent, #8191dc);
 }
+/* Accent mark on the light half of the split preview. */
 .thm-preview-light {
   position: absolute;
-  right: 10px;
-  bottom: 10px;
+  right: 12px;
+  bottom: 14px;
   display: grid;
   place-items: center;
   width: 34px;
   height: 24px;
-  border-radius: 6px;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 .thm-preview-light > span {
-  width: 14px;
-  height: 8px;
+  width: 22px;
+  height: 10px;
   border-radius: var(--pill);
+  background: var(--thm-accent, #8191dc);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
 }
 .thm-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .thm-meta b { font-size: 14px; font-weight: 600; color: var(--text); }
@@ -671,8 +720,16 @@ body.reduce-motion .stg-sheet { transform: none; }
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  border: 1px solid var(--line-2);
+  /* Ring + shadow so the near-white swatch reads on a light card
+     and the near-black ones read on a dark card. Order matches
+     themes.js swatches: dark bg, dark card, accent, light bg. */
+  border: 1px solid rgba(0, 0, 0, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 1px 3px rgba(0, 0, 0, 0.18);
 }
+.thm-swatch:nth-child(1) { background: var(--thm-dark, #0c0a0e); }
+.thm-swatch:nth-child(2) { background: var(--thm-card-dark, #1c1820); }
+.thm-swatch:nth-child(3) { background: var(--thm-accent, #8191dc); }
+.thm-swatch:nth-child(4) { background: var(--thm-light, #f6f4f8); }
 .thm-apply { min-width: 84px; }
 /* Font picker cards reuse .thm-card; the preview shows the face
    itself — big Aa plus a real UI line — in that card's own font. */
