@@ -229,13 +229,42 @@ impl Session {
     }
 
     fn get(&self, name: &str) -> Option<&str> {
-        self.cookie.split(';').find_map(|kv| kv.trim().strip_prefix(name)?.strip_prefix('='))
+        // First non-empty value wins: a merged Android cookie jar can
+        // carry an empty/deleted `SAPISID=` ahead of the real one,
+        // and that empty entry must not shadow it.
+        self.cookie
+            .split(';')
+            .filter_map(|kv| kv.trim().strip_prefix(name)?.strip_prefix('='))
+            .find(|v| !v.trim().is_empty())
     }
 
-    /// Whether the cookie header carries a first-party SAPISID cookie, needed for
-    /// `SAPISIDHASH` authorization.
+    /// Whether the cookie header carries a SAPISID-family cookie,
+    /// needed for `SAPISIDHASH` authorization. All three variants
+    /// count — `authorization` can sign with any of them, and the
+    /// Android sign-in WebView may only mint the 3P one.
     pub fn has_auth_cookie(&self) -> bool {
-        ["SAPISID", "__Secure-1PAPISID"].iter().any(|name| self.get(name).is_some_and(|v| !v.trim().is_empty()))
+        ["SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID"].iter().any(|name| self.get(name).is_some())
+    }
+
+    /// Whether a named cookie carries a non-empty value.
+    pub fn has_cookie(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    /// Cookie names present (non-empty values), de-duplicated, in
+    /// header order. For sign-in diagnostics only — names are not
+    /// secrets, values never leave this struct.
+    pub fn cookie_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = Vec::new();
+        for kv in self.cookie.split(';') {
+            if let Some((name, value)) = kv.trim().split_once('=') {
+                let name = name.trim();
+                if !name.is_empty() && !value.trim().is_empty() && !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        names
     }
 
     /// `SAPISIDHASH` authorization, as the web clients send it:
@@ -401,7 +430,7 @@ impl Session {
     /// switch keeps it, signing in as someone else does not.
     pub fn same_account(&self, other: &Self) -> bool {
         fn id<'a>(s: &'a Session) -> Option<&'a str> {
-            s.get("SAPISID").or_else(|| s.get("__Secure-1PAPISID"))
+            s.get("SAPISID").or_else(|| s.get("__Secure-1PAPISID")).or_else(|| s.get("__Secure-3PAPISID"))
         }
         match (id(self), id(other)) {
             (Some(a), Some(b)) => a == b,
@@ -434,6 +463,23 @@ mod tests {
         assert!(!Session::new("SID=x; SAPISID=".into(), 0, None).has_auth_cookie());
         assert!(!Session::new("SAPISID= ; __Secure-1PAPISID=".into(), 0, None).has_auth_cookie());
         assert!(Session::new("SID=x; __Secure-1PAPISID=abc".into(), 0, None).has_auth_cookie());
+        // Android sign-in may mint only the 3P variant.
+        assert!(Session::new("SID=x; __Secure-3PAPISID=abc".into(), 0, None).has_auth_cookie());
+        assert!(!Session::new("SID=x; __Secure-3PAPISID=".into(), 0, None).has_auth_cookie());
+        // An empty duplicate ahead of the real value must not shadow it.
+        assert!(Session::new("SAPISID=; SAPISID=abc".into(), 0, None).has_auth_cookie());
+        let s = Session::new("SAPISID=; __Secure-3PAPISID=k3".into(), 0, None);
+        let auth = s.authorization("https://www.youtube.com").unwrap();
+        assert!(auth.starts_with("SAPISID3PHASH "), "{auth}");
+    }
+
+    #[test]
+    fn cookie_names_lists_names_only() {
+        let s = Session::new("SID=a; SAPISID=; SAPISID=k; LOGIN_INFO=x; SID=b".into(), 0, None);
+        assert_eq!(s.cookie_names(), vec!["SID", "SAPISID", "LOGIN_INFO"]);
+        assert!(s.has_cookie("LOGIN_INFO"));
+        assert!(!s.has_cookie("VISITOR_INFO1_LIVE"));
+        assert!(!Session::new("LOGIN_INFO=".into(), 0, None).has_cookie("LOGIN_INFO"));
     }
 
     #[test]

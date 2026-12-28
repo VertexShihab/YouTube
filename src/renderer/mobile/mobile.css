@@ -821,3 +821,255 @@ html[data-theme="light"] body[data-tab="you"] .nav-btn.on{
 .cx-sub-channels{gap:8px}
 .cx-sub-channels .sub-chan{width:58px}
 .cx-sub-channels .n{font-size:11px}
+
+/* ===== v10 RVX buttons/logo + Roboto (YouTube font) ===== */
+@font-face{font-family:"Roboto";font-style:normal;font-weight:400;font-display:swap;src:url("../assets/fonts/roboto-400.ttf") format("truetype")}
+@font-face{font-family:"Roboto";font-style:normal;font-weight:500;font-display:swap;src:url("../assets/fonts/roboto-500.ttf") format("truetype")}
+@font-face{font-family:"Roboto";font-style:normal;font-weight:700;font-display:swap;src:url("../assets/fonts/roboto-700.ttf") format("truetype")}
+html,body,button,input,select,textarea{font-family:Roboto,system-ui,sans-serif}
+.cx-topbar .logo,.logo{font-size:19px;font-weight:500;letter-spacing:-.3px;gap:6px}
+.cx-hero-title,.cx-sec-head span,.cx-page-title,.cx-profile .name,.cx-shelf-head,.shelf-head{font-weight:700}
+.cx-stat .n,.cx-featured{font-weight:700}
+/* RVX/YouTube pill buttons: 36px, radius 18, #272727 dark / #f2f2f2 light, 14px/500 */
+.cx-btn,.pill,.subscribe,.cx-see-more,.cx-signout{height:36px;padding:0 16px;border-radius:18px;font-size:14px;font-weight:500;border:0;gap:6px}
+.cx-btn.primary{background:#fff;color:#0f0f0f}
+.cx-btn.glass{background:rgba(0,0,0,.55);color:#fff;backdrop-filter:blur(8px)}
+.pill,.like-split{background:#272727;color:#fff}
+html[data-theme="light"] .pill,html[data-theme="light"] .like-split{background:#f2f2f2;color:#0f0f0f}
+.subscribe{background:#fff;color:#0f0f0f}
+html[data-theme="light"] .subscribe{background:#0f0f0f;color:#fff}
+.subscribe.on{background:#272727;color:#fff}
+html[data-theme="light"] .subscribe.on{background:#f2f2f2;color:#0f0f0f}
+.cx-see-more,.cx-signout{background:#272727;color:#fff}
+html[data-theme="light"] .cx-see-more,html[data-theme="light"] .cx-signout{background:#f2f2f2;color:#0f0f0f}
+.cx-signout.primary{background:#fff;color:#0f0f0f}
+html[data-theme="light"] .cx-signout.primary{background:#0f0f0f;color:#fff}
+/* RVX chips */
+.cx-chips .chip{height:32px;padding:0 12px;border-radius:8px;font-size:14px;font-weight:500;background:#272727;border:0;color:#fff}
+html[data-theme="light"] .cx-chips .chip{background:#f2f2f2;color:#0f0f0f}
+.cx-chips .chip.on{background:#fff;color:#0f0f0f}
+html[data-theme="light"] .cx-chips .chip.on{background:#0f0f0f;color:#fff}
+/* icon buttons 40px circle, RVX */
+.icon-btn{width:40px;height:40px;border-radius:50%}
+.icon-btn:active{background:#272727}
+html[data-theme="light"] .icon-btn:active{background:#f2f2f2}
+.nav-btn{font-size:10px;font-weight:400}
+
+/* ===== v11 bottom nav: exact RVX APK icons (yt_*_cairo / experimental 24dp PNG masks) ===== */
+body[data-tab]{--nav-h:52px}
+#nav,body[data-tab="home"] #nav,body[data-tab="subs"] #nav,body[data-tab="you"] #nav{
+  height:52px;padding:0 0 env(safe-area-inset-bottom);gap:0;background:var(--bg);
+  border-top:0;backdrop-filter:none;-webkit-backdrop-filter:none}
+.nav-btn,body[data-tab="home"] .nav-btn,body[data-tab="subs"] .nav-btn,body[data-tab="you"] .nav-btn{
+  flex:1;min-width:0;height:52px;border-radius:0;background:transparent;box-shadow:none;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  color:var(--text);font-size:10px;font-weight:400;line-height:1}
+.nav-btn.on,body[data-tab="home"] .nav-btn.on,body[data-tab="subs"] .nav-btn.on,body[data-tab="you"] .nav-btn.on{
+  background:transparent;box-shadow:none;color:var(--text)}
+html[data-theme="light"] body[data-tab="home"] .nav-btn.on,html[data-theme="light"] body[data-tab="subs"] .nav-btn.on,
+html[data-theme="light"] body[data-tab="you"] .nav-btn.on{background:transparent;box-shadow:none}
+.nav-btn .lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.nav-btn .nav-dot,.nav-btn .notif-dot{display:none}
+.nav-ic{width:24px;height:24px;flex:0 0 24px;background:currentColor;
+  -webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;
+  -webkit-mask-position:center;mask-position:center}
+.nav-ic-home{-webkit-mask-image:url("assets/nav-home-outline.png");mask-image:url("assets/nav-home-outline.png")}
+.nav-btn.on .nav-ic-home{-webkit-mask-image:url("assets/nav-home-fill.png");mask-image:url("assets/nav-home-fill.png")}
+.nav-ic-shorts{-webkit-mask-image:url("assets/nav-shorts-outline.png");mask-image:url("assets/nav-shorts-outline.png")}
+.nav-btn.on .nav-ic-shorts{-webkit-mask-image:url("assets/nav-shorts-fill.png");mask-image:url("assets/nav-shorts-fill.png")}
+.nav-ic-subs{-webkit-mask-image:url("assets/nav-subs-outline.png");mask-image:url("assets/nav-subs-outline.png")}
+.nav-btn.on .nav-ic-subs{-webkit-mask-image:url("assets/nav-subs-fill.png");mask-image:url("assets/nav-subs-fill.png")}
+.nav-ic-bell{-webkit-mask-image:url("assets/nav-bell-outline.png");mask-image:url("assets/nav-bell-outline.png")}
+.nav-btn.on .nav-ic-bell{-webkit-mask-image:url("assets/nav-bell-fill.png");mask-image:url("assets/nav-bell-fill.png")}
+.nav-ic-you{-webkit-mask-image:url("assets/nav-you-outline.png");mask-image:url("assets/nav-you-outline.png")}
+.nav-btn.on .nav-ic-you{-webkit-mask-image:url("assets/nav-you-fill.png");mask-image:url("assets/nav-you-fill.png")}
+#nav-you-icon{display:grid;place-items:center;width:24px;height:24px}
+html[data-theme="light"] #nav,html[data-theme="light"] body[data-tab="home"] #nav,
+html[data-theme="light"] body[data-tab="subs"] #nav,html[data-theme="light"] body[data-tab="you"] #nav{
+  background:#fff;border-top:0;backdrop-filter:none;-webkit-backdrop-filter:none}
+
+/* ===== branding: real preset icons (picker / entry / hero / splash) ===== */
+.brand-icon{border-radius:22%;object-fit:cover;flex:none;display:block}
+.brand-icon.header-brand{border-radius:8px}
+.set-row .set-icon .brand-icon{border-radius:7px}
+.vertex-entry .brand-icon{border-radius:9px}
+.settings-hero .brand-icon.hero-logo{margin:0 auto}
+.launcher-mock .app-icon{background:none}
+.splash-mock.mono .brand-icon{filter:grayscale(1)}
+/* icon picker grid */
+.dialog.icon-dialog{max-width:400px;width:100%}
+.icon-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:0 14px}
+.icon-cell{position:relative;display:flex;flex-direction:column;align-items:center;gap:5px;
+  padding:8px 2px 7px;border-radius:14px;color:inherit;background:none;border:0;cursor:pointer}
+.icon-cell .brand-icon{border-radius:11px}
+.icon-cell .icon-name{font-size:11px;line-height:1.25;text-align:center;opacity:.85;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.icon-cell.on{background:rgba(154,205,50,.14);box-shadow:inset 0 0 0 2px #9acd32}
+.icon-cell .icon-check{position:absolute;top:4px;right:4px;width:20px;height:20px;
+  border-radius:50%;background:#9acd32;color:#1d2a14;display:grid;place-items:center}
+html[data-theme="light"] .icon-cell.on{background:rgba(95,122,0,.12);box-shadow:inset 0 0 0 2px #5f7a00}
+/* in-app splash animation */
+.app-splash{position:fixed;inset:0;z-index:200;background:var(--bg);
+  display:grid;place-items:center;pointer-events:none;transition:opacity .35s ease}
+.app-splash .splash-icon{border-radius:24%;animation:splashIn .55s ease-out both}
+.app-splash.mono .splash-icon{filter:grayscale(1)}
+.app-splash.out{opacity:0}
+@keyframes splashIn{from{transform:scale(.78);opacity:0}60%{opacity:1}to{transform:scale(1);opacity:1}}
+body.settings-cream .branding-preview{background:#edf2dc;color:#20241a}
+body.settings-cream .branding-preview .splash-cap{color:#5d6650}
+
+/* ===== v17 Vertex Settings vs RVX video 3 (360dp, light frames) =====
+   Measured: card x15 w330 r14 gap7 #ebebeb on white; row text x64
+   (icon 22 at x28, gap14), title 16/21, sub 14/18; section label
+   14px #456900 x15; toggle 52x32 thumb26, on #456900, off track
+   #dedede border #8c8c8c thumb #737373; color dot 24; slider labels
+   above track, -/value/+ row below, track 4 thumb20 #456900;
+   select/color dialog w296 r24 #e9e9e9, option h56, Cancel/Save
+   #456900. Dark keeps reseam tokens (video is light only). */
+.set-card{margin:7px 15px 0;border-radius:14px}
+.set-head{font-size:14px;padding:18px 15px 8px}
+.backup-head{font-size:14px;padding:18px 15px 8px}
+.set-row{padding:14px 12px 14px 13px;gap:14px}
+.set-row .t{font-size:16px;line-height:21px}
+.set-row .s{font-size:14px;line-height:18px;white-space:pre-line}
+.switch{width:52px;height:32px}
+.switch::after{top:1px;left:2px;width:26px;height:26px}
+.switch.on::after{left:22px}
+html[data-theme="light"] .switch{background:#dedede;border-color:#8c8c8c}
+html[data-theme="light"] .switch::after{background:#737373}
+html[data-theme="light"] .switch.on{background:#456900;border-color:#456900}
+html[data-theme="light"] .switch.on::after{background:#fff}
+body.settings-cream .switch{background:#e3e8d2}
+body.settings-cream .switch::after{background:#737a66}
+body.settings-cream .switch.on{background:#456900;border-color:#456900}
+body.settings-cream .switch.on::after{background:#fff}
+.color-dot{width:24px;height:24px;border:1px solid rgba(127,127,127,.45)}
+.set-row:has(.color-dot){padding-right:12px;cursor:pointer}
+.set-card.set-disabled{opacity:.55}
+.set-card.set-disabled .set-row{pointer-events:none}
+html[data-theme="light"] .set-card.set-disabled{background:#f4f4f4}
+body.settings-cream .set-card.set-disabled{background:#f1f6e2}
+/* slider rows */
+.range-row{padding:4px 20px 12px 64px}
+.range-labels{font-size:13px;margin-bottom:2px}
+.range-row input[type=range],.color-slider input[type=range]{
+  -webkit-appearance:none;appearance:none;width:100%;height:20px;background:transparent;cursor:pointer}
+.range-row input[type=range]::-webkit-slider-runnable-track,
+.color-slider input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;
+  background:linear-gradient(90deg,var(--range-fill,#456900) var(--fill,0%),var(--range-track,#d8d8d8) var(--fill,0%))}
+.range-row input[type=range]::-webkit-slider-thumb,
+.color-slider input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
+  width:20px;height:20px;border-radius:50%;background:var(--range-fill,#456900);margin-top:-8px;border:0}
+.range-row input[type=range]::-moz-range-track,.color-slider input[type=range]::-moz-range-track{
+  height:4px;border-radius:2px;background:var(--range-track,#d8d8d8)}
+.range-row input[type=range]::-moz-range-progress,.color-slider input[type=range]::-moz-range-progress{
+  height:4px;border-radius:2px;background:var(--range-fill,#456900)}
+.range-row input[type=range]::-moz-range-thumb,.color-slider input[type=range]::-moz-range-thumb{
+  width:20px;height:20px;border-radius:50%;background:var(--range-fill,#456900);border:0}
+body.use-app-theme{--range-fill:#94db00;--range-track:#3a4030}
+body.settings-cream{--range-fill:#456900;--range-track:#d3dbc0}
+html[data-theme="light"] body{--range-fill:#456900;--range-track:#d8d8d8}
+.range-stepper{display:flex;align-items:center;justify-content:space-between;margin-top:2px}
+.range-step{width:36px;height:32px;font-size:18px;color:var(--range-fill,#456900);
+  display:grid;place-items:center;border-radius:8px}
+.range-val{font-size:14px;font-weight:500}
+/* select + color dialogs */
+.dialog{width:min(296px,100%);max-width:296px;border-radius:24px;padding:20px 0 10px;
+  max-height:calc(100dvh - 80px)}
+.dialog.icon-dialog{max-width:min(400px,100%);width:min(400px,100%)}
+.dialog h3{margin:0 20px 10px;font-size:20px;font-weight:500}
+.dialog .opt{min-height:56px;padding:8px 20px;font-size:16px}
+.dialog .opt .check{color:#456900}
+.dialog .cancel{color:#456900;font-size:14px;font-weight:500;margin:6px 14px 4px auto;padding:8px 10px}
+html[data-theme="light"] .dialog{background:#e9e9e9;color:#191d11}
+body.settings-cream .dialog{background:#f1f6e2;color:#191d11}
+body.use-app-theme .dialog{background:#272c1f;color:#e0e5d1}
+body.use-app-theme .dialog .opt{color:#e0e5d1}
+body.use-app-theme .dialog .cancel,body.use-app-theme .dialog .opt .check{color:#94db00}
+html[data-theme="light"] body.use-app-theme .dialog{background:#e9e9e9;color:#191d11}
+html[data-theme="light"] body.use-app-theme .dialog .opt{color:#191d11}
+html[data-theme="light"] body.use-app-theme .dialog .cancel,
+html[data-theme="light"] body.use-app-theme .dialog .opt .check{color:#456900}
+/* HSV color dialog */
+.dialog.color-dialog{padding:22px 22px 12px}
+.dialog.color-dialog h3{margin:0 0 8px}
+.color-desc{font-size:14px;line-height:19px;opacity:.75;white-space:pre-line}
+.color-preview{width:56px;height:56px;border-radius:50%;margin:16px auto 6px;
+  border:1px solid rgba(127,127,127,.4)}
+.color-slider{display:block;margin-top:10px}
+.color-slider span{display:block;font-size:13px;margin-bottom:2px}
+.color-code{position:relative;margin-top:18px;border:1px solid rgba(127,127,127,.65);
+  border-radius:8px;display:flex;align-items:center;padding:0 6px 0 14px;height:54px}
+.color-code label{position:absolute;top:-8px;left:10px;font-size:12px;padding:0 4px;
+  background:#e9e9e9}
+body.settings-cream .color-code label{background:#f1f6e2}
+body.use-app-theme .color-code label{background:#272c1f}
+html[data-theme="light"] body.use-app-theme .color-code label{background:#e9e9e9}
+.color-code input{flex:1;min-width:0;background:none;border:0;outline:0;font-size:15px;
+  letter-spacing:.4px;color:inherit;text-transform:uppercase}
+.color-reset{width:40px;height:40px;display:grid;place-items:center;color:inherit;opacity:.8}
+.color-actions{display:flex;justify-content:flex-end;gap:6px;margin-top:14px}
+.color-actions .cancel{margin:0}
+.color-actions .save{color:#456900;font-size:14px;font-weight:600;padding:8px 10px}
+body.use-app-theme .color-actions .save{color:#94db00}
+html[data-theme="light"] body.use-app-theme .color-actions .save{color:#456900}
+html[data-theme="light"] body.settings-cream .dialog{background:#e9e9e9;color:#191d11}
+html[data-theme="light"] body.settings-cream .color-code label{background:#e9e9e9}
+
+/* === feed/sign-in diagnostics block (appended, v17) === */
+/* Sign-in failure/diagnostics dialog body (app.js showMessageDialog). */
+.diag-body{margin:0 24px 8px;font-size:14px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+
+/* ===== v18 status bar edge-to-edge (RVX video 3/4, measured) =====
+   RVX: status bar visible in its own row, app background extends
+   behind it, top bars start below it ("Fix status bar covering
+   the top bars" ON, "Hide status bar" OFF, translucency Default).
+   Before this the app called enableEdgeToEdge() with no top inset
+   anywhere, so the header sat under the status icons (video 4).
+   Native Kotlin pushes the real system-bar insets as --safe-top /
+   --safe-bottom (CSS px); env() is the browser-preview fallback. */
+:root{--safe-top:env(safe-area-inset-top,0px);--safe-bottom:env(safe-area-inset-bottom,0px)}
+body{--inset-top:var(--safe-top)}
+body.no-status-fix{--inset-top:0px}
+/* status-bar background strip: app bg behind the system icons,
+   content never scrolls through it (Default/Opaque). */
+body::before{content:"";position:fixed;top:0;left:50%;transform:translateX(-50%);
+  width:100%;max-width:560px;height:var(--inset-top);background:var(--bg);z-index:75;
+  pointer-events:none}
+body.status-translucent::before{background:transparent}
+body[data-tab="shorts"]::before{background:#000}
+body[data-overlay="vertex"]::before,body[data-overlay="category"]::before{background:var(--settings-bg)}
+body.settings-cream[data-overlay="vertex"]::before,
+body.settings-cream[data-overlay="category"]::before{background:#f7fce8}
+body.status-translucent[data-overlay]::before{background:transparent}
+#app{padding-top:var(--inset-top)}
+.topbar{top:var(--inset-top)}
+.chips,.cx-chips{top:calc(var(--inset-top) + 54px)}
+.cx-subs-chips{top:auto}
+.overlay{padding-top:var(--inset-top)}
+.overlay-head{top:var(--inset-top)}
+#player.watch:not(.player-fullscreen){top:var(--inset-top)}
+.shorts-feed{height:calc(100dvh - var(--nav-h) - var(--inset-top))}
+#nav{height:calc(52px + var(--safe-bottom));padding-bottom:var(--safe-bottom)}
+.screen{padding-bottom:calc(var(--nav-h) + var(--safe-bottom) + 8px)}
+.screen.has-mini{padding-bottom:calc(var(--nav-h) + var(--safe-bottom) + var(--mini-h) + 8px)}
+#player.mini{bottom:calc(var(--nav-h) + var(--safe-bottom))}
+.sheet{padding-bottom:calc(16px + var(--safe-bottom))}
+/* concept screens: status strip matches the cx gradient top */
+body[data-tab="home"]:not([data-overlay])::before,
+body[data-tab="subs"]:not([data-overlay])::before,
+body[data-tab="you"]:not([data-overlay])::before{background:#170d13}
+html[data-theme="light"] body[data-tab="home"]:not([data-overlay])::before,
+html[data-theme="light"] body[data-tab="subs"]:not([data-overlay])::before,
+html[data-theme="light"] body[data-tab="you"]:not([data-overlay])::before{background:#fbf3f4}
+body.status-translucent[data-tab]:not([data-overlay])::before{background:transparent}
+
+/* In-app update dialog */
+.update-actions{display:flex;justify-content:flex-end;gap:4px;margin:4px 10px 6px}
+.update-actions .cancel{margin:0}
+.update-actions .update-now{font-weight:700}
+.update-actions .update-now:disabled{opacity:.55}
+.update-progress{margin:10px 24px 4px}
+.update-bar{height:6px;border-radius:3px;background:var(--surface2,#3d3d3d);overflow:hidden}
+.update-bar i{display:block;height:100%;width:0;background:var(--text,#fff);border-radius:3px;transition:width .2s}
+.update-pct{font-size:13px;color:var(--muted,#aaa);margin-top:6px}

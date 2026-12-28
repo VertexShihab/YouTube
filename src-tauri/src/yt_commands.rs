@@ -333,11 +333,11 @@ pub fn yt_status(state: State<'_, YtState>) -> YtStatus {
     }
 }
 
-/// Android Phase 1 stub: desktop sign-in spawns a WebView2 child
-/// process (`<exe> --yt-login <profile>`), which has no Android
-/// equivalent yet. The embedded-WebView cookie handover is the
-/// follow-up; until then the app browses signed-out (a session
-/// file already in app-data still loads via `yt_status`).
+/// Android: desktop sign-in spawns a WebView2 child process
+/// (`<exe> --yt-login <profile>`), which has no Android
+/// equivalent. Android signs in through the Kotlin WebView and
+/// `yt_login_cookie` below instead; this command stays an error
+/// so a stray desktop-path call fails loudly, not silently.
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn yt_login_start(_state: State<'_, YtState>) -> Result<YtStatus, String> {
@@ -374,15 +374,80 @@ pub async fn yt_login_start(state: State<'_, YtState>) -> Result<YtStatus, Strin
 }
 
 /// Android sign-in cookie handover: the native WebView signs in
-/// and passes the cookie string here; same validation/storage as
-/// the desktop child-process flow. Cookie is never logged.
+/// and passes the cookie string here; same storage as the desktop
+/// child-process flow. Cookie is never logged.
+///
+/// Unlike desktop (whose child only reports after landing on
+/// youtube.com with its cookies minted), the Android handover is
+/// verified online before saving: a google-domain-only cookie
+/// carries SAPISID yet YouTube answers account calls as signed
+/// out (HTTP 200, no account header — probed live), which used to
+/// save a session that looked signed in but was not. Only a
+/// definitive signed-out answer rejects; a network failure keeps
+/// the session, like desktop. The save is then read back, so a
+/// session that could not persist on the device is reported
+/// instead of silently vanishing on restart.
 #[tauri::command]
-pub fn yt_login_cookie(state: State<'_, YtState>, cookie: String) -> Result<YtStatus, String> {
+pub async fn yt_login_cookie(state: State<'_, YtState>, cookie: String) -> Result<YtStatus, String> {
     let session = Session::new(cookie, 0, None);
+    // Diagnostics carry cookie NAMES only, never values, so the
+    // exact handover gap is visible in the app (You > Sign-in
+    // diagnostics) instead of a bare "try again".
+    let received = session.cookie_names().join(", ");
     if !session.has_auth_cookie() {
-        return Err("sign_in_required: the sign-in did not return a YouTube session cookie".to_owned());
+        return Err(format!(
+            "sign_in_required: the sign-in did not return a YouTube session cookie (cookies received: {received})"
+        ));
+    }
+    // Verify online, with one retry: the youtube.com cookies are
+    // seconds old at handover and a single empty/401 answer can
+    // be mint lag rather than a dead session. Only a definitive
+    // signed-out answer on BOTH tries rejects; a network failure
+    // keeps the session, like desktop.
+    let mut verdict = String::new();
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        }
+        match youtube_core::youtube::account::account(&state.client, Some(&session)).await {
+            Ok(info)
+                if info.name.is_none()
+                    && info.handle.is_none()
+                    && info.email.is_none()
+                    && info.photo.is_none()
+                    && info.channel_id.is_none()
+                    && info.channels.is_empty() =>
+            {
+                verdict = "YouTube returned no account for the session".to_owned();
+            }
+            Err(YtError::Http(401, _)) => {
+                verdict = "YouTube rejected the session (HTTP 401)".to_owned();
+            }
+            Ok(_) => {
+                verdict.clear();
+                break;
+            }
+            Err(e) => {
+                // Not definitive (network/5xx/parse): keep the
+                // session; the renderer's account check reports
+                // the outcome either way.
+                eprintln!("[youtube] sign-in verification inconclusive, keeping session: {e}");
+                verdict.clear();
+                break;
+            }
+        }
+    }
+    if !verdict.is_empty() {
+        return Err(format!(
+            "sign_in_required: Google sign-in finished but {verdict}; please try sign-in again \
+             (cookies received: {received}; LOGIN_INFO {})",
+            if session.has_cookie("LOGIN_INFO") { "present" } else { "missing" }
+        ));
     }
     state.set_session(Some(session));
+    if Session::load(&state.session_dir).is_none() {
+        return Err("login_failed: signed in but the session could not be saved on this device".to_owned());
+    }
     Ok(yt_status(state))
 }
 

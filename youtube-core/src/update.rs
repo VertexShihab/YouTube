@@ -199,6 +199,40 @@ pub fn setup_asset_name(version: &str) -> String {
     format!("YouTube_{version}_x64-setup.exe")
 }
 
+/// Which release asset an in-app update should download. Desktop
+/// and Android ship in the same GitHub release, so picking the
+/// wrong one (the old Android behaviour would have fetched the
+/// Windows setup.exe) must be impossible by construction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdatePlatform {
+    Windows,
+    Android,
+}
+
+impl UpdatePlatform {
+    pub fn asset_name(self, version: &str) -> String {
+        match self {
+            UpdatePlatform::Windows => setup_asset_name(version),
+            UpdatePlatform::Android => apk_asset_name(version),
+        }
+    }
+    fn fallback_matches(self, name: &str) -> bool {
+        match self {
+            UpdatePlatform::Windows => name.ends_with("-setup.exe"),
+            // Prefer an arm64 APK; any .apk is the last resort
+            // (handled by the caller trying this, then ".apk").
+            UpdatePlatform::Android => {
+                name.ends_with(".apk") && name.contains("arm64")
+            }
+        }
+    }
+}
+
+/// The Android APK asset name for a release version.
+pub fn apk_asset_name(version: &str) -> String {
+    format!("YouTube_{version}_arm64.apk")
+}
+
 /// The version in a filename that is EXACTLY an YouTube installer name
 /// this app ships (or shipped), else `None`. This is the only pattern
 /// the startup cleanup may delete by, so it stays deliberately narrow:
@@ -221,7 +255,7 @@ pub fn installer_version_from_name(name: &str) -> Option<SemVer> {
         s = stripped.to_string();
     }
     // Browser duplicate: `YouTube_2.3.46_x64-setup (1).exe`.
-    for ext in [".exe", ".msi"] {
+    for ext in [".exe", ".msi", ".apk"] {
         if let Some(stem) = s.strip_suffix(ext) {
             if let Some(open) = stem.rfind(" (") {
                 let digits = stem[open + 2..].strip_suffix(')')?;
@@ -237,6 +271,7 @@ pub fn installer_version_from_name(name: &str) -> Option<SemVer> {
         ("youtube_", "-setup.exe"),
         ("youtube_", "_x64_en-us.msi"),
         ("youtube-setup-", ".exe"),
+        ("youtube_", "_arm64.apk"),
     ]
     .iter()
     .find_map(|(prefix, suffix)| {
@@ -329,6 +364,13 @@ pub fn cleanup_old_installers(dir: &Path, current: &str) -> InstallerCleanup {
 /// future release renamed the asset, the API enrichment (which runs
 /// whenever an update exists) replaces this URL with the real one.
 pub fn release_info_for_tag(tag: &str) -> Option<ReleaseInfo> {
+    release_info_for_tag_for(tag, UpdatePlatform::Windows)
+}
+
+pub fn release_info_for_tag_for(
+    tag: &str,
+    platform: UpdatePlatform,
+) -> Option<ReleaseInfo> {
     let tag = tag.trim().to_string();
     let version = tag
         .strip_prefix('v')
@@ -340,7 +382,7 @@ pub fn release_info_for_tag(tag: &str) -> Option<ReleaseInfo> {
         html_url: format!("{RELEASES_BASE}/tag/{tag}"),
         download_url: Some(format!(
             "{RELEASES_BASE}/download/{tag}/{}",
-            setup_asset_name(&version)
+            platform.asset_name(&version)
         )),
         tag,
         version,
@@ -462,6 +504,13 @@ pub fn clean_notes(body: &str) -> Option<String> {
 /// any other `*-setup.exe` asset is the fallback (never the MSI), so a
 /// naming tweak in CI cannot silently break in-app updates.
 pub fn parse_release(json: &serde_json::Value) -> Option<ReleaseInfo> {
+    parse_release_for(json, UpdatePlatform::Windows)
+}
+
+pub fn parse_release_for(
+    json: &serde_json::Value,
+    platform: UpdatePlatform,
+) -> Option<ReleaseInfo> {
     let tag = json.get("tag_name")?.as_str()?.trim().to_string();
     let version = tag
         .strip_prefix('v')
@@ -475,7 +524,7 @@ pub fn parse_release(json: &serde_json::Value) -> Option<ReleaseInfo> {
         .filter(|s| !s.is_empty())
         .map(String::from)
         .unwrap_or_else(|| format!("{RELEASES_BASE}/tag/{tag}"));
-    let wanted = setup_asset_name(&version);
+    let wanted = platform.asset_name(&version);
     let assets = json.get("assets").and_then(|a| a.as_array());
     let pick = |exact: bool| {
         assets.and_then(|assets| {
@@ -486,12 +535,26 @@ pub fn parse_release(json: &serde_json::Value) -> Option<ReleaseInfo> {
                 if exact {
                     name == wanted
                 } else {
-                    name.ends_with("-setup.exe")
+                    platform.fallback_matches(name)
                 }
             })
         })
     };
-    let asset = pick(true).or_else(|| pick(false));
+    let asset = pick(true).or_else(|| pick(false)).or_else(|| {
+        // Android last resort: any APK asset in the release.
+        if platform == UpdatePlatform::Android {
+            assets.and_then(|assets| {
+                assets.iter().find(|asset| {
+                    asset
+                        .get("name")
+                        .and_then(|n| n.as_str())
+                        .is_some_and(|name| name.ends_with(".apk"))
+                })
+            })
+        } else {
+            None
+        }
+    });
     let download_url = asset
         .and_then(|a| a.get("browser_download_url"))
         .and_then(|u| u.as_str())
@@ -705,6 +768,7 @@ fn check_via_page(
     client: &reqwest::blocking::Client,
     url: &str,
     current: &str,
+    platform: UpdatePlatform,
 ) -> Result<ReleaseInfo, UpdateCheckError> {
     let resp = client
         .get(url)
@@ -719,7 +783,7 @@ fn check_via_page(
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
         return tag_from_location(location)
-            .and_then(|tag| release_info_for_tag(&tag))
+            .and_then(|tag| release_info_for_tag_for(&tag, platform))
             .ok_or_else(|| {
                 check_err(
                     "bad_payload",
@@ -745,6 +809,7 @@ fn check_via_api(
     url: &str,
     current: &str,
     timeout: Duration,
+    platform: UpdatePlatform,
 ) -> Result<ReleaseInfo, UpdateCheckError> {
     let resp = client
         .get(url)
@@ -764,7 +829,7 @@ fn check_via_api(
             "GitHub returned an unexpected response. Please try again later.",
         )
     })?;
-    parse_release(&json).ok_or_else(|| {
+    parse_release_for(&json, platform).ok_or_else(|| {
         check_err(
             "bad_payload",
             "GitHub returned an unexpected response. Please try again later.",
@@ -783,6 +848,7 @@ fn check_via_api(
 ///    URL from the tag still downloads.
 /// 3. Redirect endpoint failed: the API is the fallback. Both failing
 ///    reports the most informative error (see `prefer_error`).
+#[cfg(test)]
 fn check_latest_with(
     page: &reqwest::blocking::Client,
     api: &reqwest::blocking::Client,
@@ -790,14 +856,25 @@ fn check_latest_with(
     api_url: &str,
     current: &str,
 ) -> Result<ReleaseInfo, UpdateCheckError> {
+    check_latest_with_for(page, api, page_url, api_url, current, UpdatePlatform::Windows)
+}
+
+fn check_latest_with_for(
+    page: &reqwest::blocking::Client,
+    api: &reqwest::blocking::Client,
+    page_url: &str,
+    api_url: &str,
+    current: &str,
+    platform: UpdatePlatform,
+) -> Result<ReleaseInfo, UpdateCheckError> {
     // One retry of the primary endpoint on a transient failure
     // (transport drop/stall or GitHub 5xx): the exact failures that
     // made the old one-shot check intermittent. Deterministic answers
     // (rate limit, not found, bad payload) are not retried.
-    let page_result = match check_via_page(page, page_url, current) {
+    let page_result = match check_via_page(page, page_url, current, platform) {
         Err(e) if e.kind == "offline" || e.kind == "server" => {
             std::thread::sleep(UPDATE_RETRY_DELAY);
-            match check_via_page(page, page_url, current) {
+            match check_via_page(page, page_url, current, platform) {
                 Ok(info) => Ok(info),
                 Err(retry_err) => Err(prefer_error(e, retry_err)),
             }
@@ -809,7 +886,7 @@ fn check_latest_with(
             if !is_newer(current, &info.tag) {
                 return Ok(info);
             }
-            match check_via_api(api, api_url, current, UPDATE_ENRICH_TIMEOUT) {
+            match check_via_api(api, api_url, current, UPDATE_ENRICH_TIMEOUT, platform) {
                 Ok(enriched)
                     if enriched.tag == info.tag
                         || is_newer(&info.tag, &enriched.tag) =>
@@ -827,7 +904,7 @@ fn check_latest_with(
                 _ => Ok(info),
             }
         }
-        Err(page_err) => match check_via_api(api, api_url, current, UPDATE_CHECK_TIMEOUT) {
+        Err(page_err) => match check_via_api(api, api_url, current, UPDATE_CHECK_TIMEOUT, platform) {
             Ok(info) => Ok(info),
             Err(api_err) => Err(prefer_error(page_err, api_err)),
         },
@@ -838,12 +915,20 @@ fn check_latest_with(
 /// with the result; a failure is a classified `UpdateCheckError`,
 /// never an update.
 pub fn check_latest(current: &str) -> Result<ReleaseInfo, UpdateCheckError> {
-    check_latest_with(
+    check_latest_for(current, UpdatePlatform::Windows)
+}
+
+pub fn check_latest_for(
+    current: &str,
+    platform: UpdatePlatform,
+) -> Result<ReleaseInfo, UpdateCheckError> {
+    check_latest_with_for(
         &page_client()?,
         &api_client()?,
         RELEASES_LATEST_PAGE_URL,
         RELEASES_LATEST_URL,
         current,
+        platform,
     )
 }
 
@@ -1373,9 +1458,29 @@ mod tests {
                 { "name": "YouTube_2.4.0_x64_en-US.msi", "browser_download_url": "https://github.com/VertexShihab/YouTube/releases/download/v2.4.0/YouTube_2.4.0_x64_en-US.msi" },
                 { "name": "YouTube_2.4.0_x64-setup.exe", "size": 4844563, "digest": "sha256:8b6dc03e07812e4ae1f8b5b8305bfd18129687abbc4d89d2e826c7eca5f99fc7", "browser_download_url": "https://github.com/VertexShihab/YouTube/releases/download/v2.4.0/YouTube_2.4.0_x64-setup.exe" },
                 { "name": "YouTube_2.4.0_amd64.deb", "browser_download_url": "https://github.com/VertexShihab/YouTube/releases/download/v2.4.0/YouTube_2.4.0_amd64.deb" },
-                { "name": "YouTube_2.4.0_amd64.AppImage", "browser_download_url": "https://github.com/VertexShihab/YouTube/releases/download/v2.4.0/YouTube_2.4.0_amd64.AppImage" }
+                { "name": "YouTube_2.4.0_amd64.AppImage", "browser_download_url": "https://github.com/VertexShihab/YouTube/releases/download/v2.4.0/YouTube_2.4.0_amd64.AppImage" },
+                { "name": "YouTube_2.4.0_arm64.apk", "size": 17864203, "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "browser_download_url": "https://github.com/VertexShihab/YouTube/releases/download/v2.4.0/YouTube_2.4.0_arm64.apk" }
             ]
         })
+    }
+
+    #[test]
+    fn android_release_parsing_resolves_the_apk_not_the_setup_exe() {
+        let info = parse_release_for(&fake_release_json(), UpdatePlatform::Android)
+            .expect("parse");
+        assert_eq!(
+            info.download_url.as_deref(),
+            Some("https://github.com/VertexShihab/YouTube/releases/download/v2.4.0/YouTube_2.4.0_arm64.apk")
+        );
+        assert_eq!(info.asset_size, Some(17864203));
+        let tagged = release_info_for_tag_for("v2.4.0", UpdatePlatform::Android)
+            .expect("tag info");
+        assert!(tagged.download_url.unwrap().ends_with("_arm64.apk"));
+        assert_eq!(
+            installer_version_from_name("YouTube_2.4.0_arm64.apk")
+                .map(|v| (v.major, v.minor, v.patch)),
+            Some((2, 4, 0))
+        );
     }
 
     #[test]

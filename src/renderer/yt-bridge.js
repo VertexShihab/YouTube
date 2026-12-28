@@ -30,8 +30,13 @@
   var UNAVAILABLE = "Tauri backend unavailable";
   var tauriCore = window.__TAURI__ && window.__TAURI__.core;
   var tauriEvent = window.__TAURI__ && window.__TAURI__.event;
-  var hasTauri = !!(tauriCore && typeof tauriCore.invoke === "function" &&
-    tauriEvent && typeof tauriEvent.listen === "function");
+  // Core invoke is the backend; event.listen only feeds download
+  // progress. Requiring both meant a shell that injects core
+  // without event (or vice versa) lost every API call — home,
+  // account and loginCookie all rejected "unavailable" while
+  // the mobile shell (core-only check) thought it was in-app.
+  var hasTauri = !!(tauriCore && typeof tauriCore.invoke === "function");
+  var hasEvents = !!(tauriEvent && typeof tauriEvent.listen === "function");
 
   // hls.js (610 KB) is no longer eager in index.html; the player
   // loads it on demand through this promise. Resolves the Hls
@@ -117,6 +122,10 @@
       sponsorblock: fail,
       dearrow: fail,
       checkUpdate: fail,
+      downloadUpdate: fail,
+      cancelUpdateDownload: fail,
+      appVersion: fail,
+      onUpdateProgress: function () { return function () {}; },
       startupMark: fail,
       diagnosticsLog: fail,
       setProxy: fail,
@@ -144,10 +153,11 @@
   }
 
   var invoke = tauriCore.invoke.bind(tauriCore);
-  var listen = tauriEvent.listen.bind(tauriEvent);
+  var listen = hasEvents ? tauriEvent.listen.bind(tauriEvent) : null;
 
   // Sync unsubscribe, like tauri-bridge.js's onEvent.
   function onEvent(eventName, fn) {
+    if (!listen) return function () {};
     var unlisten = null;
     var tornDown = false;
     listen(eventName, function (e) { fn(e.payload); })
@@ -929,6 +939,24 @@
     checkUpdate: function () {
       return invoke("check_update", {});
     },
+    // In-app update download (Android APK / desktop setup.exe).
+    // Progress arrives as `update:progress` events; resolves
+    // with the downloaded file path.
+    downloadUpdate: function (url, filename, expectedSize, expectedDigest) {
+      return invoke("download_update", {
+        url: String(url || ""),
+        filename: String(filename || ""),
+        expectedSize: expectedSize || null,
+        expectedDigest: expectedDigest || null
+      });
+    },
+    cancelUpdateDownload: function () {
+      return invoke("cancel_update_download", {});
+    },
+    appVersion: function () {
+      return invoke("app_version", {});
+    },
+    onUpdateProgress: function (fn) { return onEvent("update:progress", fn); },
     // Renderer startup mark (first_paint) + persisted log tail /
     // previous_crash for the diagnostics export.
     startupMark: function (name) {

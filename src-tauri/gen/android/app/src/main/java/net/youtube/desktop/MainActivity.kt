@@ -17,7 +17,9 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.net.Uri
 import android.os.Looper
+import android.provider.Settings
 import android.util.Rational
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -29,10 +31,13 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONObject
+import java.io.File
 import java.lang.ref.WeakReference
 
 /**
@@ -61,6 +66,18 @@ class MainActivity : TauriActivity() {
   private var activityResumed = false
   private var webViewPausedForPipDismiss = false
   @Volatile private var backgroundActive = false
+  // While the Google sign-in overlay is up, system back belongs to
+  // it (WebView history, then close), not to the app behind it.
+  // Non-null also guards against opening a second sign-in overlay.
+  private var signInBackHandler: (() -> Boolean)? = null
+  // Real system-bar insets (CSS px) pushed to the frontend so
+  // top bars sit below the status bar, RVX-style. Video 4 root
+  // cause: enableEdgeToEdge() with no inset handling anywhere,
+  // so the header rendered under the status icons.
+  @Volatile private var insetTopDp = 0.0
+  @Volatile private var insetBottomDp = 0.0
+  @Volatile private var insetTopPx = 0
+  @Volatile private var statusBarHidden = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     coldLaunch = savedInstanceState == null
@@ -75,6 +92,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    signInBackHandler = null
     try { unregisterReceiver(pipReceiver) } catch (_: Exception) {}
     if (webViewRef?.get() === mainWebView) webViewRef = null
     super.onDestroy()
@@ -88,6 +106,18 @@ class MainActivity : TauriActivity() {
     window.decorView.setBackgroundColor(Color.BLACK)
     super.onWebViewCreate(webView)
     webView.addJavascriptInterface(NativeBridge(), "VertexNativeNative")
+    ViewCompat.setOnApplyWindowInsetsListener(webView) { _, insets ->
+      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+      val density = resources.displayMetrics.density.toDouble()
+      insetTopPx = bars.top
+      insetTopDp = bars.top / density
+      insetBottomDp = bars.bottom / density
+      webView.evaluateJavascript(
+        "window.__vertexInsets && window.__vertexInsets(" +
+          insetTopDp + "," + insetBottomDp + ")", null)
+      insets
+    }
+    ViewCompat.requestApplyInsets(webView)
     installBackCallback(webView)
   }
 
@@ -124,50 +154,79 @@ class MainActivity : TauriActivity() {
     /**
      * Launcher branding (Vertex Settings > app name / icon /
      * splash). JSON {name, icon, splashSize, useSystemSplash,
-     * disableSystemSplash}; name/icon keys are Branding.NAMES /
-     * Branding.ICONS, missing keys keep the current choice.
-     * Exactly one activity-alias ends up enabled; the running
-     * activity is not restarted (DONT_KILL_APP). Splash fields
-     * are persisted; the Android 12+ system splash is the static
-     * theme icon and cannot be resized/removed at runtime —
-     * Phase 1 limit, stated not hidden.
+     * disableSystemSplash}; icon is the exact preset id
+     * (Branding.ICONS, e.g. "revancify-red") and name a
+     * Branding.NAMES key; missing/unknown keys keep the current
+     * choice, falling back to revancify-red + youtube.
+     *
+     * Exactly one of the 260 activity-aliases (icon x name x
+     * splash mode) ends up enabled. The plain alias's theme
+     * shows the selected icon as the Android 12+ system splash;
+     * the splashless alias (in-app splash animation, or system
+     * splash disabled) carries a transparent splash icon.
+     * DONT_KILL_APP keeps the running activity alive; the
+     * launcher picks the new icon/name up on its own schedule.
      */
     @JavascriptInterface
     fun applyBranding(json: String): Boolean {
       return try {
         val opts = JSONObject(json)
         val prefs = getSharedPreferences(BRANDING_PREFS, Context.MODE_PRIVATE)
-        val name = opts.optString("name", prefs.getString("name", "youtube"))
-        val icon = opts.optString("icon", prefs.getString("icon", "classic"))
-        val target = Branding.ALIASES["$icon:$name"] ?: return false
+        var name = opts.optString("name", prefs.getString("name", "youtube"))
+        if (name !in Branding.NAMES) name = "youtube"
+        var icon = opts.optString("icon",
+          prefs.getString("icon", "revancify-red"))
+        if (icon !in Branding.ICONS) icon = "revancify-red"
+        val useSystemSplash = opts.optBoolean("useSystemSplash",
+          prefs.getBoolean("useSystemSplash", false))
+        val disableSystemSplash = opts.optBoolean("disableSystemSplash",
+          prefs.getBoolean("disableSystemSplash", false))
+        val splashless = disableSystemSplash || !useSystemSplash
+        val target = Branding.ALIASES[
+          "$icon:$name" + if (splashless) ":splashless" else ""]
+          ?: return false
         prefs.edit()
           .putString("name", name)
           .putString("icon", icon)
           .putInt("splashSize", opts.optInt("splashSize",
             prefs.getInt("splashSize", 100)))
-          .putBoolean("useSystemSplash", opts.optBoolean("useSystemSplash",
-            prefs.getBoolean("useSystemSplash", true)))
-          .putBoolean("disableSystemSplash",
-            opts.optBoolean("disableSystemSplash",
-              prefs.getBoolean("disableSystemSplash", false)))
+          .putBoolean("useSystemSplash", useSystemSplash)
+          .putBoolean("disableSystemSplash", disableSystemSplash)
           .apply()
         runOnUiThread {
           // Enable target first: never zero launcher aliases.
-          try { packageManager.setComponentEnabledSetting(
-            ComponentName(packageName, target),
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-            PackageManager.DONT_KILL_APP) } catch (_: Exception) {}
-          for (alias in Branding.ALIASES.values) {
-            val state = if (alias == target) {
+          // Only components whose state actually changes are
+          // toggled (260 aliases; a no-op boot must stay cheap
+          // and must not churn the launcher).
+          fun setState(alias: String, enabled: Boolean) {
+            val component = ComponentName(packageName, alias)
+            val want = if (enabled) {
               PackageManager.COMPONENT_ENABLED_STATE_ENABLED
             } else {
               PackageManager.COMPONENT_ENABLED_STATE_DISABLED
             }
             try {
-              packageManager.setComponentEnabledSetting(
-                ComponentName(packageName, alias), state,
-                PackageManager.DONT_KILL_APP)
+              val current =
+                packageManager.getComponentEnabledSetting(component)
+              // DEFAULT means the manifest state: only the
+              // revancify-red/youtube/splashless alias is enabled
+              // there, everything else is already effectively off.
+              val manifestEnabled = alias ==
+                "net.youtube.desktop.branding.RevancifyRedYoutubeSplashless"
+              val effectivelyEnabled = when (current) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED -> false
+                else -> manifestEnabled
+              }
+              if (effectivelyEnabled != enabled) {
+                packageManager.setComponentEnabledSetting(
+                  component, want, PackageManager.DONT_KILL_APP)
+              }
             } catch (_: Exception) {}
+          }
+          setState(target, true)
+          for (alias in Branding.ALIASES.values) {
+            if (alias != target) setState(alias, false)
           }
         }
         true
@@ -214,7 +273,10 @@ class MainActivity : TauriActivity() {
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
           controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-          controller.show(WindowInsetsCompat.Type.systemBars())
+          controller.show(WindowInsetsCompat.Type.navigationBars())
+          if (!statusBarHidden) {
+            controller.show(WindowInsetsCompat.Type.statusBars())
+          }
           requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
       }
@@ -251,26 +313,114 @@ class MainActivity : TauriActivity() {
       PlaybackService.stop(this@MainActivity)
     }
 
+    /**
+     * In-app update installer: open the Android package
+     * installer for an APK the Rust side downloaded into
+     * app-data/updates. Returns "ok" (installer opened),
+     * "permission" (unknown-apps screen opened; JS keeps the
+     * downloaded path and offers Install again), "missing"
+     * (file gone / outside app storage) or "error:<msg>".
+     * Only files under filesDir/cacheDir are ever handed out.
+     */
+    @JavascriptInterface
+    fun installApk(path: String): String {
+      return try {
+        val file = File(path).canonicalFile
+        val roots = listOf(filesDir, cacheDir).map { it.canonicalFile }
+        if (!file.isFile || !file.name.endsWith(".apk") ||
+            roots.none { file.path.startsWith(it.path + File.separator) }) {
+          return "missing"
+        }
+        if (Build.VERSION.SDK_INT >= 26 &&
+            !packageManager.canRequestPackageInstalls()) {
+          val settings = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:$packageName"))
+          settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          startActivity(settings)
+          return "permission"
+        }
+        val uri = FileProvider.getUriForFile(
+          this@MainActivity, "$packageName.fileprovider", file)
+        val intent = Intent(Intent.ACTION_VIEW)
+        intent.setDataAndType(
+          uri, "application/vnd.android.package-archive")
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+          Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(intent)
+        "ok"
+      } catch (e: Exception) {
+        "error:" + (e.message ?: e.javaClass.simpleName)
+      }
+    }
+
     @JavascriptInterface
     fun exitApp() { runOnUiThread { finish() } }
+
+    @JavascriptInterface
+    fun getInsetsTop(): Double = insetTopDp
+
+    @JavascriptInterface
+    fun getInsetsBottom(): Double = insetBottomDp
+
+    /** RVX Navigation bar settings: hide status bar, icon
+     * contrast for the app theme, translucency. Default keeps
+     * the bar visible, transparent over the app background
+     * strip the CSS paints; Opaque paints the window colour. */
+    @JavascriptInterface
+    fun setStatusBar(hide: Boolean, darkIcons: Boolean,
+                     translucency: String, bg: String) {
+      statusBarHidden = hide
+      runOnUiThread {
+        val controller =
+          WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = darkIcons
+        controller.isAppearanceLightNavigationBars = darkIcons
+        if (translucency == "OPAQUE") {
+          try { window.statusBarColor = Color.parseColor(bg) }
+          catch (_: Exception) {}
+        } else {
+          window.statusBarColor = Color.TRANSPARENT
+        }
+        if (hide) {
+          controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+          controller.hide(WindowInsetsCompat.Type.statusBars())
+        } else if (!pipActive) {
+          controller.show(WindowInsetsCompat.Type.statusBars())
+        }
+      }
+    }
 
     /** Google sign-in in a separate WebView; on reaching a
      * signed-in YouTube page, hand cookies to JS
      * (__vertexSignInCookie) for Rust validation/storage, then
      * wipe this WebView's cookies. Cookie never logged.
      *
-     * Cookie domains matter: SAPISID/__Secure-1PAPISID (what Rust
-     * `has_auth_cookie` requires) live on .google.com, while
-     * youtube.com only carries LOGIN_INFO etc. Reading only the
-     * youtube.com jar therefore handed over a cookie Rust always
-     * rejected. Merge both jars (youtube wins per name), require
-     * a real SAPISID, and poll: onPageFinished can fire before
-     * the cookies land, and Google may land on mail/myaccount
-     * instead of the continue URL — then navigate to YouTube
-     * ourselves once the Google session exists. */
+     * Root cause of "Google mail says signed in, app does not"
+     * (v1.3.21): the old check used
+     * `url.contains("youtube.com")`, which is already true on
+     * accounts.google.com because the login URL carries
+     * `continue=https://www.youtube.com/`. The 1s poll therefore
+     * finished the moment Google set its .google.com SAPISID —
+     * before the CheckConnection chain minted the .youtube.com
+     * cookies (LOGIN_INFO, youtube SAPISID/__Secure-1PSID) — and
+     * destroying the WebView aborted that chain. Rust accepted
+     * the google-only cookie (SAPISID present), saved it, and
+     * YouTube then answered account calls as signed out.
+     *
+     * Fix: parse the URL host, finish only on a www/m.youtube.com
+     * host whose page finished loading, with youtube-jar cookies
+     * minted (LOGIN_INFO or a youtube auth cookie) plus an auth
+     * cookie in the merged jar, stable across ~1s of polling.
+     * Merge google+youtube jars with youtube winning per name,
+     * but an empty value never overwrites a real one. Auth names
+     * match Rust `has_auth_cookie`: SAPISID, __Secure-1PAPISID,
+     * __Secure-3PAPISID. */
     @JavascriptInterface
     fun signIn() {
       runOnUiThread {
+        if (signInBackHandler != null) return@runOnUiThread
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
         val signWeb = WebView(this@MainActivity)
@@ -284,6 +434,7 @@ class MainActivity : TauriActivity() {
         cm.setAcceptThirdPartyCookies(signWeb, true)
         val overlay = FrameLayout(this@MainActivity)
         overlay.setBackgroundColor(Color.WHITE)
+        overlay.setPadding(0, insetTopPx, 0, 0)
         overlay.addView(signWeb, FrameLayout.LayoutParams(
           ViewGroup.LayoutParams.MATCH_PARENT,
           ViewGroup.LayoutParams.MATCH_PARENT))
@@ -293,38 +444,113 @@ class MainActivity : TauriActivity() {
           ViewGroup.LayoutParams.MATCH_PARENT))
         var done = false
         var sentToYoutube = false
-        fun mergedCookie(): String {
+        var youtubeFinished = false
+        var readySince = 0L
+        var youtubeSince = 0L
+        var pollPending = false
+        val startedAt = System.currentTimeMillis()
+        var authSince = 0L
+        val authNames = listOf(
+          "SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID")
+        fun jar(hosts: List<String>): LinkedHashMap<String, String> {
           val map = LinkedHashMap<String, String>()
-          // google first, youtube overrides per name.
-          for (host in listOf("https://www.google.com",
-                              "https://accounts.google.com",
-                              "https://www.youtube.com",
-                              "https://m.youtube.com")) {
+          for (host in hosts) {
             val raw = cm.getCookie(host) ?: continue
             for (part in raw.split(";")) {
               val kv = part.trim()
               val eq = kv.indexOf('=')
-              if (eq > 0) map[kv.substring(0, eq)] = kv.substring(eq + 1)
+              if (eq > 0) {
+                val value = kv.substring(eq + 1)
+                // An empty/deleted cookie must not erase a real
+                // value from another jar.
+                if (value.isNotEmpty()) map[kv.substring(0, eq)] = value
+              }
             }
           }
-          return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+          return map
         }
-        fun hasSapisid(cookie: String): Boolean =
-          cookie.split(";").any {
-            val kv = it.trim()
-            (kv.startsWith("SAPISID=") && kv.length > 8) ||
-              (kv.startsWith("__Secure-1PAPISID=") && kv.length > 19)
+        fun googleJar() = jar(listOf(
+          "https://www.google.com", "https://accounts.google.com"))
+        fun youtubeJar() = jar(listOf(
+          "https://www.youtube.com", "https://m.youtube.com",
+          "https://youtube.com", "https://accounts.youtube.com"))
+        fun hasAuth(map: Map<String, String>): Boolean =
+          authNames.any { !map[it].isNullOrEmpty() }
+        fun hostOf(url: String?): String = try {
+          android.net.Uri.parse(url ?: "").host?.lowercase() ?: ""
+        } catch (_: Exception) { "" }
+        fun isYoutubeHost(host: String): Boolean =
+          host == "www.youtube.com" || host == "m.youtube.com" ||
+            host == "youtube.com"
+        // Deliver to the app WebView and confirm the JS handler
+        // actually ran; retry briefly if the page is not ready.
+        // Only retries when the handler did not run, so the
+        // cookie is never handed over twice.
+        fun deliver(cookie: String?, attempt: Int) {
+          val arg = if (cookie.isNullOrEmpty()) "null"
+            else org.json.JSONObject.quote(cookie)
+          val js = "(function(){if(window.__vertexSignInCookie){" +
+            "window.__vertexSignInCookie(" + arg + ");return true;}" +
+            "return false;})()"
+          val target = mainWebView
+          if (target == null) {
+            if (attempt < 10) {
+              mainHandler.postDelayed({ deliver(cookie, attempt + 1) }, 500)
+            } else {
+              Toast.makeText(this@MainActivity,
+                "Sign-in finished but could not reach the app. " +
+                  "Please try sign-in again.",
+                Toast.LENGTH_LONG).show()
+            }
+            return
           }
-        fun finishSignIn(cookie: String?) {
+          target.evaluateJavascript(js) { result ->
+            if (result != "true") {
+              if (attempt < 10) {
+                mainHandler.postDelayed({ deliver(cookie, attempt + 1) }, 500)
+              } else {
+                // Handler never ran: say so natively instead of
+                // silently dropping a completed sign-in.
+                Toast.makeText(this@MainActivity,
+                  "Sign-in finished but could not reach the app. " +
+                    "Please try sign-in again.",
+                  Toast.LENGTH_LONG).show()
+              }
+            }
+          }
+        }
+        // Error surface for a sign-in that gave up (timeout /
+        // stuck page): JS records it in diagnostics and shows a
+        // dialog; Toast is the fallback if JS is unreachable.
+        fun deliverError(reason: String) {
+          val js = "(function(){if(window.__vertexSignInError){" +
+            "window.__vertexSignInError(" +
+            org.json.JSONObject.quote(reason) + ");return true;}" +
+            "return false;})()"
+          val target = mainWebView
+          if (target == null) {
+            Toast.makeText(this@MainActivity, reason,
+              Toast.LENGTH_LONG).show()
+            return
+          }
+          target.evaluateJavascript(js) { result ->
+            if (result != "true") {
+              Toast.makeText(this@MainActivity, reason,
+                Toast.LENGTH_LONG).show()
+            }
+          }
+        }
+        fun finishSignIn(cookie: String?, error: String? = null) {
           if (done) return; done = true
+          signInBackHandler = null
           decor.removeView(overlay)
           signWeb.destroy()
           cm.removeAllCookies(null); cm.flush()
-          val js = if (cookie.isNullOrEmpty())
-            "window.__vertexSignInCookie && window.__vertexSignInCookie(null)"
-          else "window.__vertexSignInCookie && window.__vertexSignInCookie(" +
-            org.json.JSONObject.quote(cookie) + ")"
-          mainWebView?.evaluateJavascript(js, null)
+          if (error != null) deliverError(error) else deliver(cookie, 0)
+        }
+        signInBackHandler = {
+          if (signWeb.canGoBack()) { signWeb.goBack(); true }
+          else { finishSignIn(null); true }
         }
         // Close button so a stuck/blocked page can be left.
         val closeBtn = android.widget.Button(this@MainActivity)
@@ -334,36 +560,117 @@ class MainActivity : TauriActivity() {
           ViewGroup.LayoutParams.WRAP_CONTENT,
           ViewGroup.LayoutParams.WRAP_CONTENT,
           android.view.Gravity.TOP or android.view.Gravity.END))
-        fun check() {
-          if (done) return
-          val cookie = mergedCookie()
-          val url = signWeb.url ?: ""
-          if (hasSapisid(cookie)) {
-            if (url.contains("youtube.com")) {
-              finishSignIn(cookie); return
+        // check/scheduleCheck call each other; go through a var
+        // so neither needs the other declared first.
+        var checkFn: (() -> Unit)? = null
+        fun scheduleCheck() {
+          if (pollPending || done) return
+          pollPending = true
+          mainHandler.postDelayed({
+            pollPending = false
+            checkFn?.invoke()
+          }, 1000)
+        }
+        checkFn = check@{
+          if (done) return@check
+          val nowMs = System.currentTimeMillis()
+          // Overall cap: a stuck/blocked page must end with a
+          // visible reason, not an overlay that never finishes
+          // (the user closing it read as "login fails").
+          if (nowMs - startedAt > 5 * 60 * 1000) {
+            finishSignIn(null,
+              "Sign-in timed out after 5 minutes on " +
+                (hostOf(signWeb.url).ifEmpty { "a blank page" }) +
+                ". Check the connection and try again.")
+            return@check
+          }
+          val host = hostOf(signWeb.url)
+          val google = googleJar()
+          val youtube = youtubeJar()
+          // google first, youtube overrides per name.
+          val merged = LinkedHashMap(google)
+          merged.putAll(youtube)
+          val auth = hasAuth(merged)
+          if (auth && authSince == 0L) authSince = nowMs
+          if (!auth) authSince = 0L
+          val minted = !youtube["LOGIN_INFO"].isNullOrEmpty() ||
+            hasAuth(youtube)
+          val cookie = merged.entries
+            .joinToString("; ") { "${it.key}=${it.value}" }
+          if (isYoutubeHost(host)) {
+            if (youtubeSince == 0L) {
+              youtubeSince = System.currentTimeMillis()
             }
-            if (!sentToYoutube && !url.contains("accounts.google")) {
-              // Google session exists but we landed elsewhere
-              // (mail/myaccount): go mint the YouTube cookies.
+            if (youtubeFinished && auth && minted) {
+              if (readySince == 0L) {
+                readySince = System.currentTimeMillis()
+              } else if (System.currentTimeMillis() - readySince >= 1000) {
+                finishSignIn(cookie); return@check
+              }
+            } else {
+              readySince = 0L
+            }
+            // Fallback: YouTube page loaded and a Google session
+            // exists, but the youtube jar never minted in 15s.
+            // Hand the merged cookie over anyway; Rust validates
+            // it online and reports honestly instead of hanging.
+            if (youtubeFinished && auth &&
+              System.currentTimeMillis() - youtubeSince > 15000) {
+              finishSignIn(cookie); return@check
+            }
+            // Page never reports finished (redirect loop / SPA
+            // churn resets youtubeFinished) but the cookies are
+            // minted and stable: hand over after 20s on-host.
+            if (!youtubeFinished && auth && minted &&
+              System.currentTimeMillis() - youtubeSince > 20000) {
+              finishSignIn(cookie); return@check
+            }
+          } else {
+            youtubeSince = 0L
+            readySince = 0L
+            // Google session exists but we landed elsewhere
+            // (mail/myaccount/consent done): go mint the YouTube
+            // cookies. Never hijack accounts.google.com —
+            // login/2FA may still be in progress there — and
+            // give consent pages a minute for the user's tap
+            // before treating them as stuck.
+            val consent = host.startsWith("consent.")
+            val authStableMs = if (authSince == 0L) 0L
+              else System.currentTimeMillis() - authSince
+            if (auth && !sentToYoutube &&
+              host != "accounts.google.com" && host.isNotEmpty() &&
+              (!consent && authStableMs > 3000 ||
+                consent && authStableMs > 60000)) {
               sentToYoutube = true
+              youtubeFinished = false
               signWeb.loadUrl("https://www.youtube.com/")
-              return
+              scheduleCheck(); return@check
             }
           }
-          mainHandler.postDelayed({ check() }, 1000)
+          scheduleCheck()
         }
         signWeb.webViewClient = object : WebViewClient() {
-          override fun onPageFinished(view: WebView?, url: String?) { check() }
+          override fun onPageStarted(
+            view: WebView?, url: String?,
+            favicon: android.graphics.Bitmap?
+          ) {
+            if (isYoutubeHost(hostOf(url))) youtubeFinished = false
+          }
+          override fun onPageFinished(view: WebView?, url: String?) {
+            if (isYoutubeHost(hostOf(url))) youtubeFinished = true
+            checkFn?.invoke()
+          }
         }
         // Clear any stale session first, then start (async wipe
-        // must finish before the login page loads).
+        // must finish before the login page loads). Continue URL
+        // encoded exactly like desktop login.rs START_URL.
         cm.removeAllCookies {
           cm.flush()
           runOnUiThread {
             signWeb.loadUrl(
               "https://accounts.google.com/ServiceLogin?service=youtube" +
-              "&continue=https://www.youtube.com/")
-            mainHandler.postDelayed({ check() }, 1500)
+              "&continue=https%3A%2F%2Fwww.youtube.com%2F")
+            scheduleCheck()
           }
         }
       }
@@ -477,6 +784,9 @@ class MainActivity : TauriActivity() {
     onBackPressedDispatcher.addCallback(this,
       object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
+          // Sign-in overlay first: back walks its history, then
+          // closes it — never the app hidden behind it.
+          if (signInBackHandler?.invoke() == true) return
           webView.evaluateJavascript(
             "window.__vertexNativeBack ? window.__vertexNativeBack() : 'unhandled'"
           ) { result ->

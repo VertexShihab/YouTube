@@ -38,8 +38,9 @@
   "use strict";
   window.VX = window.VX || {};
 
+  // Stock/Original and Custom were the same stock YouTube icon as
+  // the "youtube" preset (identical PNG), so only "youtube" stays.
   var ICON_PRESETS = [
-    { id: "original", label: "Stock", color: "#ff0000" },
     { id: "afn-blue", label: "AFN Blue", color: "#1e88e5" },
     { id: "afn-red", label: "AFN Red", color: "#e62117" },
     { id: "mmt", label: "MMT", color: "#ff4081" },
@@ -63,12 +64,13 @@
     { id: "youtube", label: "YouTube", color: "#ff0000" },
     { id: "youtube-black", label: "YouTube Black", color: "#000000" },
     { id: "vertex-red", label: "Vertex Red", color: "#ff0033" },
-    { id: "vertex-black", label: "Vertex Black", color: "#111111" },
-    { id: "custom", label: "Custom", color: "#888888" }
+    { id: "vertex-black", label: "Vertex Black", color: "#111111" }
   ];
   window.VX.iconPresets = ICON_PRESETS;
   window.VX.iconPreset = function (id) {
-    return ICON_PRESETS.find(function (p) { return p.id === id; }) || ICON_PRESETS[0];
+    if (id === "original" || id === "custom") id = "youtube";
+    return ICON_PRESETS.find(function (p) { return p.id === id; }) ||
+      ICON_PRESETS.find(function (p) { return p.id === "youtube"; });
   };
 
   var CATEGORIES = [
@@ -413,7 +415,7 @@
       {"key": "settingsCardShading", "apkKey": "rvx_settings_card_shading", "label": "Settings card shading", "type": "range", "def": 100, "min": 0, "max": 100, "unit": "%", "desc": "0% matches the page background; 100% uses the default shading"},
       {"key": "winterStyle", "apkKey": "rvx_settings_winter_style", "label": "Winter style", "type": "toggle", "def": true, "desc": "Show the winter logo and snowfall in Vertex Settings during December and January"},
       {"type": "head", "label": "App Theme"},
-      {"key": "appName", "apkKey": "revanced_custom_branding_name", "label": "App name", "type": "select", "def": "Custom", "options": ["YouTube", "ReVanced Extended", "RVX", "YouTube RVX", "Custom"], "desc": "", "optionValues": ["1", "2", "3", "4", "5"], "apkDefault": "5"},
+      {"key": "appName", "apkKey": "revanced_custom_branding_name", "label": "App name", "type": "select", "def": "YouTube", "options": ["YouTube", "ReVanced Extended", "RVX", "YouTube RVX", "Custom"], "desc": "", "optionValues": ["1", "2", "3", "4", "5"], "apkDefault": "5"},
       {"key": "vertexSettingsName", "apkKey": "revanced_settings_name", "label": "Vertex Settings name", "type": "select", "def": "Vertex Settings", "options": ["Vertex Settings", "Default", "ReVanced Extended", "Extras", "Tweaks", "Premium", "Custom"], "desc": ""},
       {"key": "launcherIcon", "apkKey": "revanced_custom_branding_icon", "label": "App icon", "type": "iconpicker", "def": "revancify-red", "desc": "Launcher icon preset", "apkDefault": "revancify_red"},
       {"key": "splashAnimationSizePct", "apkKey": "revanced_custom_branding_splash_animation_size", "label": "Splash animation size", "type": "range", "def": 100, "min": 25, "max": 200, "unit": "%", "desc": "Sets the size of the custom splash animation", "step": 5},
@@ -429,9 +431,9 @@
       {"key": "disableSystemSplash", "apkKey": "revanced_disable_system_splash", "label": "Disable system splash", "type": "toggle", "def": false, "desc": "Make the static system splash icon transparent"},
       {"key": "customDpi", "apkKey": "revanced_custom_dpi", "label": "Custom DPI", "type": "range", "def": 0, "min": 0, "max": 1000, "unit": " dpi", "desc": "0 = system default"},
       {"key": "themeMode", "label": "Appearance", "type": "select", "def": "AMOLED black", "options": ["AMOLED black", "Dark", "Light", "System", "Material You"], "desc": ""},
-      {"key": "customAppName", "label": "Custom app name", "type": "text", "def": "", "desc": "Used when App name is Custom"},
+      {"key": "customAppName", "label": "Custom app name", "type": "text", "def": "", "desc": "Used when App name is Custom. Shows in the app; the launcher label stays YouTube"},
       {"key": "customVertexSettingsName", "label": "Custom settings name", "type": "text", "def": "", "desc": "Used when the settings name is Custom"},
-      {"key": "headerLogo", "label": "Header logo", "type": "select", "def": "Premium", "options": ["Regular", "Premium", "Vertex", "Custom branding"], "desc": "Logo in the home top bar"},
+      {"key": "headerLogo", "label": "Header logo", "type": "select", "def": "Regular", "options": ["Regular", "Premium", "Vertex", "Custom branding"], "desc": "Logo in the home top bar"},
       {"key": "splashLogo", "label": "Splash logo", "type": "select", "def": "Launcher icon", "options": ["Launcher icon", "Original", "Custom"], "desc": ""},
       {"key": "foregroundColor", "label": "Foreground color", "type": "color", "def": "#ffffff", "desc": ""},
       {"key": "accentColor", "label": "Accent color", "type": "color", "def": "#7fb800", "desc": "Links, selected states and the seekbar"},
@@ -974,11 +976,197 @@
     reset: function () { this.replace({}); }
   };
 
-  // Child-page navigation without touching app.js: a page(...) row is
-  // an action button; intercept it and click a temporary
-  // [data-category] button so app.js renderCategory opens the page
-  // with its own row rendering, palette, and search behaviour.
+  // ---- RVX settings surface enhancer (video 3 frames, 360dp) ----
+  // app.js renders rows/dialogs; the pieces it does not render live
+  // here so app.js stays untouched: the HSV color dialog (Hue /
+  // Saturation / Brightness + color code + reset, Cancel/Save),
+  // slider current-value row with -/+ steppers and schema step,
+  // toggle summaryOn/summaryOff text, and enabledBy disabled rows
+  // (greyed, inert) including the theme custom-color rows.
+  var itemByKey = {}, keyByApk = {};
+  CATEGORIES.forEach(function (c) {
+    c.items.forEach(function (i) {
+      if (!i.key) return;
+      itemByKey[i.key] = i;
+      if (i.apkKey) keyByApk[i.apkKey] = i.key;
+    });
+  });
+  function settingValue(k) { return window.VX.settings.get(keyByApk[k] || k); }
+  function rowDisabled(item) {
+    if (!item) return false;
+    if (item.enabledBy && !settingValue(item.enabledBy)) return true;
+    if (item.key === "customDarkColor") return settingValue("darkTheme") !== "Custom";
+    if (item.key === "customLightColor") return settingValue("lightTheme") !== "Custom";
+    if (item.key === "foregroundColor") return !settingValue("changeForegroundColor");
+    return false;
+  }
+  function fmtRange(item, v) {
+    var n = Number(v);
+    var s = item.step && item.step < 1 ? n.toFixed(1) : String(Math.round(n * 100) / 100);
+    return s + String(item.unit || "").trim();
+  }
+  function paintRange(input) {
+    var item = itemByKey[input.getAttribute("data-range")];
+    if (!item) return;
+    var min = Number(input.min), max = Number(input.max), v = Number(input.value);
+    var pct = max > min ? ((v - min) / (max - min)) * 100 : 0;
+    input.style.setProperty("--fill", pct.toFixed(1) + "%");
+    var row = input.closest(".range-row");
+    var val = row && row.querySelector(".range-val");
+    if (val) val.textContent = fmtRange(item, v);
+  }
+  function enhance(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll(".set-card").forEach(function (card) {
+      var ctl = card.querySelector("[data-toggle],[data-select],[data-color],[data-range],[data-text],[data-iconpicker],[data-action-setting]");
+      if (!ctl) return;
+      var key = ctl.getAttribute("data-toggle") || ctl.getAttribute("data-select") ||
+        ctl.getAttribute("data-color") || ctl.getAttribute("data-range") ||
+        ctl.getAttribute("data-text") || ctl.getAttribute("data-iconpicker") ||
+        ctl.getAttribute("data-action-setting");
+      var item = itemByKey[key];
+      if (!item) return;
+      card.classList.toggle("set-disabled", rowDisabled(item));
+      if (item.type === "toggle") {
+        var on = !!window.VX.settings.get(key);
+        var text = on ? (item.summaryOn || item.desc) : (item.summaryOff || item.desc);
+        var sub = card.querySelector(".set-row .s");
+        if (text) {
+          if (!sub) {
+            sub = document.createElement("div"); sub.className = "s";
+            card.querySelector(".set-row .grow").appendChild(sub);
+          }
+          if (sub.textContent !== text) sub.textContent = text;
+          sub.style.display = "";
+        } else if (sub) sub.style.display = "none";
+      }
+      if (item.type === "range") {
+        var input = card.querySelector("[data-range]");
+        if (item.step) input.step = item.step;
+        var labels = card.querySelectorAll(".range-labels span");
+        if (labels[0]) labels[0].textContent = fmtRange(item, item.min);
+        if (labels[1]) labels[1].textContent = fmtRange(item, item.max);
+        var row = card.querySelector(".range-row");
+        if (row && !row.querySelector(".range-stepper")) {
+          var st = document.createElement("div");
+          st.className = "range-stepper";
+          st.innerHTML = '<button type="button" class="range-step" data-range-step="-1" data-range-key="' +
+            key + '" aria-label="Decrease">\u2212</button><span class="range-val"></span>' +
+            '<button type="button" class="range-step" data-range-step="1" data-range-key="' +
+            key + '" aria-label="Increase">+</button>';
+          row.appendChild(st);
+        }
+        paintRange(input);
+      }
+    });
+  }
+  function enhanceAll() {
+    ["category-body", "vertex-body", "vertex-search-results", "settings-body"].forEach(function (id) {
+      enhance(document.getElementById(id));
+    });
+  }
+
+  // HSV color dialog, measured from video 3 (dialog 288dp wide,
+  // radius 24, preview circle 56, sliders with 20dp thumb).
+  function hexToHsv(hex) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ""));
+    var n = m ? parseInt(m[1], 16) : 0;
+    var r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, h = 0;
+    if (d) {
+      if (mx === r) h = ((g - b) / d) % 6;
+      else if (mx === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60; if (h < 0) h += 360;
+    }
+    return { h: h, s: mx ? d / mx * 100 : 0, v: mx * 100 };
+  }
+  function hsvToHex(h, s, v) {
+    s /= 100; v /= 100;
+    var c = v * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = v - c, rgb;
+    if (h < 60) rgb = [c, x, 0]; else if (h < 120) rgb = [x, c, 0];
+    else if (h < 180) rgb = [0, c, x]; else if (h < 240) rgb = [0, x, c];
+    else if (h < 300) rgb = [x, 0, c]; else rgb = [c, 0, x];
+    return "#" + rgb.map(function (q) {
+      return ("0" + Math.round((q + m) * 255).toString(16)).slice(-2);
+    }).join("");
+  }
+  function openColorDialog(item, input) {
+    var dlg = document.getElementById("dialog-body");
+    var wrap = document.getElementById("dialog-wrap");
+    if (!dlg || !wrap) return;
+    var hsv = hexToHsv(window.VX.settings.get(item.key) || item.def);
+    dlg.classList.remove("icon-dialog");
+    dlg.classList.add("color-dialog");
+    dlg.innerHTML = "<h3>" + item.label + "</h3>" +
+      (item.desc ? '<div class="color-desc">' + item.desc + "</div>" : "") +
+      '<div class="color-preview"></div>' +
+      [["Hue", "h", 360], ["Saturation", "s", 100], ["Brightness", "v", 100]].map(function (r) {
+        return '<label class="color-slider"><span>' + r[0] + '</span>' +
+          '<input type="range" min="0" max="' + r[2] + '" step="1" data-hsv="' + r[1] +
+          '" value="' + Math.round(hsv[r[1]]) + '" aria-label="' + r[0] + '"></label>';
+      }).join("") +
+      '<div class="color-code"><label for="color-code-input">Color code</label>' +
+      '<input id="color-code-input" type="text" spellcheck="false" autocomplete="off">' +
+      '<button type="button" class="color-reset" aria-label="Reset to default">' +
+      '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4h-4"/></svg></button></div>' +
+      '<div class="color-actions"><button type="button" class="cancel" data-dialog-cancel>Cancel</button>' +
+      '<button type="button" class="save">Save</button></div>';
+    wrap.classList.add("on");
+    var preview = dlg.querySelector(".color-preview");
+    var code = dlg.querySelector("#color-code-input");
+    function paint(fromCode) {
+      var hex = hsvToHex(hsv.h, hsv.s, hsv.v);
+      preview.style.background = hex;
+      if (!fromCode) code.value = hex.toUpperCase();
+      dlg.querySelectorAll("[data-hsv]").forEach(function (s) {
+        var pct = Number(s.value) / Number(s.max) * 100;
+        s.style.setProperty("--fill", pct.toFixed(1) + "%");
+      });
+      return hex;
+    }
+    paint(false);
+    dlg.querySelectorAll("[data-hsv]").forEach(function (s) {
+      s.addEventListener("input", function () {
+        hsv[s.getAttribute("data-hsv")] = Number(s.value);
+        paint(false);
+      });
+    });
+    code.addEventListener("input", function () {
+      var raw = code.value.trim();
+      if (/^#?[0-9a-f]{6}$/i.test(raw)) {
+        hsv = hexToHsv(raw);
+        dlg.querySelectorAll("[data-hsv]").forEach(function (s) {
+          s.value = hsv[s.getAttribute("data-hsv")];
+        });
+        paint(true);
+      }
+    });
+    dlg.querySelector(".color-reset").addEventListener("click", function () {
+      hsv = hexToHsv(item.def);
+      dlg.querySelectorAll("[data-hsv]").forEach(function (s) {
+        s.value = hsv[s.getAttribute("data-hsv")];
+      });
+      paint(false);
+    });
+    dlg.querySelector(".save").addEventListener("click", function () {
+      var hex = paint(false);
+      wrap.classList.remove("on");
+      dlg.classList.remove("color-dialog");
+      if (input) {
+        input.value = hex;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      } else {
+        window.VX.settings.set(item.key, hex);
+      }
+      enhanceAll();
+    });
+  }
+
   if (typeof document !== "undefined" && document.addEventListener) {
+    // Child-page navigation without touching app.js: a page(...) row
+    // is an action button; intercept it and click a temporary
+    // [data-category] button so app.js renderCategory opens the page.
     document.addEventListener("click", function (e) {
       var btn = e.target && e.target.closest && e.target.closest("[data-action-setting]");
       if (!btn) return;
@@ -993,6 +1181,52 @@
       proxy.click();
       proxy.remove();
     });
+    // Color rows open the RVX HSV dialog, not the native picker.
+    document.addEventListener("click", function (e) {
+      if (!e.target.closest) return;
+      var row = e.target.closest(".set-row");
+      var input = row && row.querySelector("[data-color]");
+      if (!input) return;
+      e.preventDefault(); e.stopPropagation();
+      var item = itemByKey[input.getAttribute("data-color")];
+      if (item && !rowDisabled(item)) openColorDialog(item, input);
+    }, true);
+    // Slider -/+ steppers.
+    document.addEventListener("click", function (e) {
+      var btn = e.target.closest && e.target.closest("[data-range-step]");
+      if (!btn) return;
+      var key = btn.getAttribute("data-range-key");
+      var item = itemByKey[key];
+      var input = document.querySelector('[data-range="' + key + '"]');
+      if (!item || !input || rowDisabled(item)) return;
+      var step = Number(item.step) || 1;
+      var v = Math.min(item.max, Math.max(item.min,
+        Number(input.value) + step * Number(btn.getAttribute("data-range-step"))));
+      input.value = Math.round(v * 1000) / 1000;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      paintRange(input);
+    });
+    document.addEventListener("input", function (e) {
+      if (e.target.matches && e.target.matches("[data-range]")) paintRange(e.target);
+    });
+    document.addEventListener("vertex-setting", function () { enhanceAll(); });
+    var startEnhancer = function () {
+      enhanceAll();
+      if (typeof MutationObserver !== "undefined") {
+        var queued = false;
+        var mo = new MutationObserver(function () {
+          if (queued) return; queued = true;
+          requestAnimationFrame(function () { queued = false; enhanceAll(); });
+        });
+        ["category-body", "vertex-body", "vertex-search-results"].forEach(function (id) {
+          var el = document.getElementById(id);
+          if (el) mo.observe(el, { childList: true });
+        });
+      }
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", startEnhancer);
+    } else startEnhancer();
   }
 })();
 

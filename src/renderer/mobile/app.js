@@ -30,10 +30,120 @@
   "use strict";
   var VX = window.VX, S = VX.settings, icon = VX.icon;
   var params = new URLSearchParams(location.search);
-  var hasBridge = !!(window.__TAURI__ && window.__TAURI__.core);
-  var preview = !hasBridge || params.get("preview") === "1";
+  // Preview (mock.js) is ONLY for a plain browser: no Tauri core
+  // and not the Android shell. Inside the app a missing bridge is
+  // an error state with Retry, never mock data — the phone build
+  // showing "Preview data" over the feed is exactly the bug this
+  // guards. Detection matches yt-bridge.js (core.invoke).
+  function isPreview(win, search) {
+    var core = win.__TAURI__ && win.__TAURI__.core;
+    var hasBridge = !!(core && typeof core.invoke === "function");
+    var forced = new URLSearchParams(search || "").get("preview") === "1";
+    return forced || (!hasBridge && !win.__YOUTUBE_ANDROID__);
+  }
+  var preview = isPreview(window, location.search);
   if (preview) console.info("[vertex-mobile] preview data (no Tauri bridge)");
   var api = window.youtube || {};
+
+  /* ---------------- one-time migrations ---------------- */
+  // headerLogo defaulted to "Premium" in early builds and the
+  // stored value survives the new "Regular" default, so existing
+  // installs kept the Premium header. Migrate once; afterwards
+  // the user can pick Premium again and it sticks.
+  function migrateHeaderLogo(storage, settings) {
+    var KEY = "vertex.migrations.v1";
+    var done = {};
+    try { done = JSON.parse(storage.getItem(KEY) || "{}") || {}; } catch (e) {}
+    if (done.headerLogoRegular) return false;
+    var changed = false;
+    if (settings.get("headerLogo") === "Premium") {
+      settings.set("headerLogo", "Regular");
+      changed = true;
+    }
+    done.headerLogoRegular = true;
+    try { storage.setItem(KEY, JSON.stringify(done)); } catch (e) {}
+    return changed;
+  }
+  try { migrateHeaderLogo(localStorage, S); } catch (e) {}
+
+  /* ---------------- sign-in diagnostics ---------------- */
+  // Last sign-in attempt, persisted so the reason survives the
+  // overlay closing / app restart and can be read on the You
+  // page. Cookie VALUES are never stored — only which cookie
+  // names arrived (booleans), the stage reached and the error
+  // text the backend returned.
+  var DIAG_KEY = "vertex.signin-diag.v1";
+  function cookieFacts(cookie) {
+    var names = String(cookie || "").split(";").map(function (kv) {
+      return kv.trim().split("=")[0];
+    }).filter(Boolean);
+    return {
+      count: names.length,
+      loginInfo: names.indexOf("LOGIN_INFO") >= 0,
+      sapisid: names.indexOf("SAPISID") >= 0,
+      secure1p: names.indexOf("__Secure-1PAPISID") >= 0,
+      secure3p: names.indexOf("__Secure-3PAPISID") >= 0,
+      sid: names.indexOf("SID") >= 0 || names.indexOf("__Secure-1PSID") >= 0
+    };
+  }
+  function recordDiag(stage, message, facts) {
+    var diag = { at: Date.now(), stage: stage, message: String(message || "") };
+    if (facts) diag.cookies = facts;
+    try { localStorage.setItem(DIAG_KEY, JSON.stringify(diag)); } catch (e) {}
+    return diag;
+  }
+  function readDiag() {
+    try { return JSON.parse(localStorage.getItem(DIAG_KEY) || "null"); }
+    catch (e) { return null; }
+  }
+  function diagSummary(diag) {
+    if (!diag) return "";
+    var when = new Date(diag.at || 0);
+    var time = isNaN(when) ? "" : when.toLocaleString();
+    var bits = ["Last sign-in: " + diag.stage];
+    if (diag.message) bits.push(diag.message);
+    if (diag.cookies) {
+      bits.push("cookies received: " + diag.cookies.count +
+        " (LOGIN_INFO " + (diag.cookies.loginInfo ? "yes" : "no") +
+        ", SAPISID " + (diag.cookies.sapisid || diag.cookies.secure1p || diag.cookies.secure3p ? "yes" : "no") + ")");
+    }
+    if (time) bits.push(time);
+    return bits.join(" — ");
+  }
+  // A session file existing is not proof of sign-in: account()
+  // answers signedIn:true with empty fields when YouTube treats
+  // the cookie as signed out. Identity means a name/handle/
+  // email/photo/channel actually came back.
+  function hasIdentity(acc) {
+    return !!(acc && (acc.name || acc.handle || acc.email || acc.photo ||
+      acc.channelId || (Array.isArray(acc.channels) && acc.channels.length)));
+  }
+  // Pure helpers, exported for the node simulation tests
+  // (mobile/app.test.mjs); the shell itself uses them above.
+  // In-app update decision: only a backend-confirmed newer
+  // release with an APK URL opens the popup. Errors and
+  // up-to-date stay silent on the automatic launch check.
+  function updateDecision(res) {
+    if (!res || res.error) return "silent";
+    if (res.update_available && res.download_url) return "show";
+    return "current";
+  }
+  function updateFilename(res) {
+    var url = String((res && res.download_url) || "");
+    var name = url.split("/").pop() || "";
+    try { name = decodeURIComponent(name); } catch (e) {}
+    return /\.apk$/i.test(name) ? name
+      : "YouTube_" + ((res && res.latest) || "update") + "_arm64.apk";
+  }
+  VX.mobileLogic = {
+    isPreview: isPreview,
+    updateDecision: updateDecision,
+    updateFilename: updateFilename,
+    migrateHeaderLogo: migrateHeaderLogo,
+    cookieFacts: cookieFacts,
+    diagSummary: diagSummary,
+    hasIdentity: hasIdentity
+  };
 
   /* ---------------- helpers ---------------- */
   function $(s, r) { return (r || document).querySelector(s); }
@@ -142,6 +252,34 @@
     document.body.classList.toggle("no-nav-labels", !S.get("navLabels"));
     document.body.classList.toggle("use-app-theme", !!S.get("useAppThemeColor")); document.body.classList.toggle("settings-cream", !S.get("useAppThemeColor"));
     renderLogo();
+    applyStatusBar(light);
+  }
+  /* Status bar (RVX Navigation bar page): Hide status bar OFF,
+     Fix status bar covering the top bars ON, translucency
+     Default. Native pushes real insets via __vertexInsets;
+     CSS keeps every top bar below the status row. */
+  window.__vertexInsets = function (top, bottom) {
+    var r = document.documentElement.style;
+    if (isFinite(top)) r.setProperty("--safe-top", Math.max(0, top) + "px");
+    if (isFinite(bottom)) r.setProperty("--safe-bottom", Math.max(0, bottom) + "px");
+  };
+  function applyStatusBar(light) {
+    var fix = S.get("revanced_fix_status_bar_layout") !== false;
+    var hide = !!S.get("revanced_hide_status_bar");
+    var trans = String(S.get("revanced_status_bar_translucency") || "DEFAULT");
+    document.body.classList.toggle("no-status-fix", !fix);
+    document.body.classList.toggle("status-translucent", trans === "TRANSPARENT");
+    try {
+      var n = window.__vertexNative;
+      if (n && n.setStatusBar) {
+        n.setStatusBar(hide, !!light, trans,
+          getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
+      }
+      if (n && n.getInsets) {
+        var ins = n.getInsets();
+        if (ins) window.__vertexInsets(ins.top, ins.bottom);
+      }
+    } catch (e) { console.warn("[vertex-mobile] status bar hook failed", e); }
   }
   function brandingPayload() {
     return {
@@ -156,27 +294,56 @@
       themeMode: S.get("themeMode"), winterStyle: !!S.get("winterStyle")
     };
   }
+  // Exact native keys (Branding.kt): the preset id itself, no
+  // collapsing into buckets. Name keys match the 5 alias labels;
+  // Custom keeps the YouTube launcher label (alias labels are
+  // fixed in the manifest) while the custom text shows in-app.
   function brandingNameKey() {
-    var n = String(resolvedAppName() || "").toLowerCase();
-    return ["youtube", "vertex", "music", "tube", "play"].indexOf(n) >= 0 ? n : "youtube";
+    return { "YouTube": "youtube", "ReVanced Extended": "revanced-extended",
+      "RVX": "rvx", "YouTube RVX": "youtube-rvx", "Custom": "custom"
+    }[S.get("appName")] || "youtube";
   }
   function brandingIconKey() {
-    var i = String(S.get("launcherIcon") || "").toLowerCase();
-    if (i.indexOf("black") >= 0 || i.indexOf("dark") >= 0) return "dark";
-    if (i.indexOf("white") >= 0 || i.indexOf("light") >= 0) return "white";
-    if (i.indexOf("vertex") >= 0) return "vertex";
-    if (i.indexOf("music") >= 0) return "music";
-    return "classic";
+    return VX.iconPreset(S.get("launcherIcon")).id;
   }
   function applyBranding() { native("applyBranding", brandingPayload(), "vertex-branding"); }
+  // Real preset artwork extracted from the RVX APK
+  // (scripts/generate-branding.py -> mobile/assets/icons/<id>.png).
+  function iconImg(preset, size, cls) {
+    return '<img class="brand-icon ' + (cls || "") + '" src="mobile/assets/icons/' +
+      preset.id + '.png" alt="" width="' + size + '" height="' + size + '">';
+  }
+  function selectedIconImg(size, cls) {
+    return iconImg(VX.iconPreset(S.get("launcherIcon")), size, cls);
+  }
   function renderLogo() {
-    var preset = VX.iconPreset(S.get("launcherIcon"));
     var header = S.get("headerLogo");
     var html = header === "Premium"
-      ? VX.badge(preset.color, 24) + '<span class="word">Premium</span>'
-      : VX.badge(preset.color, 26) + '<span class="word">' + esc(resolvedAppName()) + "</span>";
+      ? VX.badge("#ff0000", 30) + '<span class="word">Premium</span>'
+      : header === "Custom branding"
+        ? selectedIconImg(30, "header-brand") +
+          '<span class="word">' + esc(resolvedAppName()) + "</span>"
+        : VX.badge("#ff0000", 30) + '<span class="word">' + esc(resolvedAppName()) + "</span>";
     document.querySelectorAll(".js-logo").forEach(function (el) { el.innerHTML = html; });
     document.title = resolvedAppName();
+  }
+  // In-app splash animation (splashStyle Color/Monochrome,
+  // splashAnimationSizePct). Skipped when the system splash is
+  // used instead: that one already shows the selected icon via
+  // the launcher alias theme. The splashless alias keeps the
+  // system splash transparent so this is the only splash.
+  function showSplash() {
+    var style = S.get("splashStyle");
+    if (style === "Disabled" || S.get("useAsSystemSplash")) return;
+    var preset = S.get("splashLogo") === "Original"
+      ? VX.iconPreset("youtube") : VX.iconPreset(S.get("launcherIcon"));
+    var size = Math.round(112 * (Number(S.get("splashAnimationSizePct")) || 100) / 100);
+    var el = document.createElement("div");
+    el.className = "app-splash" + (style === "Monochrome" ? " mono" : "");
+    el.innerHTML = iconImg(preset, size, "splash-icon");
+    document.body.appendChild(el);
+    setTimeout(function () { el.classList.add("out"); }, 750);
+    setTimeout(function () { el.remove(); }, 1150);
   }
 
   /* ---------------- navigation state ---------------- */
@@ -187,7 +354,8 @@
     heroList: [], heroIndex: 0, subsFilter: "Latest", subsExpanded: false,
     subsData: null, library: null, downloadsCount: null,
     watch: null, // {id, details, related, streams, segments}
-    playerMode: "none" // none|watch|mini
+    playerMode: "none", // none|watch|mini
+    appVersion: "", update: null, updatePath: "", updateBusy: false
   };
   var TABS = ["home", "shorts", "subs", "notifications", "you"];
 
@@ -208,6 +376,8 @@
   }
   function openOverlay(name) {
     state.overlay = name;
+    if (name) document.body.dataset.overlay = name;
+    else delete document.body.dataset.overlay;
     ["search", "settings", "vertex", "category", "downloads", "library"].forEach(function (n) {
       $("#overlay-" + n).classList.toggle("on", n === name);
     });
@@ -218,7 +388,9 @@
   /* ---------------- cards ---------------- */
   function cardHtml(v) {
     var live = v.isLive || /^live$/i.test(String(v.viewCountText || ""));
-    var dur = live ? "LIVE" : fmtDur(v.durationSecs);
+    // No duration known (Shorts in search shelves) -> no badge;
+    // a "0:00" badge reads as broken/mock data.
+    var dur = live ? "LIVE" : (Number(v.durationSecs) > 0 ? fmtDur(v.durationSecs) : "");
     var views = [fmtViews(v), v.publishedTime].filter(Boolean).join(" · ");
     return '<article class="card" data-video="' + esc(v.id) + '">' +
       '<div class="thumb"><img src="' + esc(thumbUrl(v, 640)) + '" alt="" loading="lazy">' +
@@ -331,8 +503,17 @@
         shortsHtml += '<div class="shelf-head cx-shorts-head"><span class="shorts-mark">' + icon("bolt", 20) +
           "</span>Shorts</div>" + '<div class="shorts-row">' + vids.map(shortCardHtml).join("") + "</div>";
       } else {
-        if (shelf.title) html += '<div class="shelf-head">' + esc(shelf.title) + "</div>";
-        html += vids.map(cardHtml).join("");
+        // Signed-out fallback shelves are search results and mix
+        // Shorts in as full-width cards (no duration/channel);
+        // pull them into the Shorts row like the real feed does.
+        var shorts = vids.filter(function (v) { return v.isShort; });
+        var longs = vids.filter(function (v) { return !v.isShort; });
+        if (shelf.title && longs.length) html += '<div class="shelf-head">' + esc(shelf.title) + "</div>";
+        html += longs.map(cardHtml).join("");
+        if (shorts.length && !S.get("hideShortsShelf")) {
+          shortsHtml += '<div class="shelf-head cx-shorts-head"><span class="shorts-mark">' + icon("bolt", 20) +
+            "</span>Shorts</div>" + '<div class="shorts-row">' + shorts.map(shortCardHtml).join("") + "</div>";
+        }
       }
     });
     // Flat video list shape (search/subs style payloads).
@@ -349,10 +530,32 @@
     (page.shelves || []).forEach(function (s) { n += (s.videos || []).length; });
     return n + (Array.isArray(page.videos) ? page.videos.length : 0);
   }
+  var homeGen = 0;
   function loadHome(force) {
+    var gen = ++homeGen;
     $("#home-feed").innerHTML = skeleton(3);
-    var p = preview ? VX.mock.home() : api.home(force ? { force: true } : undefined);
+    // Real API whenever the bridge exists; mock only in preview.
+    // A missing bridge inside the app rejects into the error
+    // state below instead of throwing synchronously and leaving
+    // the skeleton up forever.
+    var p;
+    if (preview) p = VX.mock.home();
+    else if (api.home) {
+      p = api.home({
+        force: !!force,
+        // SWR: a stale page paints first, the fresh one repaints
+        // here — without this a stale signed-out/empty page (or
+        // the pre-login feed) stayed on screen after refresh.
+        onRefresh: function (page) {
+          if (gen !== homeGen || state.chipIndex !== 0) return;
+          if (homeVideoCount(page) === 0) return;
+          renderChips(page.chips);
+          renderHomePage(page, false);
+        }
+      });
+    } else p = Promise.reject(new Error("Tauri backend unavailable"));
     return p.then(function (page) {
+      if (gen !== homeGen) return;
       // Signed-out home can come back empty (feed nudge only, or a
       // stale empty page from the SWR/disk cache). Never paint a
       // blank feed: force one fresh fetch, then say so + Retry.
@@ -366,6 +569,7 @@
         var r = $("#home-retry"); if (r) r.onclick = function () { loadHome(true); };
       }
     }).catch(function (e) {
+      if (gen !== homeGen) return;
       $("#home-feed").innerHTML = emptyHtml("Couldn't load home", String(e && e.message || e),
         '<button class="signin-btn" id="home-retry">Retry</button>');
       var r = $("#home-retry"); if (r) r.onclick = function () { loadHome(true); };
@@ -477,7 +681,10 @@
   }
   function renderYou(acc) {
     var lib = state.library;
-    var signedIn = !!(acc && acc.signedIn);
+    // Identity, not just a saved session: an invalid cookie used
+    // to paint a signed-in "Your channel" shell with no account.
+    var signedIn = hasIdentity(acc);
+    var sessionInvalid = !!(acc && acc.sessionInvalid);
     var stats = [
       [libCount(lib, "history"), "History", "history"],
       [libCount(lib, "watchLater"), "Watch later", "watchLater"],
@@ -495,8 +702,25 @@
         '<button class="cx-btn glass cx-signout" data-act="signout">Sign out</button></div>'
       : '<div class="cx-profile">' + avatarHtml({ channelName: "?" }, "cx-profile-ava") +
         '<div class="cx-profile-copy"><div class="name">You</div>' +
-        '<div class="handle">Sign in to like, subscribe and sync history</div></div>' +
+        '<div class="handle">' + (sessionInvalid
+          ? "A saved session exists but YouTube returned no account for it. Sign in again."
+          : "Sign in to like, subscribe and sync history") + "</div></div>" +
         '<button class="cx-btn primary cx-signout" data-act="signin">Sign in</button></div>';
+    // Sign-in diagnostics: last attempt + reason, tap to copy.
+    // Shown when signed out (where the failure matters) and
+    // after any failed attempt even if a session exists.
+    var diag = preview ? null : readDiag();
+    var diagHtml = diag && (!signedIn || /fail|cancel|error|no account/i.test(diag.stage + " " + diag.message))
+      ? '<div class="cx-group-label">SIGN-IN</div><div class="cx-card">' +
+        '<button class="cx-row" data-act="signin-diag"><span class="cx-row-ico">' + icon("comment", 20) + "</span>" +
+        '<span class="grow"><span class="t">Sign-in diagnostics</span>' +
+        '<span class="s">' + esc(diagSummary(diag)) + "</span></span>" +
+        '<span class="cx-chev">' + icon("chevron", 18) + "</span></button>" +
+        (sessionInvalid
+          ? youRow("back", "Sign out", "Clear the saved session that YouTube did not accept", null, 'data-act="signout"')
+          : "") +
+        "</div>"
+      : "";
     var accountCard = '<div class="cx-group-label">ACCOUNT</div><div class="cx-card">' +
       youRow("loop", "Switch account", "Sign in with another Google account", null, 'data-act="switch-account"') +
       (signedIn ? '<div class="cx-row cx-row-static">' +
@@ -517,7 +741,7 @@
         return '<button class="cx-stat" data-lib="' + st[2] + '"><span class="n">' + st[0] +
           '</span><span class="l">' + st[1] + "</span></button>";
       }).join("") + "</div>" +
-      accountCard +
+      accountCard + diagHtml +
       '<div class="cx-group-label">YOUR LIBRARY</div><div class="cx-card">' +
       youRow("history", "History", "Videos you watched", libCount(lib, "history"), 'data-lib="history"') +
       youRow("subs", "Watch later", "Saved for later", libCount(lib, "watchLater"), 'data-lib="watchLater"') +
@@ -536,12 +760,25 @@
     if (navAva && signedIn && acc.photo) navAva.innerHTML = '<img class="nav-avatar" src="' + esc(acc.photo) + '" alt="">';
     else if (navAva && signedIn) navAva.innerHTML = '<span class="avatar nav-avatar-letter">' +
       esc(String(acc.name || "Y").charAt(0).toUpperCase()) + "</span>";
+    else if (navAva) navAva.innerHTML = '<span class="nav-ic nav-ic-you"></span>';
   }
   function loadYou() {
     var accP = preview ? VX.mock.account()
-      : Promise.allSettled([api.account(), api.status()]).then(function (r) {
-          return r[0].status === "fulfilled" ? r[0].value
-            : { signedIn: r[1].status === "fulfilled" && r[1].value.signedIn };
+      : Promise.allSettled([
+          api.account ? api.account() : Promise.reject(new Error("Tauri backend unavailable")),
+          api.status ? api.status() : Promise.reject(new Error("Tauri backend unavailable"))
+        ]).then(function (r) {
+          var acc = r[0].status === "fulfilled" ? (r[0].value || {}) : {};
+          var sessionSaved = r[1].status === "fulfilled" && !!(r[1].value && r[1].value.signedIn);
+          // Normalize: signedIn means YouTube returned an
+          // identity. A saved-but-unaccepted session is flagged
+          // so the You page says so instead of faking a channel.
+          acc.signedIn = hasIdentity(acc);
+          acc.sessionInvalid = sessionSaved && !acc.signedIn;
+          if (acc.sessionInvalid && r[0].status === "rejected") {
+            acc.accountError = String(r[0].reason && r[0].reason.message || r[0].reason || "");
+          }
+          return acc;
         });
     var libP = preview ? VX.mock.library()
       : (api.library ? api.library().catch(function () { return null; }) : Promise.resolve(null));
@@ -605,16 +842,51 @@
       body.innerHTML = emptyHtml("Couldn't load playlist", String(e && e.message || e));
     });
   }
+  // Failure surface that stays until dismissed (a 2.4s toast is
+  // how login failures stayed invisible). Reuses the select
+  // dialog shell; data-dialog-cancel already closes it.
+  function showMessageDialog(title, body) {
+    var dlg = $("#dialog-body");
+    if (!dlg) { toast(title + ": " + body); return; }
+    dlg.classList.remove("icon-dialog");
+    dlg.innerHTML = "<h3>" + esc(title) + "</h3>" +
+      '<div class="diag-body">' + esc(body) + "</div>" +
+      '<button class="cancel" data-dialog-cancel>OK</button>';
+    $("#dialog-wrap").classList.add("on");
+  }
+  function signInFailed(message, facts) {
+    recordDiag("failed", message, facts);
+    showMessageDialog("Sign-in failed", message +
+      "\n\nDetails are saved under You > Sign-in diagnostics.");
+    loadYou();
+  }
   function signIn() {
     if (!preview && window.__vertexNative && window.__vertexNative.signIn) {
-      toast("Opening sign-in…"); window.__vertexNative.signIn(); return;
+      // Wrapper returns false when the Kotlin bridge is absent;
+      // never leave the user staring at "Opening sign-in…".
+      if (window.__vertexNative.signIn() === false) {
+        signInFailed("Sign-in is not available in this build (native bridge missing).");
+        return;
+      }
+      recordDiag("opened", "Google sign-in page opened; waiting for it to finish.");
+      toast("Opening sign-in…"); return;
     }
-    if (preview || !api.loginStart) { toast("Sign-in needs the app bridge"); return; }
+    if (preview || !api.loginStart) {
+      signInFailed("Sign-in needs the app bridge (Tauri backend unavailable).");
+      return;
+    }
+    recordDiag("opened", "Sign-in started.");
     toast("Opening sign-in…");
     api.loginStart().then(function (st) {
-      toast(st && st.signedIn ? "Signed in" : "Sign-in cancelled");
-      subsLoaded = false; loadYou(); loadHome();
-    }).catch(function (e) { toast("Sign-in failed: " + (e && e.message || e)); });
+      if (st && st.signedIn) {
+        recordDiag("signed in", "Session saved.");
+        toast("Signed in");
+      } else {
+        recordDiag("cancelled", "Sign-in window closed without a session.");
+        toast("Sign-in cancelled");
+      }
+      subsLoaded = false; state.library = null; loadYou(); loadHome(true);
+    }).catch(function (e) { signInFailed(String(e && e.message || e)); });
   }
 
   /* ---------------- player (single surface) ---------------- */
@@ -1392,6 +1664,7 @@
           }).join("");
     } else if (kind === "select") {
       var dlg = $("#dialog-body");
+      dlg.classList.remove("icon-dialog");
       dlg.innerHTML = "<h3>" + esc(arg.item.label) + "</h3>" + arg.item.options.map(function (o) {
         var on = S.get(arg.item.key) === o;
         return '<button class="opt" data-select-val="' + esc(o) + '"><span>' + esc(o) + "</span>" +
@@ -1404,6 +1677,144 @@
     $("#sheet-wrap").classList.add("on");
   }
   function closeSheet() { $("#sheet-wrap").classList.remove("on"); }
+  // App icon picker: grid of the real preset icons + names,
+  // selected one checked (RVX style).
+  function openIconPicker() {
+    var cur = VX.iconPreset(S.get("launcherIcon")).id;
+    var dlg = $("#dialog-body");
+    dlg.classList.add("icon-dialog");
+    dlg.innerHTML = "<h3>App icon</h3>" + '<div class="icon-grid">' +
+      VX.iconPresets.map(function (p) {
+        var on = p.id === cur;
+        return '<button class="icon-cell' + (on ? " on" : "") +
+          '" data-icon-preset="' + p.id + '" aria-pressed="' + on + '">' +
+          iconImg(p, 44) + '<span class="icon-name">' + esc(p.label) + "</span>" +
+          (on ? '<span class="icon-check">' + icon("check", 14) + "</span>" : "") +
+          "</button>";
+      }).join("") + "</div>" +
+      '<button class="cancel" data-dialog-cancel>Cancel</button>';
+    $("#dialog-wrap").classList.add("on");
+  }
+
+  /* ---------------- in-app update ---------------- */
+  // Fresh check on every launch (2.5s in, behind any dialog
+  // already open) + manual Settings > About. Update now
+  // downloads the APK in-app (progress in the dialog), then
+  // the Kotlin bridge opens the system installer; the
+  // unknown-apps permission screen comes first when needed
+  // and Install again reuses the downloaded file.
+  var updateAutoChecked = false;
+  function fmtMB(bytes) {
+    var n = Number(bytes) || 0;
+    return n ? (n / 1048576).toFixed(1) + " MB" : "";
+  }
+  function showUpdateDialog(res, note) {
+    state.update = res;
+    var dlg = $("#dialog-body");
+    if (!dlg) return;
+    dlg.classList.remove("icon-dialog");
+    var size = fmtMB(res.download_size);
+    dlg.innerHTML = "<h3>Update available</h3>" +
+      '<div class="diag-body">YouTube ' + esc(res.latest || "") +
+      " is available (you have " + esc(res.current || state.appVersion || "") + ")." +
+      (size ? "\nDownload size: " + size : "") +
+      (res.notes ? "\n\n" + esc(res.notes) : "") +
+      (note ? "\n\n" + esc(note) : "") + "</div>" +
+      '<div class="update-progress" id="update-progress" hidden>' +
+      '<div class="update-bar"><i id="update-bar-fill"></i></div>' +
+      '<div class="update-pct" id="update-pct">0%</div></div>' +
+      '<div class="update-actions">' +
+      '<button class="cancel" data-dialog-cancel>Later</button>' +
+      '<button class="cancel update-now" data-update-now>' +
+      (state.updatePath ? "Install again" : "Update now") + "</button></div>";
+    $("#dialog-wrap").classList.add("on");
+  }
+  function queueUpdateDialog(res, tries) {
+    var busy = $("#dialog-wrap").classList.contains("on") ||
+      $("#sheet-wrap").classList.contains("on");
+    if (busy && (tries || 0) < 30) {
+      setTimeout(function () { queueUpdateDialog(res, (tries || 0) + 1); }, 1000);
+      return;
+    }
+    if (!busy) showUpdateDialog(res);
+  }
+  function checkForUpdate(manual) {
+    if (preview || !api.checkUpdate) {
+      if (manual) showMessageDialog("Check for updates",
+        "Update check needs the app bridge (Tauri backend unavailable).");
+      return Promise.resolve(null);
+    }
+    if (manual) toast("Checking for updates\u2026");
+    return api.checkUpdate().then(function (res) {
+      var decision = updateDecision(res);
+      if (decision === "show") {
+        if (state.updatePath && state.update &&
+            state.update.latest !== res.latest) state.updatePath = "";
+        if (manual) showUpdateDialog(res); else queueUpdateDialog(res, 0);
+      } else if (manual) {
+        if (res && res.error) showMessageDialog("Check for updates", res.error);
+        else showMessageDialog("You're up to date",
+          "YouTube " + ((res && res.current) || state.appVersion || "") +
+          " is the latest version.");
+      }
+      return res;
+    }).catch(function (e) {
+      if (manual) showMessageDialog("Check for updates",
+        "The update check failed. " + String(e && e.message || e || ""));
+      return null;
+    });
+  }
+  function installDownloadedUpdate() {
+    var n = window.__vertexNative;
+    var result = n && n.installApk ? n.installApk(state.updatePath) : "missing";
+    if (result === "ok") {
+      $("#dialog-wrap").classList.remove("on");
+      toast("Opening installer\u2026");
+    } else if (result === "permission") {
+      showUpdateDialog(state.update,
+        "Allow installs from YouTube on the screen that just opened, " +
+        "then come back and tap Install again. The update is already downloaded.");
+    } else {
+      showUpdateDialog(state.update,
+        "The downloaded update could not be opened (" + result +
+        "). Tap Update now to download it again.");
+      state.updatePath = "";
+    }
+  }
+  function startUpdateDownload() {
+    var res = state.update;
+    if (!res || state.updateBusy) return;
+    if (state.updatePath) { installDownloadedUpdate(); return; }
+    if (!api.downloadUpdate) {
+      showMessageDialog("Update", "Update download needs the app bridge.");
+      return;
+    }
+    state.updateBusy = true;
+    var wrap = $("#update-progress"), fill = $("#update-bar-fill"),
+      pct = $("#update-pct"), btn = document.querySelector("[data-update-now]");
+    if (wrap) wrap.hidden = false;
+    if (btn) { btn.disabled = true; btn.textContent = "Downloading\u2026"; }
+    var off = api.onUpdateProgress ? api.onUpdateProgress(function (p) {
+      var total = Number(p && p.total) || Number(res.download_size) || 0;
+      var done = Number(p && p.downloaded) || 0;
+      var percent = total ? Math.min(100, Math.round(done * 100 / total)) : 0;
+      if (fill) fill.style.width = percent + "%";
+      if (pct) pct.textContent = percent + "%" +
+        (total ? " \u00b7 " + fmtMB(done) + " / " + fmtMB(total) : "");
+    }) : function () {};
+    api.downloadUpdate(res.download_url, updateFilename(res),
+      res.download_size || null, res.download_digest || null)
+      .then(function (path) {
+        state.updatePath = String(path || "");
+        state.updateBusy = false; off();
+        installDownloadedUpdate();
+      }).catch(function (e) {
+        state.updateBusy = false; off();
+        showUpdateDialog(res, "Download failed: " +
+          String(e && e.message || e || "unknown error") +
+          " Tap Update now to try again; it resumes where it stopped.");
+      });
+  }
 
   /* ---------------- settings rendering ---------------- */
   function snowHtml() {
@@ -1425,7 +1836,7 @@
     $("#settings-body").innerHTML =
       '<button class="vertex-entry" data-act="vertex">' +
       (S.get("useIconInVertexSettings")
-        ? VX.badge(VX.iconPreset(S.get("launcherIcon")).color, 34) : icon("bolt", 24)) +
+        ? selectedIconImg(34) : icon("bolt", 24)) +
       '<span class="grow" style="flex:1"><span class="t" style="font-size:15px;font-weight:400">' +
       esc(resolvedSettingsName()) + "</span></span></button>" +
       '<div class="set-head" style="color:var(--text);font-size:15px;font-weight:600;padding-top:14px">Account</div>' +
@@ -1444,8 +1855,10 @@
       ryd: "ryd", ryu: "return_youtube_username", sponsorblock: "sb", watch: "misc", misc: "misc" };
     $("#vertex-body").innerHTML =
       '<div class="settings-hero">' + snowHtml() +
-      '<img class="hero-logo" src="mobile/assets/rvx-hero-logo.png" alt="" width="54" height="54">' +
-      '<div class="name">' + esc(resolvedSettingsName()) + '</div><div class="ver">Version 0.1.0 \u00b7 GPL-3.0</div>' +
+      (S.get("useIconInVertexSettings")
+        ? selectedIconImg(54, "hero-logo")
+        : '<img class="hero-logo" src="mobile/assets/rvx-hero-logo.png" alt="" width="54" height="54">') +
+       '<div class="name">' + esc(resolvedSettingsName()) + '</div><div class="ver">Version ' + esc(state.appVersion || "") + ' \u00b7 GPL-3.0</div>' +
       '<div class="hero-social">' + VX.rvxIcon("github", 23) + VX.rvxIcon("telegram", 23) + VX.rvxIcon("reddit", 23) + "</div>" +
       '<div class="hero-pills"><span class="pill">' + VX.rvxIcon("wiki", 19) + "Wiki</span>" +
       '<span class="pill">' + VX.rvxIcon("translations", 19) + "Translations</span>" +
@@ -1464,11 +1877,12 @@
     var size = Number(S.get("splashAnimationSizePct")) || 100;
     var badgeW = Math.round(64 * size / 100);
     return '<div class="branding-preview"><div class="row">' +
-      '<div class="launcher-mock"><div class="app-icon">' + VX.badge(preset.color, 44) + "</div>" +
+      '<div class="launcher-mock"><div class="app-icon">' + iconImg(preset, 52) + "</div>" +
       '<div class="n">' + esc(resolvedAppName()) + "</div></div>" +
-      '<div class="splash-mock' + (S.get("splashStyle") === "Color" || S.get("splashStyle") === "Monochrome" ? "" : " no-anim") + '">' +
+      '<div class="splash-mock' + (S.get("splashStyle") === "Color" || S.get("splashStyle") === "Monochrome" ? "" : " no-anim") +
+      (S.get("splashStyle") === "Monochrome" ? " mono" : "") + '">' +
       (S.get("splashStyle") === "Disabled" ? '<span class="card-sub">No splash</span>'
-        : '<span class="splash-badge">' + VX.badge(preset.color, badgeW) + "</span>") + "</div></div>" +
+        : '<span class="splash-badge">' + iconImg(preset, badgeW) + "</span>") + "</div></div>" +
       '<div class="splash-cap">Launcher icon + name · splash preview at ' + size + "%" +
       (S.get("useAsSystemSplash") ? " · used as system splash" : "") +
       (S.get("disableSystemSplash") ? " · system splash disabled" : "") + "</div></div>";
@@ -1481,7 +1895,9 @@
     var v = S.get(item.key);
     var sub = item.type === "select" || item.type === "iconpicker"
       ? (item.type === "iconpicker" ? VX.iconPreset(v).label : v) : item.desc;
-    var head = '<span class="set-icon">' + icon(item.icon || ({useAppThemeColor:"sun",settingsAccentColor:"palette",winterStyle:"sun",appName:"comment",vertexSettingsName:"gear",launcherIcon:"sliders",headerLogo:"play",splashLogo:"play",splashAnimationSizePct:"aspect",useAsSystemSplash:"aspect",splashStyle:"palette",disableSystemSplash:"eyeOff",darkTheme:"sun",lightTheme:"sun",notificationDotColor:"bell",changeForegroundColor:"palette",customDpi:"aspect"}[item.key] || "sliders"), 20) + '</span><span class="grow"><span class="t">' + esc(item.label) + "</span>" +
+    var head = '<span class="set-icon">' + (item.type === "iconpicker"
+      ? iconImg(VX.iconPreset(v), 28)
+      : icon(item.icon || ({useAppThemeColor:"sun",settingsAccentColor:"palette",winterStyle:"sun",appName:"comment",vertexSettingsName:"gear",headerLogo:"play",splashLogo:"play",splashAnimationSizePct:"aspect",useAsSystemSplash:"aspect",splashStyle:"palette",disableSystemSplash:"eyeOff",darkTheme:"sun",lightTheme:"sun",notificationDotColor:"bell",changeForegroundColor:"palette",customDpi:"aspect"}[item.key] || "sliders"), 20)) + '</span><span class="grow"><span class="t">' + esc(item.label) + "</span>" +
       (sub ? '<div class="s">' + esc(sub) + "</div>" : "") + "</span>";
     if (item.type === "toggle") {
       return '<div class="set-card"><button class="set-row" data-toggle="' + item.key + '" role="switch" aria-checked="' + !!v + '">' +
@@ -1519,7 +1935,7 @@
     state.category = catId;
     $("#category-title").textContent = cat.title;
     $("#category-body").innerHTML =
-      "" +
+      (catId === "theme" ? brandingPreviewHtml() : "") +
       cat.items.map(function (i) { return settingRowHtml(i, catId); }).join("");
     openOverlay("category");
   }
@@ -1553,7 +1969,7 @@
     }
     if (state.category === "theme" && state.overlay === "category") {
       var prev = $(".branding-preview");
-      
+      if (prev) prev.outerHTML = brandingPreviewHtml();
     }
     if (key === "hideShortsButton" || key === "hideCreateButton") paintNavVisibility();
     if (key === "aspectMode") setAspect(S.get("aspectMode"), false);
@@ -1816,12 +2232,55 @@
     else if (a === "next") { var nx = state.watch && state.watch.related && state.watch.related[0]; if (nx) openWatch(nx.id); }
     else if (a === "previous") { videoEl.currentTime = 0; }
   };
+  // Kotlin -> JS: merged cookie after Google sign-in. Every
+  // outcome is recorded (names only, never values) and failures
+  // get a dialog, so the exact stage that broke is visible.
   window.__vertexSignInCookie = function (cookie) {
-    if (!cookie || !api.loginCookie) { toast("Sign-in cancelled"); return; }
+    if (!cookie) {
+      recordDiag("cancelled", "Sign-in page closed before YouTube cookies were handed over.");
+      toast("Sign-in cancelled");
+      loadYou();
+      return;
+    }
+    var facts = cookieFacts(cookie);
+    if (!api.loginCookie) {
+      signInFailed("App bridge unavailable (yt_login_cookie missing).", facts);
+      return;
+    }
+    recordDiag("cookie received", "Handing the session to the backend for verification.", facts);
+    toast("Finishing sign-in…");
     api.loginCookie(cookie).then(function (st) {
-      toast(st && st.signedIn ? "Signed in" : "Sign-in cancelled");
-      subsLoaded = false; loadYou(); loadHome();
-    }).catch(function (e) { toast("Sign-in failed: " + (e && e.message || e)); });
+      if (!(st && st.signedIn)) {
+        signInFailed("Backend did not save a session.", facts);
+        return;
+      }
+      // Saved is not signed in: confirm YouTube returns an
+      // identity for this session before claiming success.
+      var verify = api.account ? api.account({ force: true }) : Promise.resolve(null);
+      return verify.then(function (acc) {
+        if (hasIdentity(acc)) {
+          recordDiag("signed in", "Signed in as " + (acc.name || acc.handle || acc.email || "your account") + ".", facts);
+          toast("Signed in");
+        } else {
+          recordDiag("failed", "Session saved but YouTube returned no account for it. Sign in again; if it repeats, send the diagnostics.", facts);
+          showMessageDialog("Sign-in did not complete",
+            "Google sign-in finished and the session was saved, but YouTube returned no account for it. " +
+            "Try sign-in again. Details: You > Sign-in diagnostics.");
+        }
+        subsLoaded = false; state.library = null; loadYou(); loadHome(true);
+      }).catch(function (e) {
+        recordDiag("failed", "Session saved but the account check failed: " + String(e && e.message || e), facts);
+        showMessageDialog("Sign-in check failed",
+          "The session was saved, but checking the account failed: " + String(e && e.message || e) +
+          "\n\nDetails: You > Sign-in diagnostics.");
+        subsLoaded = false; state.library = null; loadYou(); loadHome(true);
+      });
+    }).catch(function (e) { signInFailed(String(e && e.message || e), facts); });
+  };
+  // Kotlin -> JS: sign-in overlay gave up (timeout / stuck page /
+  // delivery failure) with a human-readable reason.
+  window.__vertexSignInError = function (reason) {
+    signInFailed(String(reason || "Sign-in did not finish."));
   };
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") handleBack();
@@ -1869,25 +2328,15 @@
       if (selVal) {
         var key = $("#dialog-body").dataset.selectKey;
         var val = selVal.dataset.selectVal;
-        if ($("#dialog-body").dataset.iconLabels) {
-          var found = VX.iconPresets.find(function (p) { return p.label === val; });
-          if (found) val = found.id;
-          delete $("#dialog-body").dataset.iconLabels;
-        }
         S.set(key, val); $("#dialog-wrap").classList.remove("on"); closeSheet(); onSettingChanged(key);
         if (state.overlay === "category" && state.category) renderCategory(state.category);
         if (state.overlay === "vertex") renderSettingSearch($("#vertex-search").value);
         return;
       }
+      if (e.target.closest("[data-update-now]")) { startUpdateDownload(); return; }
       if (e.target.closest("[data-dialog-cancel]") || e.target.id === "dialog-wrap") { $("#dialog-wrap").classList.remove("on"); return; }
       var iconPick = e.target.closest("[data-iconpicker]");
-      if (iconPick) {
-        openSheet("select", { item: { key: "launcherIcon", label: "App icon",
-          options: VX.iconPresets.map(function (p) { return p.label; }) } });
-        // dialog values are labels; map back on pick below via selectKey flag
-        $("#dialog-body").dataset.iconLabels = "1";
-        return;
-      }
+      if (iconPick) { openIconPicker(); return; }
       var capPick = e.target.closest("[data-caption-pick]");
       if (capPick) {
         selectCaptions(parseInt(capPick.dataset.captionPick, 10));
@@ -1944,11 +2393,10 @@
       var preset = e.target.closest("[data-icon-preset]");
       if (preset) {
         S.set("launcherIcon", preset.dataset.iconPreset);
-        document.querySelectorAll("[data-icon-preset]").forEach(function (b) {
-          b.classList.toggle("on", b === preset);
-        });
+        $("#dialog-wrap").classList.remove("on");
         onSettingChanged("launcherIcon");
-        if (preset.dataset.iconPreset === "custom") toast("Custom icon picker opens in the native shell");
+        if (state.overlay === "category" && state.category) renderCategory(state.category);
+        if (state.overlay === "vertex") renderSettingSearch($("#vertex-search").value);
         return;
       }
       var heroDot = e.target.closest("[data-hero-dot]");
@@ -1992,6 +2440,11 @@
         }
         if (a === "hero-watch" && act.dataset.videoId) openWatch(act.dataset.videoId);
         if (a === "switch-account") signIn();
+        if (a === "signin-diag") {
+          var summary = diagSummary(readDiag()) || "No sign-in attempt recorded yet.";
+          showMessageDialog("Sign-in diagnostics", summary);
+          if (navigator.clipboard) navigator.clipboard.writeText(summary).then(function () { toast("Diagnostics copied"); });
+        }
         if (a === "signout") {
           if (preview || !api.logout) toast("Sign-out needs the app bridge");
           else api.logout().then(function () {
@@ -2001,7 +2454,7 @@
         if (a === "vertex") { renderVertexHome(); openOverlay("vertex"); }
         if (a === "downloads") loadDownloads();
         if (a === "history") openLibrary("history");
-        if (a === "about") toast(resolvedAppName() + " Android · Phase 1");
+        if (a === "about") checkForUpdate(true);
         if (a === "settings") { renderSettingsHome(); openOverlay("settings"); }
         if (a === "search") { openOverlay("search"); setTimeout(function () { $("#search-input").focus(); }, 60); }
         if (a === "cast") toast("Cast needs the native shell");
@@ -2067,6 +2520,8 @@
   /* ---------------- init ---------------- */
   function init() {
     applyTheme();
+    setTimeout(applyTheme, 300);
+    showSplash();
     applyBranding();
     paintNavVisibility();
     wirePlayer();
@@ -2076,12 +2531,19 @@
       S.set("useAppThemeColor", !S.get("useAppThemeColor")); onSettingChanged("useAppThemeColor");
       if (state.overlay === "category" && state.category) renderCategory(state.category);
     };
-    if (preview) {
-      var note = $("#preview-note");
-      if (note) note.style.display = "none";
-    }
+    // Label mock data in browser preview; never in the app.
+    var note = $("#preview-note");
+    if (note) note.style.display = preview ? "" : "none";
     loadHome();
     loadYou();
+    if (!preview && api.appVersion) {
+      api.appVersion().then(function (v) { state.appVersion = String(v || ""); })
+        .catch(function () {});
+    }
+    if (!updateAutoChecked) {
+      updateAutoChecked = true;
+      setTimeout(function () { checkForUpdate(false); }, 2500);
+    }
     // Screenshot / deep-link entry: ?tab=watch|you|subs|shorts|settings|vertex|theme
     var tab = params.get("tab");
     if (tab === "watch") openWatch(params.get("v") || "preview0");

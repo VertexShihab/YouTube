@@ -83,6 +83,17 @@ jobs:
               features removed (Gemini, voice-over translation,
               custom filters, glass menus and similar), 54
               categories down to 37. Theme settings stay full.
+            - Android: in-app updates. The app checks GitHub on
+              launch, shows What's new, downloads the APK with
+              progress and opens the system installer. Manual
+              check: Settings, About.
+            - Android: icon picker shows every icon; changing
+              icon/name updates the launcher icon and splash.
+            - Android: sign-in cookie handover fixed (Google
+              login now completes in the app), real signed-out
+              feed, Premium header removed, status bar no
+              longer covers the top bars, RVX bottom-nav icons
+              and Roboto font.
             - Android-only release: Windows was not rebuilt
               because nothing changed on desktop.
 
@@ -191,6 +202,17 @@ jobs:
               features removed (Gemini, voice-over translation,
               custom filters, glass menus and similar), 54
               categories down to 37. Theme settings stay full.
+            - Android: in-app updates. The app checks GitHub on
+              launch, shows What's new, downloads the APK with
+              progress and opens the system installer. Manual
+              check: Settings, About.
+            - Android: icon picker shows every icon; changing
+              icon/name updates the launcher icon and splash.
+            - Android: sign-in cookie handover fixed (Google
+              login now completes in the app), real signed-out
+              feed, Premium header removed, status bar no
+              longer covers the top bars, RVX bottom-nav icons
+              and Roboto font.
             - Android-only release: Windows was not rebuilt
               because nothing changed on desktop.
 
@@ -202,8 +224,10 @@ jobs:
 
             ## Honest notes
             - Android sign-in, background playback,
-              picture-in-picture, icon/name/splash changes and
-              real feed/playback still need testing on a real
-              phone; this build is not proven there yet.
+              picture-in-picture, icon/name/splash changes,
+              in-app update install and real feed/playback
+              still need testing on a real phone; this build
+              is not proven there yet. The first in-app update
+              may ask to allow installs from YouTube.
           files: |
             YouTube_1.3.22_arm64.apk
