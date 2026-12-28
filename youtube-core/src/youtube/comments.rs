@@ -186,6 +186,33 @@ fn thread_items(resp: &Value) -> Vec<Value> {
     items
 }
 
+
+fn carousel_titles(resp: &Value) -> Vec<String> {
+    fn walk(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(map) => {
+                for (k, val) in map {
+                    if k.to_lowercase().contains("carousel") {
+                        let title = crate::youtube::parse::runs_text(&val["title"]);
+                        if !title.is_empty() && !out.contains(&title) { out.push(title); }
+                        if let Some(items) = val.get("items").and_then(Value::as_array) {
+                            for item in items {
+                                let t = crate::youtube::parse::runs_text(&item["title"]);
+                                let t = if t.is_empty() { crate::youtube::parse::first_string(item, "title").unwrap_or_default() } else { t };
+                                if !t.is_empty() && !out.contains(&t) { out.push(t); }
+                            }
+                        }
+                    }
+                    walk(val, out);
+                }
+            }
+            Value::Array(list) => list.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new(); walk(resp, &mut out); out
+}
+
 /// Parses a comments response (initial or continuation).
 pub fn parse_comments(resp: &Value) -> CommentsPage {
     let payloads = payloads_by_id(resp);
@@ -197,6 +224,7 @@ pub fn parse_comments(resp: &Value) -> CommentsPage {
     };
     let items = thread_items(resp);
     let mut page = CommentsPage::default();
+    page.carousel = carousel_titles(resp);
     for item in &items {
         if let Some(h) = item.get("commentsHeaderRenderer") {
             let count = crate::youtube::parse::runs_text(&h["countText"]);

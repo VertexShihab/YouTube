@@ -139,11 +139,30 @@ pub fn parse_channels(resp: &Value, current_page_id: Option<&str>) -> Vec<Accoun
     out
 }
 
-/// The largest/last `accountPhoto` thumbnail URL of a header or account item.
+/// The largest `accountPhoto` thumbnail URL of a header or account
+/// item, whichever shape it carries: classic `thumbnails`, a view
+/// model (`avatarViewModel` / `decoratedAvatarViewModel` image
+/// sources nested under `accountPhoto`), or the same avatar under
+/// `avatar` / `channelPhoto` / `profilePhoto`. Reading only the
+/// classic shape left the You page and top bar on a letter disc
+/// when the menu moved the photo into a view model.
 fn photo_of(node: &Value) -> Option<String> {
-    let mut thumbs = parse::thumbnails(&node["accountPhoto"]);
-    if thumbs.is_empty() {
-        thumbs = parse::avatar_node_thumbnails(&node["accountPhoto"]);
+    let mut thumbs = Vec::new();
+    for key in ["accountPhoto", "avatar", "channelPhoto", "profilePhoto"] {
+        let child = &node[key];
+        if child.is_null() {
+            continue;
+        }
+        thumbs = parse::thumbnails(child);
+        if thumbs.is_empty() {
+            thumbs = parse::avatar_node_thumbnails(child);
+        }
+        if thumbs.is_empty() {
+            thumbs = parse::deep_channel_thumbnails(child, 0);
+        }
+        if !thumbs.is_empty() {
+            break;
+        }
     }
     // Largest by width, not merely last: order is not guaranteed.
     thumbs
@@ -254,6 +273,34 @@ mod tests {
         let info = parse_account_header(&json!({"actions": []}));
         assert!(info.signed_in);
         assert_eq!(info.name, None);
+    }
+
+    #[test]
+    fn menu_header_photo_view_model_shape() {
+        // Newer menu shape: the photo is a decorated avatar view
+        // model under accountPhoto, not classic thumbnails.
+        let mut resp = menu_fixture();
+        macro_rules! header {
+            () => {
+                &mut resp["actions"][0]["getMultiPageMenuAction"]["menu"]["multiPageMenuRenderer"]
+                    ["header"]["activeAccountHeaderRenderer"]
+            };
+        }
+        header!()["accountPhoto"] = json!({"decoratedAvatarViewModel": {"avatar": {"avatarViewModel": {
+            "image": {"sources": [
+                {"url": "https://yt3/ada-68.jpg", "width": 68, "height": 68},
+                {"url": "https://yt3/ada-176.jpg", "width": 176, "height": 176}
+            ]}
+        }}}});
+        let info = parse_account_header(&resp);
+        assert_eq!(info.photo.as_deref(), Some("https://yt3/ada-176.jpg"));
+        // Bare avatarViewModel under `avatar` too.
+        header!().as_object_mut().unwrap().remove("accountPhoto");
+        header!()["avatar"] = json!({"avatarViewModel": {"image": {"sources": [
+            {"url": "https://yt3/ada-88.jpg", "width": 88, "height": 88}
+        ]}}});
+        let info = parse_account_header(&resp);
+        assert_eq!(info.photo.as_deref(), Some("https://yt3/ada-88.jpg"));
     }
 
     #[test]

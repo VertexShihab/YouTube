@@ -12,7 +12,7 @@ use crate::youtube::models::SponsorSegment;
 const API: &str = "https://sponsor.ajay.app/api/skipSegments";
 
 /// Categories fetched by default (the YouTube SponsorBlock category names).
-pub const CATEGORIES: &str = r#"["sponsor","selfpromo","interaction","intro","outro","preview","music_offtopic","filler"]"#;
+pub const CATEGORIES: &str = r#"["sponsor","selfpromo","interaction","highlight","intro","outro","preview","hook","music_offtopic","filler"]"#;
 
 #[derive(serde::Deserialize)]
 struct Video {
@@ -28,6 +28,8 @@ struct Raw {
     action: String,
     #[serde(default)]
     category: String,
+    #[serde(rename = "UUID", default)]
+    uuid: String,
     /// Length of the video the segment was marked on; 0 when unknown.
     #[serde(rename = "videoDuration", default)]
     duration: f64,
@@ -47,8 +49,13 @@ pub fn parse_segments(body: &serde_json::Value, video_id: &str) -> Vec<SponsorSe
         .into_iter()
         .filter(|v| v.video_id == video_id)
         .flat_map(|v| v.segments)
-        .filter(|s| s.action == "skip" && s.segment[1] > s.segment[0] + 0.5)
-        .map(|s| SponsorSegment { start: s.segment[0], end: s.segment[1], category: s.category, video_duration: s.duration })
+        // Highlight segments are actionType "poi" points
+        // ([t, t]); skip segments need real length.
+        .filter(|s| {
+            (s.action == "skip" && s.segment[1] > s.segment[0] + 0.5)
+                || (s.action == "poi" && s.category == "highlight")
+        })
+        .map(|s| SponsorSegment { start: s.segment[0], end: s.segment[1], category: s.category, video_duration: s.duration, uuid: s.uuid })
         .collect();
     out.sort_by(|a, b| a.start.total_cmp(&b.start));
     out
@@ -62,7 +69,7 @@ pub fn segment_fits(seg: &SponsorSegment, duration_secs: f64) -> bool {
 /// Fetches the SponsorBlock segments of `video_id`. A 404 (no segments) is an
 /// empty list, not an error.
 pub async fn segments(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Vec<SponsorSegment>> {
-    let url = url::Url::parse_with_params(&hash_url(video_id), [("categories", CATEGORIES), ("actionType", "skip")])?;
+    let url = url::Url::parse_with_params(&hash_url(video_id), [("categories", CATEGORIES)])?;
     let resp = http.get(url).send().await?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(Vec::new());
@@ -107,7 +114,7 @@ mod tests {
 
     #[test]
     fn segment_fits_checks_duration() {
-        let seg = SponsorSegment { start: 0.0, end: 5.0, category: "intro".into(), video_duration: 213.0 };
+        let seg = SponsorSegment { start: 0.0, end: 5.0, category: "intro".into(), video_duration: 213.0, uuid: String::new() };
         assert!(segment_fits(&seg, 213.0));
         assert!(segment_fits(&seg, 215.0));
         assert!(!segment_fits(&seg, 300.0));

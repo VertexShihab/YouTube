@@ -2524,6 +2524,8 @@ fn main() {
             yt_commands::yt_login_cancel,
             yt_commands::yt_logout,
             yt_commands::yt_set_incognito,
+            yt_commands::yt_set_locale,
+            yt_commands::yt_set_viewer_discretion,
             yt_commands::yt_stream_proxy,
             yt_commands::yt_proxy_base,
             yt_commands::yt_sponsorblock,
@@ -2555,7 +2557,8 @@ fn main() {
             yt_commands::yt_subscription_notification,
             yt_commands::yt_shorts_feed,
             yt_commands::yt_shorts_item,
-            yt_commands::yt_dearrow
+            yt_commands::yt_dearrow,
+            yt_commands::yt_return_dislike
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

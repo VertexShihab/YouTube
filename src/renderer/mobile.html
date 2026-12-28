@@ -21,11 +21,10 @@
       </button>
       <button class="top-avatar" data-goto="you" aria-label="Your channel"><span class="avatar top-avatar-img">?</span></button>
     </header>
-    <div id="home-hero"></div>
     <nav class="chips cx-chips" id="home-chips" aria-label="Feed filters"></nav>
     <div class="preview-note" id="preview-note" style="display:none">Preview data — open in the app for the real feed.</div>
-    <div id="home-continue"></div>
     <div id="home-feed"></div>
+    <div id="home-continue"></div>
     <div id="home-sentinel" class="spinner-row" style="display:none"><div class="spin"></div></div>
   </main>
 
@@ -92,12 +91,14 @@
         <button class="p-btn" id="p-back" aria-label="Minimize">
           <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg>
         </button>
-        <span style="flex:1"></span>
+        <span class="p-title" id="p-title"></span><span style="flex:1"></span>
         <button class="p-btn" id="p-pip" aria-label="Picture in picture">
           <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="5" width="19" height="14" rx="2"/><rect x="12" y="12" width="7" height="4.5" fill="currentColor" stroke="none"/></svg>
         </button>
         <button class="p-btn" id="p-settings" aria-label="Player settings"><svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L14.9 3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4L6.4 11a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
       </div>
+      <div class="p-overlay" id="p-overlay"></div>
+      <div class="p-endscreen" id="p-endscreen" hidden></div>
       <div class="p-mid">
         <button class="p-skip" id="p-prev" aria-label="Previous"><svg class="ic" width="34" height="34" viewBox="0 0 24 24" fill="currentColor"><path d="M18 6l-8 6 8 6zM6 6h3v12H6z"/></svg></button>
         <button class="p-big" id="p-play" aria-label="Play or pause"></button>
@@ -112,7 +113,8 @@
           </button>
         </div>
         <div class="seek-wrap" id="seek-wrap">
-          <div class="seek-track"><div class="seek-fill" id="seek-fill"></div></div>
+          <div class="seek-preview" id="seek-preview" hidden><img alt=""><span></span></div>
+          <div class="seek-track"><div class="seek-fill" id="seek-fill"></div><i class="loop-mark" id="loop-a" hidden></i><i class="loop-mark" id="loop-b" hidden></i></div>
         </div>
       </div>
     </div>
@@ -142,7 +144,9 @@
   <button class="nav-btn on" data-tab="home"><span class="nav-ic nav-ic-home"></span><span class="lbl">Home</span></button>
   <button class="nav-btn" data-tab="shorts"><span class="nav-ic nav-ic-shorts"></span><span class="lbl">Shorts</span></button>
   <button class="nav-btn" data-tab="subs"><span class="nav-ic nav-ic-subs"></span><span class="lbl">Subscriptions</span></button>
+  <button class="nav-btn" id="nav-create" data-nav-action="create" aria-label="Create"><svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg><span class="lbl">Create</span></button>
   <button class="nav-btn" data-tab="notifications"><span class="nav-ic nav-ic-bell"></span><span class="lbl">Notifications</span></button>
+  <button class="nav-btn" id="nav-search" data-nav-action="search" aria-label="Search"><svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.7 4.7 1.4-1.4-4.7-4.7A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z"/></svg><span class="lbl">Search</span></button>
   <button class="nav-btn" data-tab="you"><span id="nav-you-icon"><span class="nav-ic nav-ic-you"></span></span><span class="lbl">You</span></button>
 </nav>
 

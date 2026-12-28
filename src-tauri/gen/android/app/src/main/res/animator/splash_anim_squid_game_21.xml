@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Extracted from the RVX APK animated-vector splash. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:ordering="together">
+    <objectAnimator android:duration="200" android:startOffset="0" android:valueFrom="#ffffffff" android:valueTo="#ffffffff" android:valueType="colorType" android:propertyName="strokeColor">
+    </objectAnimator>
+    <objectAnimator android:duration="217" android:startOffset="200" android:valueFrom="#ffffffff" android:valueTo="#fff44786" android:valueType="colorType" android:propertyName="strokeColor">
+    </objectAnimator>
+    <objectAnimator android:duration="83" android:startOffset="417" android:valueFrom="#fff44786" android:valueTo="#ff037a76" android:valueType="colorType" android:propertyName="strokeColor">
+    </objectAnimator>
+</set>

@@ -482,6 +482,22 @@ pub fn yt_set_incognito(state: State<'_, YtState>, on: bool) -> bool {
     state.client.incognito()
 }
 
+#[tauri::command]
+pub fn yt_set_locale(state: State<'_, YtState>, language: String) -> bool {
+    let hl = language.trim().to_lowercase();
+    let hl = if hl.is_empty() { "en".to_owned() } else { hl };
+    state.client.set_locale(&hl, "US");
+    youtube_core::youtube::player::stream_cache().clear();
+    true
+}
+
+#[tauri::command]
+pub fn yt_set_viewer_discretion(state: State<'_, YtState>, on: bool) -> bool {
+    state.client.set_viewer_discretion(on);
+    youtube_core::youtube::player::stream_cache().clear();
+    state.client.viewer_discretion()
+}
+
 /// The home feed.
 #[tauri::command]
 pub async fn yt_home(state: State<'_, YtState>) -> Result<HomePage, String> {
@@ -696,6 +712,13 @@ pub async fn yt_dearrow(state: State<'_, YtState>, video_id: String) -> Result<D
     youtube_core::youtube::dearrow::branding(&state.http, &video_id).await.map_err(err_string)
 }
 
+/// Return YouTube Dislike votes for a video (opt-in setting
+/// only; the frontend decides when to call this).
+#[tauri::command]
+pub async fn yt_return_dislike(state: State<'_, YtState>, video_id: String) -> Result<youtube_core::youtube::ryd::DislikeVotes, String> {
+    youtube_core::youtube::ryd::votes(&state.http, &video_id).await.map_err(err_string)
+}
+
 /// The subscriptions feed.
 #[tauri::command]
 pub async fn yt_subscriptions(state: State<'_, YtState>) -> Result<Vec<Video>, String> {
@@ -898,6 +921,12 @@ pub async fn yt_download_start(
     subtitle_lang: Option<String>,
     audio_itag: Option<u32>,
     audio_track_id: Option<String>,
+    subtitle_langs: Option<Vec<String>>,
+    subtitle_format: Option<String>,
+    save_thumbnail: Option<bool>,
+    video_codec: Option<String>,
+    allowed_codecs: Option<Vec<String>>,
+    mark_watched: Option<bool>,
 ) -> Result<String, String> {
     start_download(
         &app,
@@ -909,15 +938,30 @@ pub async fn yt_download_start(
         DownloadPick {
             audio_itag: audio_itag.filter(|i| *i > 0),
             audio_track_id: audio_track_id.filter(|id| !id.is_empty() && id != "default"),
+            subtitle_langs: subtitle_langs.unwrap_or_default(),
+            subtitle_format: subtitle_format.unwrap_or_else(|| "vtt".into()),
+            save_thumbnail: save_thumbnail.unwrap_or(true),
+            video_codec: video_codec.unwrap_or_else(|| "Auto".into()),
+            allowed_codecs: allowed_codecs.unwrap_or_default(),
+            mark_watched: mark_watched.unwrap_or(false),
         },
     )
 }
 
 /// The exact audio rendition/track a download was started with.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct DownloadPick {
     audio_itag: Option<u32>,
     audio_track_id: Option<String>,
+    subtitle_langs: Vec<String>,
+    subtitle_format: String,
+    save_thumbnail: bool,
+    video_codec: String,
+    allowed_codecs: Vec<String>,
+    mark_watched: bool,
+}
+impl Default for DownloadPick {
+    fn default() -> Self { Self { audio_itag: None, audio_track_id: None, subtitle_langs: Vec::new(), subtitle_format: "vtt".into(), save_thumbnail: true, video_codec: "Auto".into(), allowed_codecs: Vec::new(), mark_watched: false } }
 }
 
 /// Resumes a parked (paused / failed / interrupted) download from
@@ -942,6 +986,10 @@ pub async fn yt_download_resume(app: AppHandle, state: State<'_, YtState>, id: S
     let pick = DownloadPick {
         audio_itag: (meta.audio_itag > 0).then_some(meta.audio_itag),
         audio_track_id: (!meta.audio_track_id.is_empty()).then(|| meta.audio_track_id.clone()),
+        subtitle_langs: meta.subtitle_langs.clone(),
+        subtitle_format: if meta.subtitle_format.is_empty() { "vtt".into() } else { meta.subtitle_format.clone() },
+        save_thumbnail: meta.save_thumbnail,
+        ..Default::default()
     };
     start_download(&app, &state, id, meta.quality, meta.audio_only, subtitle_lang, pick)?;
     Ok(true)
@@ -1115,14 +1163,24 @@ async fn run_download(
     // Prefer the best H.264 dash_pair (the ladder now leads with VP9
     // WebM per height, which must not land in an .mp4 download),
     // else any dash_pair, else progressive.
-    let stream = info
-        .streams
-        .iter()
-        .find(|s| s.kind == "dash_pair" && s.mime.contains("avc1"))
-        .or_else(|| info.streams.iter().find(|s| s.kind == "dash_pair"))
-        .or_else(|| info.streams.iter().find(|s| s.kind == "progressive"))
+    let codec_of = |mime: &str| -> &'static str {
+        let m = mime.to_lowercase();
+        if m.contains("vp9") || m.contains("vp09") || m.contains("webm") { "vp9" }
+        else if m.contains("av01") || m.contains("av1") { "av1" } else { "h264" }
+    };
+    let allowed = |s: &youtube_core::youtube::models::StreamChoice| {
+        pick.allowed_codecs.is_empty() || pick.allowed_codecs.iter().any(|c| c == codec_of(&s.mime))
+    };
+    let preferred = match pick.video_codec.as_str() {
+        "H.264" => Some("h264"), "VP9" => Some("vp9"), "AV1" => Some("av1"), _ => None,
+    };
+    let stream = preferred
+        .and_then(|want| info.streams.iter().find(|s| s.kind == "dash_pair" && allowed(s) && codec_of(&s.mime) == want))
+        .or_else(|| info.streams.iter().find(|s| s.kind == "dash_pair" && allowed(s) && s.mime.contains("avc1")))
+        .or_else(|| info.streams.iter().find(|s| s.kind == "dash_pair" && allowed(s)))
+        .or_else(|| info.streams.iter().find(|s| s.kind == "progressive" && allowed(s)))
         .cloned()
-        .ok_or_else(|| YtError::NoPlayableFormat("no downloadable stream".into()))?;
+        .ok_or_else(|| YtError::NoPlayableFormat("no downloadable stream for the enabled codecs".into()))?;
     let details = info.details.clone().unwrap_or_default();
     let want_lang = subtitle_lang.as_deref().map(|l| if l.is_empty() { "" } else { l }).unwrap_or("auto");
     let subtitle = pick_subtitle(&info.subtitles, Some(want_lang)).map(|s| dl::SubtitleChoice {
@@ -1130,6 +1188,13 @@ async fn run_download(
         language_code: s.language_code.clone(),
         name: s.name.clone(),
     });
+    let subtitles: Vec<dl::SubtitleChoice> = if want_lang.is_empty() { Vec::new() } else if pick.subtitle_langs.is_empty() {
+        subtitle.clone().into_iter().collect()
+    } else {
+        pick.subtitle_langs.iter().filter_map(|lang| pick_subtitle(&info.subtitles, Some(lang))).map(|s| dl::SubtitleChoice {
+            url: s.url.clone(), language_code: s.language_code.clone(), name: s.name.clone(),
+        }).collect()
+    };
     let mut meta = dl::DownloadMeta {
         id: video_id.to_owned(),
         title: details.title.clone(),
@@ -1151,6 +1216,9 @@ async fn run_download(
         subtitle_lang: subtitle.as_ref().map(|s| s.language_code.clone()).unwrap_or_default(),
         subtitle_name: subtitle.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
         subtitle_none: want_lang.is_empty(),
+        subtitle_langs: subtitles.iter().map(|s| s.language_code.clone()).collect(),
+        subtitle_format: pick.subtitle_format.clone(),
+        save_thumbnail: pick.save_thumbnail,
     };
     dl::write_meta(dir, &meta);
 
@@ -1250,8 +1318,14 @@ async fn run_download(
         }
         let _ = app2.emit("yt-download-progress", payload);
     };
-    let options = dl::DownloadOptions { audio_only, subtitle, resume };
+    let options = dl::DownloadOptions { audio_only, subtitle, subtitles, subtitle_format: pick.subtitle_format.clone(), save_thumbnail: pick.save_thumbnail, resume };
     let path = dl::download_video_ex(http, video_id, &stream, meta, dir, Arc::clone(control), options, progress).await?;
+    if pick.mark_watched {
+        // Opening the signed-in watch page is what records history
+        // (actions::save_to_history documents there is no separate
+        // history endpoint); best-effort, download already landed.
+        let _ = youtube_core::youtube::watch::fetch_next(client, video_id, session).await;
+    }
     dl::list_all_downloads(dir)
         .into_iter()
         .find(|i| i.id == video_id)

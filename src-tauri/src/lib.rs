@@ -272,6 +272,18 @@ const ANDROID_FLAG_SCRIPT: &str = r#"
         setPipState: function (active, playing, w, h) {
           var b = n(); if (b) b.setPipState(!!active, !!playing, w|0, h|0);
         },
+        setPipAutoEnter: function (auto) {
+          var b = n(); if (b && b.setPipAutoEnter) b.setPipAutoEnter(!!auto);
+        },
+        openExternalDownloader: function (pkg, url) {
+          var b = n();
+          return !!(b && b.openExternalDownloader &&
+            b.openExternalDownloader(String(pkg||''), String(url||'')));
+        },
+        isWirelessAudioConnected: function () {
+          var b = n();
+          return !!(b && b.isWirelessAudioConnected && b.isWirelessAudioConnected());
+        },
         applyBranding: function (opts) {
           var b = n(); if (!b) return false;
           try { return !!b.applyBranding(JSON.stringify(opts || {})); }
@@ -282,6 +294,21 @@ const ANDROID_FLAG_SCRIPT: &str = r#"
         getVolume: function () { var b = n(); return b ? b.getVolume() : 0; },
         setPlayerFullscreen: function (on) {
           var b = n(); if (b) b.setPlayerFullscreen(!!on);
+        },
+        setPlayerFullscreenMode: function (on, mode) {
+          var b = n(); if (b && b.setPlayerFullscreenMode) b.setPlayerFullscreenMode(!!on, String(mode||'landscape'));
+          else if (b) b.setPlayerFullscreen(!!on);
+        },
+        isWifiConnected: function () { var b = n(); return !!(b && b.isWifiConnected && b.isWifiConnected()); },
+        exportDownload: function (path, folder, audio) {
+          var b = n(); return !!(b && b.exportDownload && b.exportDownload(String(path||''), String(folder||''), !!audio));
+        },
+        exportDownloadNamed: function (path, folder, audio, name) {
+          var b = n(); return !!(b && b.exportDownloadNamed &&
+            b.exportDownloadNamed(String(path||''), String(folder||''), !!audio, String(name||'')));
+        },
+        openDefaultAppSettings: function () {
+          var b = n(); return !!(b && b.openDefaultAppSettings && b.openDefaultAppSettings());
         },
         requestNotificationPermission: function () {
           var b = n(); if (b) b.requestNotificationPermission();
@@ -383,6 +410,8 @@ pub fn run() {
             yt_commands::yt_login_cancel,
             yt_commands::yt_logout,
             yt_commands::yt_set_incognito,
+            yt_commands::yt_set_locale,
+            yt_commands::yt_set_viewer_discretion,
             yt_commands::yt_home,
             yt_commands::yt_home_continue,
             yt_commands::yt_account,
@@ -410,6 +439,7 @@ pub fn run() {
             yt_commands::yt_shorts_feed,
             yt_commands::yt_shorts_item,
             yt_commands::yt_dearrow,
+            yt_commands::yt_return_dislike,
             yt_commands::yt_stream_proxy,
             yt_commands::yt_proxy_base,
             yt_commands::yt_sponsorblock,

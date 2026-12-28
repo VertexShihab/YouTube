@@ -20,6 +20,11 @@ import android.os.Handler
 import android.net.Uri
 import android.os.Looper
 import android.provider.Settings
+import android.provider.MediaStore
+import android.content.ContentValues
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import java.io.FileInputStream
 import android.util.Rational
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -61,6 +66,7 @@ class MainActivity : TauriActivity() {
   private val mainHandler = Handler(Looper.getMainLooper())
   @Volatile private var pipActive = false
   @Volatile private var pipPlaying = false
+  @Volatile private var pipAutoEnter = true
   @Volatile private var pipVideoWidth = 0
   @Volatile private var pipVideoHeight = 0
   private var activityResumed = false
@@ -144,6 +150,60 @@ class MainActivity : TauriActivity() {
       }
     }
 
+    /** RVX Player > Auto-enter PiP on home press. */
+    @JavascriptInterface
+    fun setPipAutoEnter(auto: Boolean) {
+      pipAutoEnter = auto
+      if (Build.VERSION.SDK_INT >= 26) {
+        runOnUiThread {
+          try { setPictureInPictureParams(pipParams()) } catch (_: Exception) {}
+        }
+      }
+    }
+
+    /** RVX Hook buttons: hand a watch/playlist URL to the
+     * configured external downloader package. Returns false
+     * when the package is missing / cannot handle it. */
+    @JavascriptInterface
+    fun openExternalDownloader(packageName: String, url: String): Boolean {
+      val pkg = packageName.trim()
+      if (pkg.isEmpty() || url.isBlank()) return false
+      return try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        intent.setPackage(pkg)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
+        true
+      } catch (_: Exception) {
+        try {
+          val send = Intent(Intent.ACTION_SEND)
+          send.type = "text/plain"
+          send.putExtra(Intent.EXTRA_TEXT, url)
+          send.setPackage(pkg)
+          send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          startActivity(send)
+          true
+        } catch (_: Exception) { false }
+      }
+    }
+
+    /** RVX Miscellaneous > Auto pause when device is locked:
+     * wireless-audio exception check. */
+    @JavascriptInterface
+    fun isWirelessAudioConnected(): Boolean {
+      return try {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (Build.VERSION.SDK_INT >= 23) {
+          am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { d ->
+            d.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+              d.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+              (Build.VERSION.SDK_INT >= 31 &&
+                d.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)
+          }
+        } else @Suppress("DEPRECATION") am.isBluetoothA2dpOn
+      } catch (_: Exception) { false }
+    }
+
     @JavascriptInterface
     fun pip(): Boolean {
       if (!pipSupported() || !pipActive) return false
@@ -153,17 +213,28 @@ class MainActivity : TauriActivity() {
 
     /**
      * Launcher branding (Vertex Settings > app name / icon /
-     * splash). JSON {name, icon, splashSize, useSystemSplash,
-     * disableSystemSplash}; icon is the exact preset id
-     * (Branding.ICONS, e.g. "revancify-red") and name a
-     * Branding.NAMES key; missing/unknown keys keep the current
-     * choice, falling back to revancify-red + youtube.
+     * splash). JSON {name, icon, splashSize, splashStyle,
+     * useSystemSplash, disableSystemSplash}; icon is the exact
+     * preset id (Branding.ICONS, e.g. "revancify-red") and name
+     * a Branding.NAMES key; missing/unknown keys keep the
+     * current choice, falling back to revancify-red + youtube.
      *
-     * Exactly one of the 260 activity-aliases (icon x name x
-     * splash mode) ends up enabled. The plain alias's theme
-     * shows the selected icon as the Android 12+ system splash;
-     * the splashless alias (in-app splash animation, or system
-     * splash disabled) carries a transparent splash icon.
+     * Exactly one of the 390 activity-aliases (icon x name x
+     * splash mode) ends up enabled, RVX-style:
+     *  - useSystemSplash on: systemsplash alias, the selected
+     *    icon's animation is the Android 12+ system splash
+     *    (real animated-vector for revancify-red). With
+     *    disableSystemSplash also on (the default pair) no
+     *    static icon shows first -- the animation replaces it,
+     *    matching RVX's separate system-splash / no_icon style
+     *    families (no combined style exists in the APK).
+     *  - useSystemSplash off, disableSystemSplash on:
+     *    splashless alias, transparent system splash, in-app
+     *    splash animation only.
+     *  - both off: plain alias, static selected-icon system
+     *    splash.
+     * Splash style Disabled suppresses the animation, so it
+     * falls through to the disable/static choice.
      * DONT_KILL_APP keeps the running activity alive; the
      * launcher picks the new icon/name up on its own schedule.
      */
@@ -178,12 +249,17 @@ class MainActivity : TauriActivity() {
           prefs.getString("icon", "revancify-red"))
         if (icon !in Branding.ICONS) icon = "revancify-red"
         val useSystemSplash = opts.optBoolean("useSystemSplash",
-          prefs.getBoolean("useSystemSplash", false))
+          prefs.getBoolean("useSystemSplash", true))
         val disableSystemSplash = opts.optBoolean("disableSystemSplash",
-          prefs.getBoolean("disableSystemSplash", false))
-        val splashless = disableSystemSplash || !useSystemSplash
-        val target = Branding.ALIASES[
-          "$icon:$name" + if (splashless) ":splashless" else ""]
+          prefs.getBoolean("disableSystemSplash", true))
+        val splashStyle = opts.optString("splashStyle",
+          prefs.getString("splashStyle", "Color"))
+        val mode = when {
+          useSystemSplash && splashStyle != "Disabled" -> ":systemsplash"
+          disableSystemSplash -> ":splashless"
+          else -> ""
+        }
+        val target = Branding.ALIASES["$icon:$name$mode"]
           ?: return false
         prefs.edit()
           .putString("name", name)
@@ -192,11 +268,12 @@ class MainActivity : TauriActivity() {
             prefs.getInt("splashSize", 100)))
           .putBoolean("useSystemSplash", useSystemSplash)
           .putBoolean("disableSystemSplash", disableSystemSplash)
+          .putString("splashStyle", splashStyle)
           .apply()
         runOnUiThread {
           // Enable target first: never zero launcher aliases.
           // Only components whose state actually changes are
-          // toggled (260 aliases; a no-op boot must stay cheap
+          // toggled (390 aliases; a no-op boot must stay cheap
           // and must not churn the launcher).
           fun setState(alias: String, enabled: Boolean) {
             val component = ComponentName(packageName, alias)
@@ -209,10 +286,11 @@ class MainActivity : TauriActivity() {
               val current =
                 packageManager.getComponentEnabledSetting(component)
               // DEFAULT means the manifest state: only the
-              // revancify-red/youtube/splashless alias is enabled
-              // there, everything else is already effectively off.
+              // revancify-red/youtube/systemsplash alias is
+              // enabled there, everything else is already
+              // effectively off.
               val manifestEnabled = alias ==
-                "net.youtube.desktop.branding.RevancifyRedYoutubeSplashless"
+                "net.youtube.desktop.branding.RevancifyRedYoutubeSystemSplash"
               val effectivelyEnabled = when (current) {
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED -> false
@@ -279,6 +357,134 @@ class MainActivity : TauriActivity() {
           }
           requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
+      }
+    }
+
+    @JavascriptInterface
+    fun setPlayerFullscreenMode(enabled: Boolean, mode: String) {
+      runOnUiThread {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (enabled) {
+          requestedOrientation = if (mode == "portrait")
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+          else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+          controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+          controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+          controller.show(WindowInsetsCompat.Type.navigationBars())
+          if (!statusBarHidden) controller.show(WindowInsetsCompat.Type.statusBars())
+          requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+      }
+    }
+
+    @JavascriptInterface
+    fun isWifiConnected(): Boolean {
+      return try {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (Build.VERSION.SDK_INT >= 23) {
+          val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+          caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        } else @Suppress("DEPRECATION") cm.activeNetworkInfo?.type == ConnectivityManager.TYPE_WIFI
+      } catch (_: Exception) { false }
+    }
+
+    /** Copy a finished download into public Downloads/<folder>
+     * (RVX video/audio folder settings) via MediaStore. */
+    @JavascriptInterface
+    fun exportDownload(path: String, folder: String, audio: Boolean): Boolean {
+      return try {
+        val file = File(path).canonicalFile
+        val roots = listOf(filesDir, cacheDir).map { it.canonicalFile }
+        if (!file.isFile || roots.none { file.path.startsWith(it.path + File.separator) }) return false
+        val clean = folder.trim().trim('/').ifEmpty { if (audio) "RVX/Audio" else "RVX/Video" }
+        if (clean.contains("..")) return false
+        val mime = when {
+          file.name.endsWith(".mp4") -> "video/mp4"
+          file.name.endsWith(".webm") -> if (audio) "audio/webm" else "video/webm"
+          file.name.endsWith(".m4a") -> "audio/mp4"
+          file.name.endsWith(".jpg") -> "image/jpeg"
+          file.name.endsWith(".srt") -> "application/x-subrip"
+          file.name.endsWith(".vtt") -> "text/vtt"
+          else -> "application/octet-stream"
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+          val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, file.name)
+            put(MediaStore.Downloads.MIME_TYPE, mime)
+            put(MediaStore.Downloads.RELATIVE_PATH, "Download/" + clean)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+          }
+          val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+          contentResolver.openOutputStream(uri)?.use { out ->
+            FileInputStream(file).use { it.copyTo(out) }
+          } ?: return false
+          values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
+          contentResolver.update(uri, values, null, null)
+          true
+        } else false
+      } catch (_: Exception) { false }
+    }
+
+    /** exportDownload with a chosen display name (title [videoId]). */
+    @JavascriptInterface
+    fun exportDownloadNamed(path: String, folder: String, audio: Boolean,
+                            displayName: String): Boolean {
+      val cleanName = displayName.trim().replace(Regex("[\\/:*?\"<>|]"), "_")
+      if (cleanName.isEmpty()) return exportDownload(path, folder, audio)
+      return try {
+        val file = File(path).canonicalFile
+        val roots = listOf(filesDir, cacheDir).map { it.canonicalFile }
+        if (!file.isFile || roots.none { file.path.startsWith(it.path + File.separator) }) return false
+        val clean = folder.trim().trim('/').ifEmpty { if (audio) "RVX/Audio" else "RVX/Video" }
+        if (clean.contains("..")) return false
+        val ext = file.name.substringAfterLast('.', "")
+        val mime = when {
+          file.name.endsWith(".mp4") -> "video/mp4"
+          file.name.endsWith(".webm") -> if (audio) "audio/webm" else "video/webm"
+          file.name.endsWith(".m4a") -> "audio/mp4"
+          file.name.endsWith(".jpg") -> "image/jpeg"
+          file.name.endsWith(".srt") -> "application/x-subrip"
+          file.name.endsWith(".vtt") -> "text/vtt"
+          else -> "application/octet-stream"
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+          val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME,
+              if (ext.isEmpty()) cleanName else "$cleanName.$ext")
+            put(MediaStore.Downloads.MIME_TYPE, mime)
+            put(MediaStore.Downloads.RELATIVE_PATH, "Download/" + clean)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+          }
+          val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+          contentResolver.openOutputStream(uri)?.use { out ->
+            FileInputStream(file).use { it.copyTo(out) }
+          } ?: return false
+          values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
+          contentResolver.update(uri, values, null, null)
+          true
+        } else false
+      } catch (_: Exception) { false }
+    }
+
+    /** Android "Open by default" / app-details settings for this app. */
+    @JavascriptInterface
+    fun openDefaultAppSettings(): Boolean {
+      return try {
+        val intent = Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS,
+          Uri.parse("package:$packageName"))
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
+        true
+      } catch (_: Exception) {
+        try {
+          val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:$packageName"))
+          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          startActivity(intent)
+          true
+        } catch (_: Exception) { false }
       }
     }
 
@@ -704,7 +910,7 @@ class MainActivity : TauriActivity() {
       .setAspectRatio(aspect)
       .setActions(listOf(action))
     if (Build.VERSION.SDK_INT >= 31) {
-      builder.setAutoEnterEnabled(pipActive)
+      builder.setAutoEnterEnabled(pipActive && pipAutoEnter)
       builder.setSeamlessResizeEnabled(true)
     }
     return builder.build()
@@ -725,7 +931,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onUserLeaveHint() {
-    if (pipActive && Build.VERSION.SDK_INT < 31) enterPipNow()
+    if (pipActive && pipAutoEnter && Build.VERSION.SDK_INT < 31) enterPipNow()
     super.onUserLeaveHint()
   }
 

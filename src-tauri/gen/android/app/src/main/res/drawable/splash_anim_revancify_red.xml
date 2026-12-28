@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Extracted from the RVX APK animated-vector splash. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/splash_anim_revancify_red_vector">
+    <target android:name="play_color" android:animation="@animator/splash_anim_revancify_red_1">
+    </target>
+    <target android:name="play_white" android:animation="@animator/splash_anim_revancify_red_2">
+    </target>
+    <target android:name="border" android:animation="@animator/splash_anim_revancify_red_3">
+    </target>
+</animated-vector>

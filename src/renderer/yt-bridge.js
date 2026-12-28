@@ -111,6 +111,9 @@
       subscriptionsImport: fail,
       playlistsExport: fail,
       setIncognito: function () { return Promise.resolve(); },
+      setLocale: fail,
+      setViewerDiscretion: fail,
+      openExternal: fail,
       channel: fail,
       action: fail,
       loginStart: fail,
@@ -121,6 +124,7 @@
       proxyBase: fail,
       sponsorblock: fail,
       dearrow: fail,
+      returnDislike: fail,
       checkUpdate: fail,
       downloadUpdate: fail,
       cancelUpdateDownload: fail,
@@ -917,6 +921,9 @@
         return invalidateEverything().then(function () { return result; });
       });
     },
+    setLocale: function (language) { return invoke("yt_set_locale", { language: language || "en" }); },
+    setViewerDiscretion: function (on) { return invoke("yt_set_viewer_discretion", { on: !!on }); },
+    openExternal: function (url) { return invoke("open_external", { url: url }); },
     // Registers a StreamChoice on the loopback proxy:
     // resolves { videoUrl, audioUrl, hlsUrl, base }
     streamProxy: function (stream) {
@@ -932,6 +939,10 @@
     // back to the public API. Resolves { title, thumbnail } | null.
     dearrow: function (videoId) {
       return invoke("yt_dearrow", { videoId: videoId });
+    },
+    // Return YouTube Dislike votes via backend (opt-in setting).
+    returnDislike: function (videoId) {
+      return invoke("yt_return_dislike", { videoId: videoId });
     },
     // AniFam-shaped update check (see yt-shell updater). Rejects
     // when the command is not in this build; the UI then falls
@@ -996,6 +1007,12 @@
         subtitleLang: opts.subtitleLang === undefined ? null : opts.subtitleLang,
         audioItag: opts.audioItag || null,
         audioTrackId: opts.audioTrackId || null,
+        subtitleLangs: opts.subtitleLangs || null,
+        subtitleFormat: opts.subtitleFormat || null,
+        saveThumbnail: opts.saveThumbnail === undefined ? null : !!opts.saveThumbnail,
+        videoCodec: opts.videoCodec || null,
+        allowedCodecs: opts.allowedCodecs || null,
+        markWatched: !!opts.markWatched,
       }).then(function (result) {
         invalidatePrefixes(["downloads"]);
         return result;

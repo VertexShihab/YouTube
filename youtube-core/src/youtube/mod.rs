@@ -29,6 +29,7 @@ pub mod models;
 pub mod parse;
 pub mod player;
 pub mod probe_report;
+pub mod ryd;
 pub mod proxy;
 pub mod sanitize;
 pub mod search;

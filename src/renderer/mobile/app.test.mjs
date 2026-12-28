@@ -232,3 +232,166 @@ test("in-app update: only a confirmed newer APK opens the popup", () => {
   assert.equal(updateFilename({ download_url: "https://x/YouTube_1.3.23_arm64.apk", latest: "1.3.23" }), "YouTube_1.3.23_arm64.apk");
   assert.equal(updateFilename({ download_url: "https://x/setup.exe", latest: "1.3.23" }), "YouTube_1.3.23_arm64.apk");
 });
+
+test("profile photo: header, selected channel fallback, format preserved", () => {
+  const { window } = loadShell({ storage: fakeStorage() });
+  const { profilePhotoUrl, accountPhoto } = window.VX.mobileLogic;
+  const served = "https://yt3.googleusercontent.com/ytc/abc=s176-c-k-c0x00ffffff-no-rj";
+  // GIF/PNG flattening tokens go, size/crop stay (desktop rule).
+  assert.equal(profilePhotoUrl(served), "https://yt3.googleusercontent.com/ytc/abc=s176-c-no");
+  assert.equal(profilePhotoUrl("https://example.com/me.gif"), "https://example.com/me.gif");
+  // Header photo wins.
+  assert.equal(accountPhoto({ photo: served, channels: [{ selected: true, photo: "https://yt3/chan.jpg" }] }),
+    "https://yt3.googleusercontent.com/ytc/abc=s176-c-no");
+  // No header photo: selected channel's pic fills You + top bar.
+  assert.equal(accountPhoto({ photo: null, channels: [
+    { selected: false, photo: "https://yt3/other.jpg" },
+    { selected: true, photo: "https://yt3/chan.jpg" },
+  ] }), "https://yt3/chan.jpg");
+  assert.equal(accountPhoto({ photo: null, channels: [] }), "");
+  assert.equal(accountPhoto(null), "");
+});
+
+test("splash toggles default ON and migrate once, then user choice sticks", () => {
+  // Fresh install: both ON, Revancify Red icon.
+  let shell = loadShell({ storage: fakeStorage() });
+  assert.equal(shell.window.VX.settings.get("useAsSystemSplash"), true);
+  assert.equal(shell.window.VX.settings.get("disableSystemSplash"), true);
+  assert.equal(shell.window.VX.settings.get("launcherIcon"), "revancify-red");
+  // Existing install with stored false/false: migrated ON once.
+  const storage = fakeStorage({
+    "vertex.settings.v1": JSON.stringify({
+      useAsSystemSplash: false, disableSystemSplash: false,
+    }),
+  });
+  shell = loadShell({ storage });
+  assert.equal(shell.window.VX.settings.get("useAsSystemSplash"), true);
+  assert.equal(shell.window.VX.settings.get("disableSystemSplash"), true);
+  // User turns one off after the migration: it must stick.
+  shell.window.VX.settings.set("useAsSystemSplash", false);
+  shell = loadShell({ storage });
+  assert.equal(shell.window.VX.settings.get("useAsSystemSplash"), false);
+  assert.equal(shell.window.VX.settings.get("disableSystemSplash"), true);
+});
+
+test("MUST logic: DeArrow clean-up, casual mode, SponsorBlock, codec, ads", () => {
+  const { window } = loadShell({ storage: fakeStorage() });
+  const L = window.VX.mobileLogic;
+  assert.equal(L.cleanTitle("YOU WON'T BELIEVE THIS!!! 🔥🔥"), "You won't believe this!");
+  assert.equal(L.cleanTitle("Normal Title Here"), "Normal Title Here");
+  const branding = { title: "Honest title", titles: [
+    { title: "Honest title", original: false, votes: 5 },
+    { title: "CLICKBAIT", original: true, votes: 9 },
+  ] };
+  assert.equal(L.dearrowPickTitle(branding, "CLICKBAIT", false), "Honest title");
+  assert.equal(L.dearrowPickTitle(branding, "CLICKBAIT", true), "");
+  const get = (k) => ({ sb_sponsor: "Skip automatically once",
+    sb_sponsor_color: "#00d400", sb_highlight: "Show a skip button" })[k];
+  assert.equal(L.sbActionFor("sponsor", get), "Skip automatically once");
+  assert.equal(L.sbActionFor("highlight", get), "Show a skip button");
+  assert.equal(L.sbActionFor("nope", get), "Disable");
+  assert.equal(L.sbColorFor("sponsor", get), "#00d400");
+  assert.equal(L.codecFamily('video/webm; codecs="vp9"'), "vp9");
+  assert.equal(L.codecFamily('video/mp4; codecs="av01.0.05M.08"'), "av1");
+  assert.equal(L.codecFamily('audio/webm; codecs="opus"'), "opus");
+  assert.equal(L.adHideKey({ isAd: true }), "revanced_hide_general_ads");
+  assert.equal(L.adHideKey({ title: "Try YouTube Premium free" }), "hidePremiumPromotion");
+  assert.equal(L.adHideKey({ title: "Regular video", channelName: "Chan" }), "");
+});
+
+test("TOP logic: keyword, rates, redirect, comments, nav, downloads", () => {
+  const { window } = loadShell({ storage: fakeStorage() });
+  const L = window.VX.mobileLogic;
+  const get = (k) => ({
+    revanced_hide_keyword_content_home: true,
+    revanced_hide_keyword_content_phrases: "spoiler\n@BadChan",
+    revanced_hide_comments_carousel: true,
+    revanced_hide_comments_carousel_filter_strings: "Funny\nSpam",
+    revanced_hide_comments_carousel_filter_type: true,
+    revanced_offline_min_height: 144,
+    revanced_offline_max_height: 1080,
+    revanced_offline_audio_opus: true,
+    revanced_offline_audio_aac: true,
+    downloadAudioBitrate: "Best",
+  })[k];
+  assert.equal(L.keywordHidden({ title: "Big SPOILER here", channelName: "Chan" },
+    "revanced_hide_keyword_content_home", get), true);
+  assert.equal(L.keywordHidden({ title: "Clean", channelName: "BadChan" },
+    "revanced_hide_keyword_content_home", get), true);
+  assert.equal(L.keywordHidden({ title: "Clean", channelName: "Chan" },
+    "revanced_hide_keyword_content_home", get), false);
+  assert.deepEqual([...L.parseRateList("0.25 0.5 bad 9 1.0")], [0.25, 0.5, 1]);
+  assert.equal(L.bypassRedirect("https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.com%2Fx", true),
+    "https://example.com/x");
+  assert.equal(L.commentSearchMatch("A hello world", "WORLD"), true);
+  assert.equal(L.commentSearchMatch("A hello", "bye"), false);
+  assert.equal(L.carouselHidden("Funny moments", get), true);
+  assert.equal(L.carouselHidden("Serious", get), false);
+  assert.deepEqual([...L.navOrderList("you home bogus")].slice(0, 3), ["you", "home", "shorts"]);
+  assert.equal(L.clampDownloadHeight(2160, get), 1080);
+  assert.equal(L.clampDownloadHeight(100, get), 144);
+  const audio = [
+    { itag: 251, bitrate: 136000, mime: 'audio/webm; codecs="opus"' },
+    { itag: 140, bitrate: 131000, mime: 'audio/mp4; codecs="mp4a.40.2"' },
+    { itag: 249, bitrate: 50000, mime: 'audio/webm; codecs="opus"' },
+  ];
+  assert.equal(L.pickAudioItag(audio, get), 251);
+  const low = (k) => k === "downloadAudioBitrate" ? "64" : get(k);
+  assert.equal(L.pickAudioItag(audio, low), 249);
+  const noOpus = (k) => k === "revanced_offline_audio_opus" ? false : get(k);
+  assert.equal(L.pickAudioItag(audio, noOpus), 140);
+});
+
+test("MODERATE/LOW logic: keyword AND/whole-word, view counts, casual votes", () => {
+  const { window } = loadShell({ storage: fakeStorage() });
+  const L = window.VX.mobileLogic;
+  const get = (k) => ({
+    revanced_hide_keyword_content_home: true,
+    revanced_hide_keyword_content_phrases: 'ai & news\n"cat"',
+    revanced_hide_keyword_content_use_and_operator: true,
+    revanced_hide_video_by_view_counts_home: true,
+    revanced_hide_video_view_counts_less_than: 1000,
+    revanced_hide_video_view_counts_greater_than: 1000000,
+  })[k];
+  assert.equal(L.keywordHidden({ title: "AI news today", channelName: "C" },
+    "revanced_hide_keyword_content_home", get), true);
+  assert.equal(L.keywordHidden({ title: "AI only", channelName: "C" },
+    "revanced_hide_keyword_content_home", get), false);
+  assert.equal(L.keywordHidden({ title: "my cat video", channelName: "C" },
+    "revanced_hide_keyword_content_home", get), true);
+  assert.equal(L.keywordHidden({ title: "education", channelName: "C" },
+    "revanced_hide_keyword_content_home", get), false);
+  assert.equal(L.viewCountHidden({ viewCount: 500 }, "home", get), true);
+  assert.equal(L.viewCountHidden({ viewCount: 5000 }, "home", get), false);
+  assert.equal(L.viewCountHidden({ viewCount: 2000000 }, "home", get), true);
+  assert.equal(L.viewCountHidden({ viewCount: 10, isLive: true }, "home", get), false);
+  assert.equal(L.viewCountHidden({ viewCount: 10 }, "search", get), false);
+  const branding = { title: "Honest", titles: [{ title: "ORIG", original: true, votes: 1 }] };
+  assert.equal(L.dearrowPickTitle(branding, "ORIG", true, "2"), "Honest");
+  assert.equal(L.dearrowPickTitle(branding, "ORIG", true, "1"), "");
+});
+
+test("schema: no dead setting keys left unaccounted", () => {
+  const { window } = loadShell({ storage: fakeStorage() });
+  const app = read("app.js");
+  const settings = read("settings.js");
+  // Accounted without a literal app.js read: SponsorBlock segment
+  // rows are read dynamically (sb_<cat> / sb_<cat>_color), patch
+  // information rows are note rows rendered by settingRowHtml,
+  // external-downloader dialogs match a settingAction regex, and
+  // the two settings-UI keys are read inside settings.js enhance().
+  const accounted = (cat, key, item) =>
+    item.apkType === "note" ||
+    /^sb_[a-z_]+(_color)?$/.test(key) ||
+    /external_downloader_package_name_(video|playlist)_dialog/.test(key) ||
+    settings.includes('"' + key + '"') && app.includes(key) === false &&
+      (key === "revanced_settings_new_indicator_days" ||
+       key === "revanced_settings_show_slider_summaries");
+  const dead = [];
+  window.VX.categories.forEach((c) => c.items.forEach((i) => {
+    if (!i.key || i.key.startsWith("page:")) return;
+    if (!app.includes(i.key) && !accounted(c.id, i.key, i)) dead.push(c.id + ":" + i.key);
+  }));
+  assert.deepEqual(dead, []);
+  assert.equal(window.VX.settingCounts.items, 562);
+});

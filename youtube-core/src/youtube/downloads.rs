@@ -114,6 +114,12 @@ pub struct DownloadMeta {
     /// `subtitle_lang` without this means "default track".
     #[serde(default)]
     pub subtitle_none: bool,
+    #[serde(default)]
+    pub subtitle_langs: Vec<String>,
+    #[serde(default)]
+    pub subtitle_format: String,
+    #[serde(default)]
+    pub save_thumbnail: bool,
 }
 
 /// One subtitle track to save beside the media. The URL is transient
@@ -130,6 +136,9 @@ pub struct SubtitleChoice {
 pub struct DownloadOptions {
     pub audio_only: bool,
     pub subtitle: Option<SubtitleChoice>,
+    pub subtitles: Vec<SubtitleChoice>,
+    pub subtitle_format: String,
+    pub save_thumbnail: bool,
     /// True when continuing an incomplete download of the same
     /// quality/mode: a finished file is then kept instead of
     /// refetched. A fresh re-download overwrites through `.part`.
@@ -163,6 +172,7 @@ pub struct DownloadListItem {
     pub subtitle_path: Option<String>,
     pub subtitle_lang: String,
     pub subtitle_name: String,
+    pub subtitle_paths: Vec<String>,
     pub duration_secs: u64,
     pub bytes: u64,
     pub total_bytes: u64,
@@ -957,17 +967,33 @@ async fn fetch_segment_once(
 
 /// Saves the chosen subtitle track as `{id}.sub.vtt`. Best-effort:
 /// a missing/broken track never fails the download (AniFam's rule).
-async fn download_subtitle(http: &reqwest::Client, dir: &Path, id: &str, sub: &SubtitleChoice) {
-    if sub.url.is_empty() {
-        return;
+pub fn vtt_to_srt(vtt: &str) -> String {
+    let mut out = String::new(); let mut n = 0;
+    for block in vtt.replace("\\r\\n", "\\n").split("\\n\\n") {
+        let mut lines = block.lines().filter(|l| !l.trim().is_empty() && *l != "WEBVTT");
+        let Some(first) = lines.next() else { continue };
+        let timing = if first.contains("-->") { first.to_owned() } else { match lines.next() { Some(t) if t.contains("-->") => t.to_owned(), _ => continue } };
+        let text: Vec<&str> = lines.collect();
+        if text.is_empty() { continue; }
+        n += 1;
+        out.push_str(&format!("{n}\\n{}\\n{}\\n\\n", timing.replace('.', ","), text.join("\\n")));
     }
-    let dest = dir.join(format!("{id}.sub.vtt"));
+    out
+}
+async fn download_subtitle(http: &reqwest::Client, dir: &Path, id: &str, sub: &SubtitleChoice) {
+    download_subtitle_format(http, dir, id, sub, "vtt", true).await;
+}
+async fn download_subtitle_format(http: &reqwest::Client, dir: &Path, id: &str, sub: &SubtitleChoice, format: &str, primary: bool) {
+    if sub.url.is_empty() { return; }
+    let ext = if format == "srt" { "srt" } else { "vtt" };
+    let dest = if primary { dir.join(format!("{id}.sub.{ext}")) } else { dir.join(format!("{id}.sub.{}.{ext}", sub.language_code)) };
     if let Ok(resp) = http.get(&sub.url).send().await {
         if resp.status().is_success() {
             if let Ok(bytes) = resp.bytes().await {
                 if String::from_utf8_lossy(&bytes[..bytes.len().min(200)]).contains("WEBVTT") {
+                    let data: Vec<u8> = if ext == "srt" { vtt_to_srt(&String::from_utf8_lossy(&bytes)).into_bytes() } else { bytes.to_vec() };
                     let tmp = dir.join(format!("{id}.sub.part"));
-                    if tokio::fs::write(&tmp, &bytes).await.is_ok() {
+                    if tokio::fs::write(&tmp, &data).await.is_ok() {
                         let _ = tokio::fs::rename(&tmp, &dest).await;
                     }
                 }
@@ -1105,7 +1131,7 @@ async fn run_transfer(
     video_path: &Path,
     audio_path: &Path,
 ) -> Result<PathBuf, YtError> {
-    if !meta.thumbnail_url.is_empty() {
+    if options.save_thumbnail && !meta.thumbnail_url.is_empty() {
         let thumb_path = dir.join(format!("{video_id}.thumb.jpg"));
         if !thumb_path.exists() {
             if let Ok(resp) = http.get(&meta.thumbnail_url).send().await {
@@ -1244,8 +1270,14 @@ async fn run_transfer(
             let _ = tokio::fs::remove_file(candidate).await;
         }
     }
-    if let Some(sub) = &options.subtitle {
-        download_subtitle(http, dir, video_id, sub).await;
+    if options.subtitles.is_empty() {
+        if let Some(sub) = &options.subtitle {
+            download_subtitle_format(http, dir, video_id, sub, &options.subtitle_format, true).await;
+        }
+    } else {
+        for (i, sub) in options.subtitles.iter().enumerate() {
+            download_subtitle_format(http, dir, video_id, sub, &options.subtitle_format, i == 0).await;
+        }
     }
     meta.done_bytes = base_done;
     meta.total_bytes = base_done;
@@ -1393,7 +1425,23 @@ pub fn list_all_downloads(dir: &Path) -> Vec<DownloadListItem> {
                 None
             },
             thumbnail_path: if thumb.exists() { Some(thumb.to_string_lossy().into_owned()) } else { None },
-            subtitle_path: if sub.exists() { Some(sub.to_string_lossy().into_owned()) } else { None },
+            subtitle_path: {
+                let srt = dir.join(format!("{id}.sub.srt"));
+                if sub.exists() { Some(sub.to_string_lossy().into_owned()) }
+                else if srt.exists() { Some(srt.to_string_lossy().into_owned()) } else { None }
+            },
+            subtitle_paths: {
+                let mut paths = Vec::new();
+                for ext in ["vtt", "srt"] {
+                    let p = dir.join(format!("{id}.sub.{ext}"));
+                    if p.exists() { paths.push(p.to_string_lossy().into_owned()); }
+                    for lang in &meta.subtitle_langs {
+                        let p = dir.join(format!("{id}.sub.{lang}.{ext}"));
+                        if p.exists() { paths.push(p.to_string_lossy().into_owned()); }
+                    }
+                }
+                paths
+            },
             subtitle_lang: meta.subtitle_lang.clone(),
             subtitle_name: meta.subtitle_name.clone(),
             duration_secs: meta.duration_secs,
@@ -1443,7 +1491,7 @@ pub fn list_downloads(dir: &Path) -> Vec<DownloadItem> {
 /// Removes a download's partial files and parked state (Cancel).
 /// A completed copy from before the partial survives.
 pub fn remove_partial(dir: &Path, id: &str) {
-    for ext in ["video.part", "audio.part", "sub.part", "video.segments.json", "audio.segments.json"] {
+    for ext in ["video.part", "audio.part", "sub.part", "sub.vtt", "sub.srt", "video.segments.json", "audio.segments.json"] {
         let _ = std::fs::remove_file(dir.join(format!("{id}.{ext}")));
     }
     let video = dir.join(format!("{id}.video.mp4"));
@@ -1465,7 +1513,7 @@ pub fn remove_partial(dir: &Path, id: &str) {
             write_meta(dir, &m);
         }
     } else {
-        for ext in ["json", "thumb.jpg", "sub.vtt"] {
+        for ext in ["json", "thumb.jpg", "sub.vtt", "sub.srt"] {
             let _ = std::fs::remove_file(dir.join(format!("{id}.{ext}")));
         }
     }
@@ -1473,10 +1521,19 @@ pub fn remove_partial(dir: &Path, id: &str) {
 
 /// Removes a download's files (media, meta, thumb, subtitle, partials).
 pub fn remove_download(dir: &Path, id: &str) -> Result<(), YtError> {
-    for ext in ["video.mp4", "audio.m4a", "audio.webm", "json", "thumb.jpg", "sub.vtt", "video.part", "audio.part", "sub.part", "video.segments.json", "audio.segments.json"] {
+    for ext in ["video.mp4", "audio.m4a", "audio.webm", "json", "thumb.jpg", "sub.vtt", "sub.srt", "video.part", "audio.part", "sub.part", "video.segments.json", "audio.segments.json"] {
         let p = dir.join(format!("{id}.{ext}"));
         if p.exists() {
             std::fs::remove_file(&p).map_err(|e| YtError::Other(e.to_string()))?;
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        let prefix = format!("{id}.sub.");
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&prefix) && (name.ends_with(".vtt") || name.ends_with(".srt")) {
+                let _ = std::fs::remove_file(entry.path());
+            }
         }
     }
     Ok(())
@@ -1767,6 +1824,7 @@ mod tests {
                 name: "English".into(),
             }),
             resume: false,
+            ..Default::default()
         };
         let path = download_video_ex(&http, "a1", &stream, DownloadMeta { title: "A".into(), ..Default::default() }, &dir, control, opts, |_| {})
             .await.unwrap();

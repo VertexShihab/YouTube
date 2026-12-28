@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Extracted from the RVX APK animated-vector splash. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/splash_anim_youtube_vector">
+    <target android:name="_R_G_L_1_G_D_0_P_0" android:animation="@animator/splash_anim_youtube_1">
+    </target>
+    <target android:name="_R_G_L_1_G_D_0_P_0" android:animation="@animator/splash_anim_youtube_2">
+    </target>
+    <target android:name="_R_G_L_1_G_D_1_P_0" android:animation="@animator/splash_anim_youtube_3">
+    </target>
+    <target android:name="time_group" android:animation="@animator/splash_anim_youtube_4">
+    </target>
+</animated-vector>

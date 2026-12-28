@@ -82,6 +82,7 @@ pub struct InnertubeClient {
     /// has been called. `None` (tests, one-off clients) keeps it memory-only.
     visitor_store: Mutex<Option<PathBuf>>,
     locale: Mutex<(String, String)>,
+    viewer_discretion: AtomicBool,
     /// Origin the API is asked at; `ORIGIN` in the app, a local test server in tests.
     origin: String,
     /// Read-only calls currently on the wire, by de-duplication key.
@@ -109,6 +110,7 @@ impl InnertubeClient {
             incognito_visionos_visitor: Mutex::new(None),
             visitor_store: Mutex::new(None),
             locale: Mutex::new(("en".to_owned(), "US".to_owned())),
+            viewer_discretion: AtomicBool::new(false),
             origin: origin.to_owned(),
             inflight: Arc::new(Mutex::new(HashMap::new())),
             inflight_seq: AtomicU64::new(0),
@@ -134,6 +136,12 @@ impl InnertubeClient {
     }
 
     /// The current `(hl, gl)`.
+    pub fn set_viewer_discretion(&self, on: bool) {
+        self.viewer_discretion.store(on, Ordering::Relaxed);
+    }
+    pub fn viewer_discretion(&self) -> bool {
+        self.viewer_discretion.load(Ordering::Relaxed)
+    }
     pub fn locale(&self) -> (String, String) {
         self.locale.lock().map(|l| l.clone()).unwrap_or_else(|_| ("en".to_owned(), "US".to_owned()))
     }

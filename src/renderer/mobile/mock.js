@@ -29,6 +29,20 @@
     return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
   }
 
+  // Account profile picture for preview: a picture, not a letter
+  // disc, so You/top-bar screenshots prove the img path.
+  function profileAvatar() {
+    var svg = "<svg xmlns='http://www.w3.org/2000/svg' width='176' height='176'>" +
+      "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>" +
+      "<stop offset='0' stop-color='#f2b705'/><stop offset='1' stop-color='#e4572e'/></linearGradient></defs>" +
+      "<rect width='100%' height='100%' fill='url(#g)'/>" +
+      "<circle cx='88' cy='66' r='34' fill='#fff3e0'/>" +
+      "<path d='M18 176c8-42 36-62 70-62s62 20 70 62z' fill='#263238'/>" +
+      "<circle cx='76' cy='62' r='5' fill='#263238'/><circle cx='100' cy='62' r='5' fill='#263238'/>" +
+      "<path d='M74 82q14 12 28 0' stroke='#263238' stroke-width='5' fill='none' stroke-linecap='round'/></svg>";
+    return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+  }
+
   var rows = [
     ["Building a tiny home studio that actually works", "Studio Notes", "842K views", "2 days ago", 754],
     ["The history of the Sylhet rail line, in one ride", "Rail Diary", "1.2M views", "5 days ago", 1123],
@@ -121,8 +135,8 @@
     shorts: function () { return Promise.resolve({ items: [0, 1, 2, 3, 4].map(short), continuation: null }); },
     account: function () {
       return Promise.resolve({ signedIn: true, name: "Shihab", handle: "@vertexshihab",
-        email: "vertexshihab@gmail.com", photo: "",
-        channels: [{ name: "Vertex", handle: "@vertexshihab", selected: true, photo: "", pageId: null }] });
+        email: "vertexshihab@gmail.com", photo: profileAvatar(),
+        channels: [{ name: "Vertex", handle: "@vertexshihab", selected: true, photo: profileAvatar(), pageId: null }] });
     },
     library: function () {
       function many(n, make) { var out = []; for (var i = 0; i < n; i++) out.push(make(i)); return out; }

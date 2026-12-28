@@ -66,6 +66,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.OriginalYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_original"
+            android:roundIcon="@mipmap/ic_brand_original_round"
+            android:theme="@style/Theme.Branding.System.Original"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.OriginalRevancedExtended"
             android:targetActivity=".MainActivity"
             android:label="ReVanced Extended"
@@ -86,6 +100,20 @@
             android:icon="@mipmap/ic_brand_original"
             android:roundIcon="@mipmap/ic_brand_original_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.OriginalRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_original"
+            android:roundIcon="@mipmap/ic_brand_original_round"
+            android:theme="@style/Theme.Branding.System.Original"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -122,6 +150,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.OriginalRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_original"
+            android:roundIcon="@mipmap/ic_brand_original_round"
+            android:theme="@style/Theme.Branding.System.Original"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.OriginalYoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="YouTube RVX"
@@ -142,6 +184,20 @@
             android:icon="@mipmap/ic_brand_original"
             android:roundIcon="@mipmap/ic_brand_original_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.OriginalYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_original"
+            android:roundIcon="@mipmap/ic_brand_original_round"
+            android:theme="@style/Theme.Branding.System.Original"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -178,6 +234,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.OriginalCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_original"
+            android:roundIcon="@mipmap/ic_brand_original_round"
+            android:theme="@style/Theme.Branding.System.Original"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.AfnBlueYoutube"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -198,6 +268,20 @@
             android:icon="@mipmap/ic_brand_afn_blue"
             android:roundIcon="@mipmap/ic_brand_afn_blue_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.AfnBlueYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_afn_blue"
+            android:roundIcon="@mipmap/ic_brand_afn_blue_round"
+            android:theme="@style/Theme.Branding.System.AfnBlue"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -234,6 +318,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.AfnBlueRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_afn_blue"
+            android:roundIcon="@mipmap/ic_brand_afn_blue_round"
+            android:theme="@style/Theme.Branding.System.AfnBlue"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.AfnBlueRvx"
             android:targetActivity=".MainActivity"
             android:label="RVX"
@@ -254,6 +352,20 @@
             android:icon="@mipmap/ic_brand_afn_blue"
             android:roundIcon="@mipmap/ic_brand_afn_blue_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.AfnBlueRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_afn_blue"
+            android:roundIcon="@mipmap/ic_brand_afn_blue_round"
+            android:theme="@style/Theme.Branding.System.AfnBlue"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -290,6 +402,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.AfnBlueYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_afn_blue"
+            android:roundIcon="@mipmap/ic_brand_afn_blue_round"
+            android:theme="@style/Theme.Branding.System.AfnBlue"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.AfnBlueCustom"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -310,6 +436,20 @@
             android:icon="@mipmap/ic_brand_afn_blue"
             android:roundIcon="@mipmap/ic_brand_afn_blue_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.AfnBlueCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_afn_blue"
+            android:roundIcon="@mipmap/ic_brand_afn_blue_round"
+            android:theme="@style/Theme.Branding.System.AfnBlue"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -346,6 +486,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.AfnRedYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_afn_red"
+            android:roundIcon="@mipmap/ic_brand_afn_red_round"
+            android:theme="@style/Theme.Branding.System.AfnRed"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.AfnRedRevancedExtended"
             android:targetActivity=".MainActivity"
             android:label="ReVanced Extended"
@@ -366,6 +520,20 @@
             android:icon="@mipmap/ic_brand_afn_red"
             android:roundIcon="@mipmap/ic_brand_afn_red_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.AfnRedRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_afn_red"
+            android:roundIcon="@mipmap/ic_brand_afn_red_round"
+            android:theme="@style/Theme.Branding.System.AfnRed"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -402,6 +570,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.AfnRedRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_afn_red"
+            android:roundIcon="@mipmap/ic_brand_afn_red_round"
+            android:theme="@style/Theme.Branding.System.AfnRed"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.AfnRedYoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="YouTube RVX"
@@ -422,6 +604,20 @@
             android:icon="@mipmap/ic_brand_afn_red"
             android:roundIcon="@mipmap/ic_brand_afn_red_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.AfnRedYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_afn_red"
+            android:roundIcon="@mipmap/ic_brand_afn_red_round"
+            android:theme="@style/Theme.Branding.System.AfnRed"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -458,6 +654,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.AfnRedCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_afn_red"
+            android:roundIcon="@mipmap/ic_brand_afn_red_round"
+            android:theme="@style/Theme.Branding.System.AfnRed"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtYoutube"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -478,6 +688,20 @@
             android:icon="@mipmap/ic_brand_mmt"
             android:roundIcon="@mipmap/ic_brand_mmt_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt"
+            android:roundIcon="@mipmap/ic_brand_mmt_round"
+            android:theme="@style/Theme.Branding.System.Mmt"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -514,6 +738,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_mmt"
+            android:roundIcon="@mipmap/ic_brand_mmt_round"
+            android:theme="@style/Theme.Branding.System.Mmt"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtRvx"
             android:targetActivity=".MainActivity"
             android:label="RVX"
@@ -534,6 +772,20 @@
             android:icon="@mipmap/ic_brand_mmt"
             android:roundIcon="@mipmap/ic_brand_mmt_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_mmt"
+            android:roundIcon="@mipmap/ic_brand_mmt_round"
+            android:theme="@style/Theme.Branding.System.Mmt"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -570,6 +822,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_mmt"
+            android:roundIcon="@mipmap/ic_brand_mmt_round"
+            android:theme="@style/Theme.Branding.System.Mmt"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtCustom"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -590,6 +856,20 @@
             android:icon="@mipmap/ic_brand_mmt"
             android:roundIcon="@mipmap/ic_brand_mmt_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt"
+            android:roundIcon="@mipmap/ic_brand_mmt_round"
+            android:theme="@style/Theme.Branding.System.Mmt"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -626,6 +906,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtBlueYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt_blue"
+            android:roundIcon="@mipmap/ic_brand_mmt_blue_round"
+            android:theme="@style/Theme.Branding.System.MmtBlue"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtBlueRevancedExtended"
             android:targetActivity=".MainActivity"
             android:label="ReVanced Extended"
@@ -646,6 +940,20 @@
             android:icon="@mipmap/ic_brand_mmt_blue"
             android:roundIcon="@mipmap/ic_brand_mmt_blue_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtBlueRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_mmt_blue"
+            android:roundIcon="@mipmap/ic_brand_mmt_blue_round"
+            android:theme="@style/Theme.Branding.System.MmtBlue"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -682,6 +990,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtBlueRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_mmt_blue"
+            android:roundIcon="@mipmap/ic_brand_mmt_blue_round"
+            android:theme="@style/Theme.Branding.System.MmtBlue"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtBlueYoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="YouTube RVX"
@@ -702,6 +1024,20 @@
             android:icon="@mipmap/ic_brand_mmt_blue"
             android:roundIcon="@mipmap/ic_brand_mmt_blue_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtBlueYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_mmt_blue"
+            android:roundIcon="@mipmap/ic_brand_mmt_blue_round"
+            android:theme="@style/Theme.Branding.System.MmtBlue"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -738,6 +1074,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtBlueCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt_blue"
+            android:roundIcon="@mipmap/ic_brand_mmt_blue_round"
+            android:theme="@style/Theme.Branding.System.MmtBlue"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtGreenYoutube"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -758,6 +1108,20 @@
             android:icon="@mipmap/ic_brand_mmt_green"
             android:roundIcon="@mipmap/ic_brand_mmt_green_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtGreenYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt_green"
+            android:roundIcon="@mipmap/ic_brand_mmt_green_round"
+            android:theme="@style/Theme.Branding.System.MmtGreen"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -794,6 +1158,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtGreenRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_mmt_green"
+            android:roundIcon="@mipmap/ic_brand_mmt_green_round"
+            android:theme="@style/Theme.Branding.System.MmtGreen"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtGreenRvx"
             android:targetActivity=".MainActivity"
             android:label="RVX"
@@ -814,6 +1192,20 @@
             android:icon="@mipmap/ic_brand_mmt_green"
             android:roundIcon="@mipmap/ic_brand_mmt_green_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtGreenRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_mmt_green"
+            android:roundIcon="@mipmap/ic_brand_mmt_green_round"
+            android:theme="@style/Theme.Branding.System.MmtGreen"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -850,6 +1242,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtGreenYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_mmt_green"
+            android:roundIcon="@mipmap/ic_brand_mmt_green_round"
+            android:theme="@style/Theme.Branding.System.MmtGreen"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtGreenCustom"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -870,6 +1276,20 @@
             android:icon="@mipmap/ic_brand_mmt_green"
             android:roundIcon="@mipmap/ic_brand_mmt_green_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtGreenCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt_green"
+            android:roundIcon="@mipmap/ic_brand_mmt_green_round"
+            android:theme="@style/Theme.Branding.System.MmtGreen"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -906,6 +1326,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtOrangeYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt_orange"
+            android:roundIcon="@mipmap/ic_brand_mmt_orange_round"
+            android:theme="@style/Theme.Branding.System.MmtOrange"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtOrangeRevancedExtended"
             android:targetActivity=".MainActivity"
             android:label="ReVanced Extended"
@@ -926,6 +1360,20 @@
             android:icon="@mipmap/ic_brand_mmt_orange"
             android:roundIcon="@mipmap/ic_brand_mmt_orange_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtOrangeRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_mmt_orange"
+            android:roundIcon="@mipmap/ic_brand_mmt_orange_round"
+            android:theme="@style/Theme.Branding.System.MmtOrange"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -962,6 +1410,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtOrangeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_mmt_orange"
+            android:roundIcon="@mipmap/ic_brand_mmt_orange_round"
+            android:theme="@style/Theme.Branding.System.MmtOrange"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtOrangeYoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="YouTube RVX"
@@ -982,6 +1444,20 @@
             android:icon="@mipmap/ic_brand_mmt_orange"
             android:roundIcon="@mipmap/ic_brand_mmt_orange_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtOrangeYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_mmt_orange"
+            android:roundIcon="@mipmap/ic_brand_mmt_orange_round"
+            android:theme="@style/Theme.Branding.System.MmtOrange"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1018,6 +1494,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtOrangeCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt_orange"
+            android:roundIcon="@mipmap/ic_brand_mmt_orange_round"
+            android:theme="@style/Theme.Branding.System.MmtOrange"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtPinkYoutube"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -1038,6 +1528,20 @@
             android:icon="@mipmap/ic_brand_mmt_pink"
             android:roundIcon="@mipmap/ic_brand_mmt_pink_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtPinkYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt_pink"
+            android:roundIcon="@mipmap/ic_brand_mmt_pink_round"
+            android:theme="@style/Theme.Branding.System.MmtPink"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1074,6 +1578,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtPinkRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_mmt_pink"
+            android:roundIcon="@mipmap/ic_brand_mmt_pink_round"
+            android:theme="@style/Theme.Branding.System.MmtPink"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtPinkRvx"
             android:targetActivity=".MainActivity"
             android:label="RVX"
@@ -1094,6 +1612,20 @@
             android:icon="@mipmap/ic_brand_mmt_pink"
             android:roundIcon="@mipmap/ic_brand_mmt_pink_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtPinkRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_mmt_pink"
+            android:roundIcon="@mipmap/ic_brand_mmt_pink_round"
+            android:theme="@style/Theme.Branding.System.MmtPink"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1130,6 +1662,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtPinkYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_mmt_pink"
+            android:roundIcon="@mipmap/ic_brand_mmt_pink_round"
+            android:theme="@style/Theme.Branding.System.MmtPink"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtPinkCustom"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -1150,6 +1696,20 @@
             android:icon="@mipmap/ic_brand_mmt_pink"
             android:roundIcon="@mipmap/ic_brand_mmt_pink_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtPinkCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt_pink"
+            android:roundIcon="@mipmap/ic_brand_mmt_pink_round"
+            android:theme="@style/Theme.Branding.System.MmtPink"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1186,6 +1746,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtTurquoiseYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt_turquoise"
+            android:roundIcon="@mipmap/ic_brand_mmt_turquoise_round"
+            android:theme="@style/Theme.Branding.System.MmtTurquoise"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtTurquoiseRevancedExtended"
             android:targetActivity=".MainActivity"
             android:label="ReVanced Extended"
@@ -1206,6 +1780,20 @@
             android:icon="@mipmap/ic_brand_mmt_turquoise"
             android:roundIcon="@mipmap/ic_brand_mmt_turquoise_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtTurquoiseRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_mmt_turquoise"
+            android:roundIcon="@mipmap/ic_brand_mmt_turquoise_round"
+            android:theme="@style/Theme.Branding.System.MmtTurquoise"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1242,6 +1830,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtTurquoiseRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_mmt_turquoise"
+            android:roundIcon="@mipmap/ic_brand_mmt_turquoise_round"
+            android:theme="@style/Theme.Branding.System.MmtTurquoise"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtTurquoiseYoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="YouTube RVX"
@@ -1262,6 +1864,20 @@
             android:icon="@mipmap/ic_brand_mmt_turquoise"
             android:roundIcon="@mipmap/ic_brand_mmt_turquoise_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtTurquoiseYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_mmt_turquoise"
+            android:roundIcon="@mipmap/ic_brand_mmt_turquoise_round"
+            android:theme="@style/Theme.Branding.System.MmtTurquoise"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1298,6 +1914,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtTurquoiseCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt_turquoise"
+            android:roundIcon="@mipmap/ic_brand_mmt_turquoise_round"
+            android:theme="@style/Theme.Branding.System.MmtTurquoise"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtYellowYoutube"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -1318,6 +1948,20 @@
             android:icon="@mipmap/ic_brand_mmt_yellow"
             android:roundIcon="@mipmap/ic_brand_mmt_yellow_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtYellowYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt_yellow"
+            android:roundIcon="@mipmap/ic_brand_mmt_yellow_round"
+            android:theme="@style/Theme.Branding.System.MmtYellow"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1354,6 +1998,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtYellowRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_mmt_yellow"
+            android:roundIcon="@mipmap/ic_brand_mmt_yellow_round"
+            android:theme="@style/Theme.Branding.System.MmtYellow"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtYellowRvx"
             android:targetActivity=".MainActivity"
             android:label="RVX"
@@ -1374,6 +2032,20 @@
             android:icon="@mipmap/ic_brand_mmt_yellow"
             android:roundIcon="@mipmap/ic_brand_mmt_yellow_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtYellowRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_mmt_yellow"
+            android:roundIcon="@mipmap/ic_brand_mmt_yellow_round"
+            android:theme="@style/Theme.Branding.System.MmtYellow"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1410,6 +2082,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.MmtYellowYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_mmt_yellow"
+            android:roundIcon="@mipmap/ic_brand_mmt_yellow_round"
+            android:theme="@style/Theme.Branding.System.MmtYellow"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.MmtYellowCustom"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -1430,6 +2116,20 @@
             android:icon="@mipmap/ic_brand_mmt_yellow"
             android:roundIcon="@mipmap/ic_brand_mmt_yellow_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.MmtYellowCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_mmt_yellow"
+            android:roundIcon="@mipmap/ic_brand_mmt_yellow_round"
+            android:theme="@style/Theme.Branding.System.MmtYellow"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1466,6 +2166,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.RevancifyBlueYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_revancify_blue"
+            android:roundIcon="@mipmap/ic_brand_revancify_blue_round"
+            android:theme="@style/Theme.Branding.System.RevancifyBlue"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.RevancifyBlueRevancedExtended"
             android:targetActivity=".MainActivity"
             android:label="ReVanced Extended"
@@ -1486,6 +2200,20 @@
             android:icon="@mipmap/ic_brand_revancify_blue"
             android:roundIcon="@mipmap/ic_brand_revancify_blue_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.RevancifyBlueRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_revancify_blue"
+            android:roundIcon="@mipmap/ic_brand_revancify_blue_round"
+            android:theme="@style/Theme.Branding.System.RevancifyBlue"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1522,6 +2250,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.RevancifyBlueRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_revancify_blue"
+            android:roundIcon="@mipmap/ic_brand_revancify_blue_round"
+            android:theme="@style/Theme.Branding.System.RevancifyBlue"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.RevancifyBlueYoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="YouTube RVX"
@@ -1542,6 +2284,20 @@
             android:icon="@mipmap/ic_brand_revancify_blue"
             android:roundIcon="@mipmap/ic_brand_revancify_blue_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.RevancifyBlueYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_revancify_blue"
+            android:roundIcon="@mipmap/ic_brand_revancify_blue_round"
+            android:theme="@style/Theme.Branding.System.RevancifyBlue"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1578,6 +2334,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.RevancifyBlueCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_revancify_blue"
+            android:roundIcon="@mipmap/ic_brand_revancify_blue_round"
+            android:theme="@style/Theme.Branding.System.RevancifyBlue"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.RevancifyRedYoutube"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -1598,6 +2368,20 @@
             android:icon="@mipmap/ic_brand_revancify_red"
             android:roundIcon="@mipmap/ic_brand_revancify_red_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.RevancifyRedYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_revancify_red"
+            android:roundIcon="@mipmap/ic_brand_revancify_red_round"
+            android:theme="@style/Theme.Branding.System.RevancifyRed"
             android:enabled="true"
             android:exported="true">
             <intent-filter>
@@ -1634,6 +2418,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.RevancifyRedRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_revancify_red"
+            android:roundIcon="@mipmap/ic_brand_revancify_red_round"
+            android:theme="@style/Theme.Branding.System.RevancifyRed"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.RevancifyRedRvx"
             android:targetActivity=".MainActivity"
             android:label="RVX"
@@ -1654,6 +2452,20 @@
             android:icon="@mipmap/ic_brand_revancify_red"
             android:roundIcon="@mipmap/ic_brand_revancify_red_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.RevancifyRedRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_revancify_red"
+            android:roundIcon="@mipmap/ic_brand_revancify_red_round"
+            android:theme="@style/Theme.Branding.System.RevancifyRed"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1690,6 +2502,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.RevancifyRedYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_revancify_red"
+            android:roundIcon="@mipmap/ic_brand_revancify_red_round"
+            android:theme="@style/Theme.Branding.System.RevancifyRed"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.RevancifyRedCustom"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -1710,6 +2536,20 @@
             android:icon="@mipmap/ic_brand_revancify_red"
             android:roundIcon="@mipmap/ic_brand_revancify_red_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.RevancifyRedCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_revancify_red"
+            android:roundIcon="@mipmap/ic_brand_revancify_red_round"
+            android:theme="@style/Theme.Branding.System.RevancifyRed"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1746,6 +2586,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.SquidGameYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_squid_game"
+            android:roundIcon="@mipmap/ic_brand_squid_game_round"
+            android:theme="@style/Theme.Branding.System.SquidGame"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.SquidGameRevancedExtended"
             android:targetActivity=".MainActivity"
             android:label="ReVanced Extended"
@@ -1766,6 +2620,20 @@
             android:icon="@mipmap/ic_brand_squid_game"
             android:roundIcon="@mipmap/ic_brand_squid_game_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.SquidGameRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_squid_game"
+            android:roundIcon="@mipmap/ic_brand_squid_game_round"
+            android:theme="@style/Theme.Branding.System.SquidGame"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1802,6 +2670,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.SquidGameRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_squid_game"
+            android:roundIcon="@mipmap/ic_brand_squid_game_round"
+            android:theme="@style/Theme.Branding.System.SquidGame"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.SquidGameYoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="YouTube RVX"
@@ -1822,6 +2704,20 @@
             android:icon="@mipmap/ic_brand_squid_game"
             android:roundIcon="@mipmap/ic_brand_squid_game_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.SquidGameYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_squid_game"
+            android:roundIcon="@mipmap/ic_brand_squid_game_round"
+            android:theme="@style/Theme.Branding.System.SquidGame"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1858,6 +2754,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.SquidGameCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_squid_game"
+            android:roundIcon="@mipmap/ic_brand_squid_game_round"
+            android:theme="@style/Theme.Branding.System.SquidGame"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.VancedBlackYoutube"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -1878,6 +2788,20 @@
             android:icon="@mipmap/ic_brand_vanced_black"
             android:roundIcon="@mipmap/ic_brand_vanced_black_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.VancedBlackYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_vanced_black"
+            android:roundIcon="@mipmap/ic_brand_vanced_black_round"
+            android:theme="@style/Theme.Branding.System.VancedBlack"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1914,6 +2838,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.VancedBlackRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_vanced_black"
+            android:roundIcon="@mipmap/ic_brand_vanced_black_round"
+            android:theme="@style/Theme.Branding.System.VancedBlack"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.VancedBlackRvx"
             android:targetActivity=".MainActivity"
             android:label="RVX"
@@ -1934,6 +2872,20 @@
             android:icon="@mipmap/ic_brand_vanced_black"
             android:roundIcon="@mipmap/ic_brand_vanced_black_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.VancedBlackRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_vanced_black"
+            android:roundIcon="@mipmap/ic_brand_vanced_black_round"
+            android:theme="@style/Theme.Branding.System.VancedBlack"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -1970,6 +2922,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.VancedBlackYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_vanced_black"
+            android:roundIcon="@mipmap/ic_brand_vanced_black_round"
+            android:theme="@style/Theme.Branding.System.VancedBlack"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.VancedBlackCustom"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -1990,6 +2956,20 @@
             android:icon="@mipmap/ic_brand_vanced_black"
             android:roundIcon="@mipmap/ic_brand_vanced_black_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.VancedBlackCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_vanced_black"
+            android:roundIcon="@mipmap/ic_brand_vanced_black_round"
+            android:theme="@style/Theme.Branding.System.VancedBlack"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2026,6 +3006,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.VancedLightYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_vanced_light"
+            android:roundIcon="@mipmap/ic_brand_vanced_light_round"
+            android:theme="@style/Theme.Branding.System.VancedLight"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.VancedLightRevancedExtended"
             android:targetActivity=".MainActivity"
             android:label="ReVanced Extended"
@@ -2046,6 +3040,20 @@
             android:icon="@mipmap/ic_brand_vanced_light"
             android:roundIcon="@mipmap/ic_brand_vanced_light_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.VancedLightRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_vanced_light"
+            android:roundIcon="@mipmap/ic_brand_vanced_light_round"
+            android:theme="@style/Theme.Branding.System.VancedLight"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2082,6 +3090,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.VancedLightRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_vanced_light"
+            android:roundIcon="@mipmap/ic_brand_vanced_light_round"
+            android:theme="@style/Theme.Branding.System.VancedLight"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.VancedLightYoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="YouTube RVX"
@@ -2102,6 +3124,20 @@
             android:icon="@mipmap/ic_brand_vanced_light"
             android:roundIcon="@mipmap/ic_brand_vanced_light_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.VancedLightYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_vanced_light"
+            android:roundIcon="@mipmap/ic_brand_vanced_light_round"
+            android:theme="@style/Theme.Branding.System.VancedLight"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2138,6 +3174,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.VancedLightCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_vanced_light"
+            android:roundIcon="@mipmap/ic_brand_vanced_light_round"
+            android:theme="@style/Theme.Branding.System.VancedLight"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrAuroraYoutube"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -2158,6 +3208,20 @@
             android:icon="@mipmap/ic_brand_xisr_aurora"
             android:roundIcon="@mipmap/ic_brand_xisr_aurora_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrAuroraYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_xisr_aurora"
+            android:roundIcon="@mipmap/ic_brand_xisr_aurora_round"
+            android:theme="@style/Theme.Branding.System.XisrAurora"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2194,6 +3258,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrAuroraRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_xisr_aurora"
+            android:roundIcon="@mipmap/ic_brand_xisr_aurora_round"
+            android:theme="@style/Theme.Branding.System.XisrAurora"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrAuroraRvx"
             android:targetActivity=".MainActivity"
             android:label="RVX"
@@ -2214,6 +3292,20 @@
             android:icon="@mipmap/ic_brand_xisr_aurora"
             android:roundIcon="@mipmap/ic_brand_xisr_aurora_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrAuroraRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_xisr_aurora"
+            android:roundIcon="@mipmap/ic_brand_xisr_aurora_round"
+            android:theme="@style/Theme.Branding.System.XisrAurora"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2250,6 +3342,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrAuroraYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_xisr_aurora"
+            android:roundIcon="@mipmap/ic_brand_xisr_aurora_round"
+            android:theme="@style/Theme.Branding.System.XisrAurora"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrAuroraCustom"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -2270,6 +3376,20 @@
             android:icon="@mipmap/ic_brand_xisr_aurora"
             android:roundIcon="@mipmap/ic_brand_xisr_aurora_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrAuroraCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_xisr_aurora"
+            android:roundIcon="@mipmap/ic_brand_xisr_aurora_round"
+            android:theme="@style/Theme.Branding.System.XisrAurora"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2306,6 +3426,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrEvergreenYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_xisr_evergreen"
+            android:roundIcon="@mipmap/ic_brand_xisr_evergreen_round"
+            android:theme="@style/Theme.Branding.System.XisrEvergreen"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrEvergreenRevancedExtended"
             android:targetActivity=".MainActivity"
             android:label="ReVanced Extended"
@@ -2326,6 +3460,20 @@
             android:icon="@mipmap/ic_brand_xisr_evergreen"
             android:roundIcon="@mipmap/ic_brand_xisr_evergreen_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrEvergreenRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_xisr_evergreen"
+            android:roundIcon="@mipmap/ic_brand_xisr_evergreen_round"
+            android:theme="@style/Theme.Branding.System.XisrEvergreen"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2362,6 +3510,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrEvergreenRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_xisr_evergreen"
+            android:roundIcon="@mipmap/ic_brand_xisr_evergreen_round"
+            android:theme="@style/Theme.Branding.System.XisrEvergreen"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrEvergreenYoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="YouTube RVX"
@@ -2382,6 +3544,20 @@
             android:icon="@mipmap/ic_brand_xisr_evergreen"
             android:roundIcon="@mipmap/ic_brand_xisr_evergreen_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrEvergreenYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_xisr_evergreen"
+            android:roundIcon="@mipmap/ic_brand_xisr_evergreen_round"
+            android:theme="@style/Theme.Branding.System.XisrEvergreen"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2418,6 +3594,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrEvergreenCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_xisr_evergreen"
+            android:roundIcon="@mipmap/ic_brand_xisr_evergreen_round"
+            android:theme="@style/Theme.Branding.System.XisrEvergreen"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrSpecialYoutube"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -2438,6 +3628,20 @@
             android:icon="@mipmap/ic_brand_xisr_special"
             android:roundIcon="@mipmap/ic_brand_xisr_special_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrSpecialYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_xisr_special"
+            android:roundIcon="@mipmap/ic_brand_xisr_special_round"
+            android:theme="@style/Theme.Branding.System.XisrSpecial"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2474,6 +3678,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrSpecialRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_xisr_special"
+            android:roundIcon="@mipmap/ic_brand_xisr_special_round"
+            android:theme="@style/Theme.Branding.System.XisrSpecial"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrSpecialRvx"
             android:targetActivity=".MainActivity"
             android:label="RVX"
@@ -2494,6 +3712,20 @@
             android:icon="@mipmap/ic_brand_xisr_special"
             android:roundIcon="@mipmap/ic_brand_xisr_special_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrSpecialRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_xisr_special"
+            android:roundIcon="@mipmap/ic_brand_xisr_special_round"
+            android:theme="@style/Theme.Branding.System.XisrSpecial"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2530,6 +3762,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrSpecialYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_xisr_special"
+            android:roundIcon="@mipmap/ic_brand_xisr_special_round"
+            android:theme="@style/Theme.Branding.System.XisrSpecial"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrSpecialCustom"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -2550,6 +3796,20 @@
             android:icon="@mipmap/ic_brand_xisr_special"
             android:roundIcon="@mipmap/ic_brand_xisr_special_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrSpecialCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_xisr_special"
+            android:roundIcon="@mipmap/ic_brand_xisr_special_round"
+            android:theme="@style/Theme.Branding.System.XisrSpecial"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2586,6 +3846,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrWhiteYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_xisr_white"
+            android:roundIcon="@mipmap/ic_brand_xisr_white_round"
+            android:theme="@style/Theme.Branding.System.XisrWhite"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrWhiteRevancedExtended"
             android:targetActivity=".MainActivity"
             android:label="ReVanced Extended"
@@ -2606,6 +3880,20 @@
             android:icon="@mipmap/ic_brand_xisr_white"
             android:roundIcon="@mipmap/ic_brand_xisr_white_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrWhiteRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_xisr_white"
+            android:roundIcon="@mipmap/ic_brand_xisr_white_round"
+            android:theme="@style/Theme.Branding.System.XisrWhite"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2642,6 +3930,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrWhiteRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_xisr_white"
+            android:roundIcon="@mipmap/ic_brand_xisr_white_round"
+            android:theme="@style/Theme.Branding.System.XisrWhite"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrWhiteYoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="YouTube RVX"
@@ -2662,6 +3964,20 @@
             android:icon="@mipmap/ic_brand_xisr_white"
             android:roundIcon="@mipmap/ic_brand_xisr_white_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrWhiteYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_xisr_white"
+            android:roundIcon="@mipmap/ic_brand_xisr_white_round"
+            android:theme="@style/Theme.Branding.System.XisrWhite"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2698,6 +4014,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrWhiteCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_xisr_white"
+            android:roundIcon="@mipmap/ic_brand_xisr_white_round"
+            android:theme="@style/Theme.Branding.System.XisrWhite"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrWinterYoutube"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -2718,6 +4048,20 @@
             android:icon="@mipmap/ic_brand_xisr_winter"
             android:roundIcon="@mipmap/ic_brand_xisr_winter_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrWinterYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_xisr_winter"
+            android:roundIcon="@mipmap/ic_brand_xisr_winter_round"
+            android:theme="@style/Theme.Branding.System.XisrWinter"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2754,6 +4098,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrWinterRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_xisr_winter"
+            android:roundIcon="@mipmap/ic_brand_xisr_winter_round"
+            android:theme="@style/Theme.Branding.System.XisrWinter"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrWinterRvx"
             android:targetActivity=".MainActivity"
             android:label="RVX"
@@ -2774,6 +4132,20 @@
             android:icon="@mipmap/ic_brand_xisr_winter"
             android:roundIcon="@mipmap/ic_brand_xisr_winter_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrWinterRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_xisr_winter"
+            android:roundIcon="@mipmap/ic_brand_xisr_winter_round"
+            android:theme="@style/Theme.Branding.System.XisrWinter"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2810,6 +4182,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrWinterYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_xisr_winter"
+            android:roundIcon="@mipmap/ic_brand_xisr_winter_round"
+            android:theme="@style/Theme.Branding.System.XisrWinter"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrWinterCustom"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -2830,6 +4216,20 @@
             android:icon="@mipmap/ic_brand_xisr_winter"
             android:roundIcon="@mipmap/ic_brand_xisr_winter_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrWinterCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_xisr_winter"
+            android:roundIcon="@mipmap/ic_brand_xisr_winter_round"
+            android:theme="@style/Theme.Branding.System.XisrWinter"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2866,6 +4266,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrYellowYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_xisr_yellow"
+            android:roundIcon="@mipmap/ic_brand_xisr_yellow_round"
+            android:theme="@style/Theme.Branding.System.XisrYellow"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrYellowRevancedExtended"
             android:targetActivity=".MainActivity"
             android:label="ReVanced Extended"
@@ -2886,6 +4300,20 @@
             android:icon="@mipmap/ic_brand_xisr_yellow"
             android:roundIcon="@mipmap/ic_brand_xisr_yellow_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrYellowRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_xisr_yellow"
+            android:roundIcon="@mipmap/ic_brand_xisr_yellow_round"
+            android:theme="@style/Theme.Branding.System.XisrYellow"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2922,6 +4350,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrYellowRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_xisr_yellow"
+            android:roundIcon="@mipmap/ic_brand_xisr_yellow_round"
+            android:theme="@style/Theme.Branding.System.XisrYellow"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.XisrYellowYoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="YouTube RVX"
@@ -2942,6 +4384,20 @@
             android:icon="@mipmap/ic_brand_xisr_yellow"
             android:roundIcon="@mipmap/ic_brand_xisr_yellow_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.XisrYellowYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_xisr_yellow"
+            android:roundIcon="@mipmap/ic_brand_xisr_yellow_round"
+            android:theme="@style/Theme.Branding.System.XisrYellow"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -2978,6 +4434,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.XisrYellowCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_xisr_yellow"
+            android:roundIcon="@mipmap/ic_brand_xisr_yellow_round"
+            android:theme="@style/Theme.Branding.System.XisrYellow"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.YoutubeYoutube"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -2998,6 +4468,20 @@
             android:icon="@mipmap/ic_brand_youtube"
             android:roundIcon="@mipmap/ic_brand_youtube_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.YoutubeYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_youtube"
+            android:roundIcon="@mipmap/ic_brand_youtube_round"
+            android:theme="@style/Theme.Branding.System.Youtube"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -3034,6 +4518,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.YoutubeRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_youtube"
+            android:roundIcon="@mipmap/ic_brand_youtube_round"
+            android:theme="@style/Theme.Branding.System.Youtube"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.YoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="RVX"
@@ -3054,6 +4552,20 @@
             android:icon="@mipmap/ic_brand_youtube"
             android:roundIcon="@mipmap/ic_brand_youtube_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.YoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_youtube"
+            android:roundIcon="@mipmap/ic_brand_youtube_round"
+            android:theme="@style/Theme.Branding.System.Youtube"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -3090,6 +4602,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.YoutubeYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_youtube"
+            android:roundIcon="@mipmap/ic_brand_youtube_round"
+            android:theme="@style/Theme.Branding.System.Youtube"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.YoutubeCustom"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -3110,6 +4636,20 @@
             android:icon="@mipmap/ic_brand_youtube"
             android:roundIcon="@mipmap/ic_brand_youtube_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.YoutubeCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_youtube"
+            android:roundIcon="@mipmap/ic_brand_youtube_round"
+            android:theme="@style/Theme.Branding.System.Youtube"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -3146,6 +4686,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.YoutubeBlackYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_youtube_black"
+            android:roundIcon="@mipmap/ic_brand_youtube_black_round"
+            android:theme="@style/Theme.Branding.System.YoutubeBlack"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.YoutubeBlackRevancedExtended"
             android:targetActivity=".MainActivity"
             android:label="ReVanced Extended"
@@ -3166,6 +4720,20 @@
             android:icon="@mipmap/ic_brand_youtube_black"
             android:roundIcon="@mipmap/ic_brand_youtube_black_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.YoutubeBlackRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_youtube_black"
+            android:roundIcon="@mipmap/ic_brand_youtube_black_round"
+            android:theme="@style/Theme.Branding.System.YoutubeBlack"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -3202,6 +4770,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.YoutubeBlackRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_youtube_black"
+            android:roundIcon="@mipmap/ic_brand_youtube_black_round"
+            android:theme="@style/Theme.Branding.System.YoutubeBlack"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.YoutubeBlackYoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="YouTube RVX"
@@ -3222,6 +4804,20 @@
             android:icon="@mipmap/ic_brand_youtube_black"
             android:roundIcon="@mipmap/ic_brand_youtube_black_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.YoutubeBlackYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_youtube_black"
+            android:roundIcon="@mipmap/ic_brand_youtube_black_round"
+            android:theme="@style/Theme.Branding.System.YoutubeBlack"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -3258,6 +4854,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.YoutubeBlackCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_youtube_black"
+            android:roundIcon="@mipmap/ic_brand_youtube_black_round"
+            android:theme="@style/Theme.Branding.System.YoutubeBlack"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.VertexRedYoutube"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -3278,6 +4888,20 @@
             android:icon="@mipmap/ic_brand_vertex_red"
             android:roundIcon="@mipmap/ic_brand_vertex_red_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.VertexRedYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_vertex_red"
+            android:roundIcon="@mipmap/ic_brand_vertex_red_round"
+            android:theme="@style/Theme.Branding.System.VertexRed"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -3314,6 +4938,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.VertexRedRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_vertex_red"
+            android:roundIcon="@mipmap/ic_brand_vertex_red_round"
+            android:theme="@style/Theme.Branding.System.VertexRed"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.VertexRedRvx"
             android:targetActivity=".MainActivity"
             android:label="RVX"
@@ -3334,6 +4972,20 @@
             android:icon="@mipmap/ic_brand_vertex_red"
             android:roundIcon="@mipmap/ic_brand_vertex_red_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.VertexRedRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_vertex_red"
+            android:roundIcon="@mipmap/ic_brand_vertex_red_round"
+            android:theme="@style/Theme.Branding.System.VertexRed"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -3370,6 +5022,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.VertexRedYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_vertex_red"
+            android:roundIcon="@mipmap/ic_brand_vertex_red_round"
+            android:theme="@style/Theme.Branding.System.VertexRed"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.VertexRedCustom"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -3390,6 +5056,20 @@
             android:icon="@mipmap/ic_brand_vertex_red"
             android:roundIcon="@mipmap/ic_brand_vertex_red_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.VertexRedCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_vertex_red"
+            android:roundIcon="@mipmap/ic_brand_vertex_red_round"
+            android:theme="@style/Theme.Branding.System.VertexRed"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -3426,6 +5106,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.VertexBlackYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_vertex_black"
+            android:roundIcon="@mipmap/ic_brand_vertex_black_round"
+            android:theme="@style/Theme.Branding.System.VertexBlack"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.VertexBlackRevancedExtended"
             android:targetActivity=".MainActivity"
             android:label="ReVanced Extended"
@@ -3446,6 +5140,20 @@
             android:icon="@mipmap/ic_brand_vertex_black"
             android:roundIcon="@mipmap/ic_brand_vertex_black_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.VertexBlackRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_vertex_black"
+            android:roundIcon="@mipmap/ic_brand_vertex_black_round"
+            android:theme="@style/Theme.Branding.System.VertexBlack"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -3482,6 +5190,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.VertexBlackRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_vertex_black"
+            android:roundIcon="@mipmap/ic_brand_vertex_black_round"
+            android:theme="@style/Theme.Branding.System.VertexBlack"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.VertexBlackYoutubeRvx"
             android:targetActivity=".MainActivity"
             android:label="YouTube RVX"
@@ -3502,6 +5224,20 @@
             android:icon="@mipmap/ic_brand_vertex_black"
             android:roundIcon="@mipmap/ic_brand_vertex_black_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.VertexBlackYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_vertex_black"
+            android:roundIcon="@mipmap/ic_brand_vertex_black_round"
+            android:theme="@style/Theme.Branding.System.VertexBlack"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -3538,6 +5274,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.VertexBlackCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_vertex_black"
+            android:roundIcon="@mipmap/ic_brand_vertex_black_round"
+            android:theme="@style/Theme.Branding.System.VertexBlack"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.CustomYoutube"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -3558,6 +5308,20 @@
             android:icon="@mipmap/ic_brand_custom"
             android:roundIcon="@mipmap/ic_brand_custom_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.CustomYoutubeSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_custom"
+            android:roundIcon="@mipmap/ic_brand_custom_round"
+            android:theme="@style/Theme.Branding.System.Custom"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -3594,6 +5358,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.CustomRevancedExtendedSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="ReVanced Extended"
+            android:icon="@mipmap/ic_brand_custom"
+            android:roundIcon="@mipmap/ic_brand_custom_round"
+            android:theme="@style/Theme.Branding.System.Custom"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.CustomRvx"
             android:targetActivity=".MainActivity"
             android:label="RVX"
@@ -3614,6 +5392,20 @@
             android:icon="@mipmap/ic_brand_custom"
             android:roundIcon="@mipmap/ic_brand_custom_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.CustomRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="RVX"
+            android:icon="@mipmap/ic_brand_custom"
+            android:roundIcon="@mipmap/ic_brand_custom_round"
+            android:theme="@style/Theme.Branding.System.Custom"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -3650,6 +5442,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".branding.CustomYoutubeRvxSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube RVX"
+            android:icon="@mipmap/ic_brand_custom"
+            android:roundIcon="@mipmap/ic_brand_custom_round"
+            android:theme="@style/Theme.Branding.System.Custom"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".branding.CustomCustom"
             android:targetActivity=".MainActivity"
             android:label="YouTube"
@@ -3670,6 +5476,20 @@
             android:icon="@mipmap/ic_brand_custom"
             android:roundIcon="@mipmap/ic_brand_custom_round"
             android:theme="@style/Theme.Branding.Splashless"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".branding.CustomCustomSystemSplash"
+            android:targetActivity=".MainActivity"
+            android:label="YouTube"
+            android:icon="@mipmap/ic_brand_custom"
+            android:roundIcon="@mipmap/ic_brand_custom_round"
+            android:theme="@style/Theme.Branding.System.Custom"
             android:enabled="false"
             android:exported="true">
             <intent-filter>

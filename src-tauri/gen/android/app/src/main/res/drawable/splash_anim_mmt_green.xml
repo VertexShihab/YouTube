@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Extracted from the RVX APK animated-vector splash. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/splash_anim_mmt_green_vector">
+    <target android:name="background" android:animation="@animator/splash_anim_mmt_green_1">
+    </target>
+    <target android:name="red_circle" android:animation="@animator/splash_anim_mmt_green_2">
+    </target>
+    <target android:name="red_arrow_color" android:animation="@animator/splash_anim_mmt_green_3">
+    </target>
+    <target android:name="white_triangle_inside" android:animation="@animator/splash_anim_mmt_green_4">
+    </target>
+</animated-vector>

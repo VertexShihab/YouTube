@@ -72,48 +72,40 @@ jobs:
         with:
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.22
-            - Android: Home, Subscriptions and You now use the
-              approved concept design (featured hero, continue
-              watching, channel row, profile stats and library).
-            - Android: app icon is now the RVX Revancify Red
-              icon everywhere, including the installer dialog
-              and the default launcher alias.
-            - Android: Vertex Settings trimmed. Normally-unused
-              features removed (Gemini, voice-over translation,
-              custom filters, glass menus and similar), 54
-              categories down to 37. Theme settings stay full.
-            - Android: in-app updates. The app checks GitHub on
-              launch, shows What's new, downloads the APK with
-              progress and opens the system installer. Manual
-              check: Settings, About.
-            - Android: icon picker shows every icon; changing
-              icon/name updates the launcher icon and splash.
-            - Android: sign-in cookie handover fixed (Google
-              login now completes in the app), real signed-out
-              feed, Premium header removed, status bar no
-              longer covers the top bars, RVX bottom-nav icons
-              and Roboto font.
+            ## What's new in 1.3.23
+            - Android: every Vertex Settings option now works
+              or was removed. Must, Top, Moderate and Low
+              tiers wired: SponsorBlock auto-skip and seekbar
+              colours, DeArrow titles and thumbnails, Return
+              YouTube Dislike counts, ad category toggles,
+              Shorts playback, player buttons, seekbar,
+              miniplayer, fullscreen, downloads, captions,
+              swipe controls and feed filters.
+            - Android: RVX theme and RVX portrait/fullscreen
+              player, featured card removed, home order is
+              videos then Shorts in two rows.
+            - Android: per-icon RVX splash animations, Use as
+              system splash and Disable system splash on by
+              default, Revancify Red default icon.
+            - Android: profile picture on You page and header,
+              status bar, preview-data label, avatar flicker
+              and player duration fixes.
             - Android-only release: Windows was not rebuilt
               because nothing changed on desktop.
 
             ## Downloads
-            - Android (arm64): YouTube_1.3.22_arm64.apk.
-            - Windows: use the previous release installers.
+            - Android (arm64): YouTube_1.3.23_arm64.apk.
               Allow installs from your browser/files app if
               Android asks.
+            - Windows: use the previous release installers.
 
             ## Honest notes
-            - Sign-in uses YouTube's unofficial web API. It may
-              break when YouTube changes it, and Google may ask
-              you to sign in again. Android sign-in, background
-              playback, picture-in-picture, icon/name/splash
-              changes and real feed/playback still need testing
-              on a real phone; this build is not proven there yet.
-            - The Windows installers are unsigned, so Windows
-              SmartScreen may warn on first run. Choose
-              "More info" then "Run anyway" if you trust
-              this build.
+            - Android sign-in, background playback,
+              picture-in-picture, icon/name/splash changes,
+              in-app update install and real feed/playback
+              still need testing on a real phone; this build
+              is not proven there yet. The first in-app update
+              may ask to allow installs from YouTube.
           files: |
             target/release/bundle/nsis/*.exe
             target/release/bundle/msi/*.msi
@@ -181,9 +173,9 @@ jobs:
         run: |
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
           echo "built: $apk"
-          cp "$apk" "YouTube_1.3.22_arm64.apk"
-          ls -lh "YouTube_1.3.22_arm64.apk"
-          /usr/local/lib/android/sdk/build-tools/36.0.0/apksigner verify --print-certs "YouTube_1.3.22_arm64.apk" | head -n 5
+          cp "$apk" "YouTube_1.3.23_arm64.apk"
+          ls -lh "YouTube_1.3.23_arm64.apk"
+          /usr/local/lib/android/sdk/build-tools/36.0.0/apksigner verify --print-certs "YouTube_1.3.23_arm64.apk" | head -n 5
 
       - name: Publish APK to release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -191,33 +183,29 @@ jobs:
         with:
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.22
-            - Android: Home, Subscriptions and You now use the
-              approved concept design (featured hero, continue
-              watching, channel row, profile stats and library).
-            - Android: app icon is now the RVX Revancify Red
-              icon everywhere, including the installer dialog
-              and the default launcher alias.
-            - Android: Vertex Settings trimmed. Normally-unused
-              features removed (Gemini, voice-over translation,
-              custom filters, glass menus and similar), 54
-              categories down to 37. Theme settings stay full.
-            - Android: in-app updates. The app checks GitHub on
-              launch, shows What's new, downloads the APK with
-              progress and opens the system installer. Manual
-              check: Settings, About.
-            - Android: icon picker shows every icon; changing
-              icon/name updates the launcher icon and splash.
-            - Android: sign-in cookie handover fixed (Google
-              login now completes in the app), real signed-out
-              feed, Premium header removed, status bar no
-              longer covers the top bars, RVX bottom-nav icons
-              and Roboto font.
+            ## What's new in 1.3.23
+            - Android: every Vertex Settings option now works
+              or was removed. Must, Top, Moderate and Low
+              tiers wired: SponsorBlock auto-skip and seekbar
+              colours, DeArrow titles and thumbnails, Return
+              YouTube Dislike counts, ad category toggles,
+              Shorts playback, player buttons, seekbar,
+              miniplayer, fullscreen, downloads, captions,
+              swipe controls and feed filters.
+            - Android: RVX theme and RVX portrait/fullscreen
+              player, featured card removed, home order is
+              videos then Shorts in two rows.
+            - Android: per-icon RVX splash animations, Use as
+              system splash and Disable system splash on by
+              default, Revancify Red default icon.
+            - Android: profile picture on You page and header,
+              status bar, preview-data label, avatar flicker
+              and player duration fixes.
             - Android-only release: Windows was not rebuilt
               because nothing changed on desktop.
 
             ## Downloads
-            - Android (arm64): YouTube_1.3.22_arm64.apk.
+            - Android (arm64): YouTube_1.3.23_arm64.apk.
               Allow installs from your browser/files app if
               Android asks.
             - Windows: use the previous release installers.
@@ -230,4 +218,4 @@ jobs:
               is not proven there yet. The first in-app update
               may ask to allow installs from YouTube.
           files: |
-            YouTube_1.3.22_arm64.apk
+            YouTube_1.3.23_arm64.apk

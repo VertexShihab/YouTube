@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Extracted from the RVX APK animated-vector splash. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" >
+    <objectAnimator android:interpolator="@android:anim/overshoot_interpolator" android:duration="600" android:startOffset="200" android:valueFrom="0.0" android:valueTo="1.0" android:valueType="floatType" android:propertyName="scaleX">
+    </objectAnimator>
+    <objectAnimator android:interpolator="@android:anim/overshoot_interpolator" android:duration="600" android:startOffset="200" android:valueFrom="0.0" android:valueTo="1.0" android:valueType="floatType" android:propertyName="scaleY">
+    </objectAnimator>
+</set>

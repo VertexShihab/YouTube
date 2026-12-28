@@ -69,6 +69,8 @@ pub struct VideoDetails {
     pub duration_secs: u64,
     pub category: String,
     pub keywords: Vec<String>,
+    #[serde(default)]
+    pub is_live: bool,
 }
 
 /// A caption track of the watched video.
@@ -137,6 +139,9 @@ pub struct StreamChoice {
     /// the auto-quality ladder compare like with like; `width`
     /// still carries the real frame width.
     pub height: u32,
+    /// Format itag of the video rendition (0 when unknown).
+    #[serde(default)]
+    pub itag: u32,
     pub mime: String,
     /// Unix time (s) the URL expires, when known.
     pub expires_at: Option<u64>,
@@ -298,6 +303,9 @@ pub struct SponsorSegment {
     pub end: f64,
     pub category: String,
     pub video_duration: f64,
+    /// SponsorBlock segment UUID (voting / skip tracking).
+    #[serde(default)]
+    pub uuid: String,
 }
 
 /// Everything the watch page needs.
@@ -405,6 +413,9 @@ pub struct CommentsPage {
     /// comments are open. `None` = posting not offered by YouTube here.
     #[serde(default)]
     pub create_comment_params: Option<String>,
+    /// Comments carousel titles served with the page, when present.
+    #[serde(default)]
+    pub carousel: Vec<String>,
 }
 
 /// A playlist card.

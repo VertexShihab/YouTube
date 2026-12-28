@@ -75,8 +75,8 @@ pub struct PlayerInfo {
 pub async fn player_raw(client: &InnertubeClient, which: &Client, video_id: &str, session: Option<&Session>) -> Result<Value, YtError> {
     let mut body = json!({
         "videoId": video_id,
-        "contentCheckOk": true,
-        "racyCheckOk": true,
+        "contentCheckOk": client.viewer_discretion(),
+        "racyCheckOk": client.viewer_discretion(),
     });
     if which.name == "WEB" || which.name == "TVHTML5" {
         body["playbackContext"] = json!({"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}});
@@ -817,6 +817,7 @@ fn byte_range(v: &Value) -> Option<ByteRange> {
 /// renderer can play it through MSE and switch quality at segment
 /// boundaries. Fields the response does not carry stay empty.
 fn with_format_info(mut s: StreamChoice, f: &Value) -> StreamChoice {
+    s.itag = value_u64(&f["itag"]).unwrap_or(0).min(u32::MAX as u64) as u32;
     s.width = value_u64(&f["width"]).unwrap_or(0).min(u32::MAX as u64) as u32;
     s.bitrate = value_u64(&f["bitrate"]).filter(|b| *b > 0);
     s.content_length = value_u64(&f["contentLength"]).filter(|b| *b > 0);
@@ -1039,6 +1040,9 @@ pub fn player_details(resp: &Value, video_id: &str) -> VideoDetails {
         duration_secs: vd["lengthSeconds"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
         category: micro["category"].as_str().unwrap_or_default().to_owned(),
         keywords,
+        is_live: vd["isLiveContent"].as_bool().unwrap_or(false)
+            || vd["isLive"].as_bool().unwrap_or(false)
+            || micro.get("liveBroadcastDetails").is_some_and(|d| d["isLiveNow"].as_bool().unwrap_or(false)),
     }
 }
 
@@ -1369,8 +1373,8 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
     // (a `signatureCipher` or an `n` parameter), so a plain answer costs nothing.
     let mut body = json!({
         "videoId": video_id,
-        "contentCheckOk": true,
-        "racyCheckOk": true,
+        "contentCheckOk": client.viewer_discretion(),
+        "racyCheckOk": client.viewer_discretion(),
         "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}},
     });
     if let Ok(mut resp) = client.call(&WEB, "player", body.clone(), session).await {
