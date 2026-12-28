@@ -74,10 +74,18 @@ jobs:
           make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.24-beta.2 (beta)
+            ## What's new in 1.3.24-beta.3 (beta)
             - Beta build for phone testing. Stable latest
               stays on v1.3.23; this prerelease does not
               replace it and in-app update will not offer it.
+            - Android: Home feed fix (no preview-data
+              note or endless spinner in the app; slow
+              loads get an error with Retry), splash
+              animation now registers the selected icon
+              theme with the system (animation from the
+              second launch), and Settings / Vertex
+              Settings open reliably with an on-screen
+              error and Retry if rendering fails.
             - Android: native Kotlin/Media3 RVX player:
               portrait, fullscreen, miniplayer over Home
               and picture-in-picture, no title/channel
@@ -114,7 +122,7 @@ jobs:
             - Android-only build: Windows was not rebuilt.
 
             ## Downloads
-            - Android (arm64): YouTube_1.3.24-beta.2_arm64.apk.
+            - Android (arm64): YouTube_1.3.24-beta.3_arm64.apk.
               Allow installs from your browser/files app if
               Android asks.
 
@@ -190,9 +198,9 @@ jobs:
         run: |
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
           echo "built: $apk"
-          cp "$apk" "YouTube_1.3.24-beta.2_arm64.apk"
-          ls -lh "YouTube_1.3.24-beta.2_arm64.apk"
-          /usr/local/lib/android/sdk/build-tools/36.0.0/apksigner verify --print-certs "YouTube_1.3.24-beta.2_arm64.apk" | head -n 5
+          cp "$apk" "YouTube_1.3.24-beta.3_arm64.apk"
+          ls -lh "YouTube_1.3.24-beta.3_arm64.apk"
+          /usr/local/lib/android/sdk/build-tools/36.0.0/apksigner verify --print-certs "YouTube_1.3.24-beta.3_arm64.apk" | head -n 5
 
       - name: Publish APK to release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -202,10 +210,18 @@ jobs:
           make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.24-beta.2 (beta)
+            ## What's new in 1.3.24-beta.3 (beta)
             - Beta build for phone testing. Stable latest
               stays on v1.3.23; this prerelease does not
               replace it and in-app update will not offer it.
+            - Android: Home feed fix (no preview-data
+              note or endless spinner in the app; slow
+              loads get an error with Retry), splash
+              animation now registers the selected icon
+              theme with the system (animation from the
+              second launch), and Settings / Vertex
+              Settings open reliably with an on-screen
+              error and Retry if rendering fails.
             - Android: native Kotlin/Media3 RVX player:
               portrait, fullscreen, miniplayer over Home
               and picture-in-picture, no title/channel
@@ -242,7 +258,7 @@ jobs:
             - Android-only build: Windows was not rebuilt.
 
             ## Downloads
-            - Android (arm64): YouTube_1.3.24-beta.2_arm64.apk.
+            - Android (arm64): YouTube_1.3.24-beta.3_arm64.apk.
               Allow installs from your browser/files app if
               Android asks.
 
@@ -252,4 +268,4 @@ jobs:
               settings still need testing on a real phone;
               this build is not proven there yet.
           files: |
-            YouTube_1.3.24-beta.2_arm64.apk
+            YouTube_1.3.24-beta.3_arm64.apk

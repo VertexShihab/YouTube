@@ -41,7 +41,12 @@
     var forced = new URLSearchParams(search || "").get("preview") === "1";
     var host = (win.location && win.location.hostname) || "";
     var appHost = /tauri|asset/.test(host);
-    return forced || (!hasBridge && !win.__YOUTUBE_ANDROID__ && !appHost);
+    // The Kotlin JavascriptInterface is attached in
+    // onWebViewCreate, before any page script, while the
+    // __YOUTUBE_ANDROID__ flag script can race page scripts on
+    // Android. Either native marker means in-app, never mock.
+    var nativeShell = !!(win.__YOUTUBE_ANDROID__ || win.VertexNativeNative || win.__vertexNative);
+    return forced || (!hasBridge && !nativeShell && !appHost);
   }
   var preview = isPreview(window, location.search);
   if (preview) console.info("[vertex-mobile] preview data (no Tauri bridge)");
@@ -943,6 +948,10 @@
       var sv = activeShortEl.querySelector("video");
       if (sv) sv.pause();
     }
+    if (tab === "home") {
+      var feed = $("#home-feed");
+      if (feed && !feed.querySelector(".card") && !state.homeLoading) loadHome();
+    }
     if (tab === "subs") loadSubs();
     if (tab === "you") loadYou();
     paintShortsVisibility(); refreshFeedPlayback();
@@ -1286,7 +1295,9 @@
   var homeGen = 0;
   function loadHome(force) {
     var gen = ++homeGen;
+    state.homeLoading = true;
     $("#home-feed").innerHTML = skeleton(3);
+    var sentinel = $("#home-sentinel"); if (sentinel) sentinel.style.display = "none";
     // Real API whenever the bridge exists; mock only in preview.
     // A missing bridge inside the app rejects into the error
     // state below instead of throwing synchronously and leaving
@@ -1308,6 +1319,11 @@
         }
       });
     } else p = Promise.reject(new Error("Tauri backend unavailable"));
+    // A hung backend/network must not leave the spinner up
+    // forever: 25s deadline, then the error state with Retry.
+    p = Promise.race([p, new Promise(function (_, reject) {
+      setTimeout(function () { reject(new Error("Home feed timed out. Check your connection and try again.")); }, 25000);
+    })]);
     return p.then(function (page) {
       if (gen !== homeGen) return;
       // Signed-out home can come back empty (feed nudge only, or a
@@ -1324,10 +1340,11 @@
       }
     }).catch(function (e) {
       if (gen !== homeGen) return;
+      var snt = $("#home-sentinel"); if (snt) snt.style.display = "none";
       $("#home-feed").innerHTML = emptyHtml("Couldn't load home", String(e && e.message || e),
         '<button class="signin-btn" id="home-retry">Retry</button>');
       var r = $("#home-retry"); if (r) r.onclick = function () { loadHome(true); };
-    });
+    }).finally(function () { if (gen === homeGen) state.homeLoading = false; });
   }
   function loadHomeMore() {
     if (!state.homeContinuation || state.homeLoading || preview) return;
@@ -3560,22 +3577,26 @@
       }).join("") +
       "";
   }
-  function openVertexSettings() {
-    var n = window.__vertexNative;
-    if (false && !preview && n && n.openNativeSettings && VX.categories) { // native settings exited to launcher (video 7); web list only
-      // Full payload: every category with its items (child
-      // pages flattened, parent + hideInList set) so the
-      // native activity renders category pages itself and
-      // returns {changes, actions} — see applyNativeSettingsPick.
-      var cats = nativeSettingsCategories(VX.categories,
-        function (k) { return S.get(k); });
-      try {
-        if (n.openNativeSettings(JSON.stringify({ categories: cats,
-            dark: document.documentElement.dataset.theme !== "light",
-            title: resolvedSettingsName() }))) return;
-      } catch (e) {}
+  // Settings overlays open FIRST, then render inside a guard:
+  // a render throw must never look like "settings does not
+  // open" (phone beta.2: both Settings rows dead, no error).
+  function openSettingsHome() {
+    openOverlay("settings");
+    try { renderSettingsHome(); } catch (e) {
+      console.error("[vertex-mobile] settings render failed", e);
+      $("#settings-body").innerHTML = emptyHtml("Couldn't open Settings",
+        String(e && e.message || e),
+        '<button class="signin-btn" data-act="settings">Retry</button>');
     }
-    renderVertexHome(); openOverlay("vertex");
+  }
+  function openVertexSettings() {
+    openOverlay("vertex");
+    try { renderVertexHome(); } catch (e) {
+      console.error("[vertex-mobile] vertex settings render failed", e);
+      $("#vertex-body").innerHTML = emptyHtml("Couldn't open Vertex Settings",
+        String(e && e.message || e),
+        '<button class="signin-btn" data-act="vertex">Retry</button>');
+    }
   }
   window.__vertexNativeSettingsPick = function (json) {
     var pick = null;
@@ -3593,7 +3614,7 @@
       onChanged: onSettingChanged,
       action: settingAction,
       openCategory: function (id) {
-        if (id === "backup") { renderVertexHome(); openOverlay("vertex"); return; }
+        if (id === "backup") { openVertexSettings(); return; }
         renderCategory(id);
       }
     });
@@ -3694,10 +3715,17 @@
     if (!cat) return;
     state.category = catId;
     $("#category-title").textContent = cat.title;
-    $("#category-body").innerHTML =
-      (catId === "theme" ? brandingPreviewHtml() : "") +
-      cat.items.map(function (i) { return settingRowHtml(i, catId); }).join("");
     openOverlay("category");
+    try {
+      $("#category-body").innerHTML =
+        (catId === "theme" ? brandingPreviewHtml() : "") +
+        cat.items.map(function (i) { return settingRowHtml(i, catId); }).join("");
+    } catch (e) {
+      console.error("[vertex-mobile] category render failed", catId, e);
+      $("#category-body").innerHTML = emptyHtml("Couldn't open " + cat.title,
+        String(e && e.message || e),
+        '<button class="signin-btn" data-category="' + esc(catId) + '">Retry</button>');
+    }
   }
   function settingSearchHistory() {
     try { return JSON.parse(localStorage.getItem("vertex.settings-search-history") || "[]"); }
@@ -5817,7 +5845,7 @@
         if (a === "downloads") loadDownloads();
         if (a === "history") openLibrary("history");
         if (a === "about") checkForUpdate(true);
-        if (a === "settings") { renderSettingsHome(); openOverlay("settings"); }
+        if (a === "settings") { openSettingsHome(); }
         if (a === "search") { openOverlay("search"); setTimeout(function () { $("#search-input").focus(); }, 60); }
         if (a === "cast") toast("Cast needs the native shell");
         if (a === "bell") toast(state.account && state.account.signedIn ? "No new notifications" : "Sign in for notifications");
@@ -5996,17 +6024,30 @@
   }
   /* ---------------- init ---------------- */
   function init() {
-    applyTheme();
-    setTimeout(applyTheme, 300);
-    if (S.get("incognitoDefault")) applyIncognito(true, false);
-    syncPipNative();
-    showSplash();
-    applyBranding();
-    paintNavVisibility();
-    reportNativeNav();
-    wirePlayer();
-    wireGlobal();
-    wireTopGlobal();
+    // Every boot step isolated: one throw (phone-only stored
+    // state / native bridge shape) must not kill the rest —
+    // beta.2 phone had preview note + home spinner + dead
+    // Settings rows together, the signature of init dying
+    // before wireGlobal/startLoads/note-hide. Wiring first so
+    // taps work even if a later step fails.
+    var step = function (name, fn) {
+      try { fn(); } catch (e) {
+        console.error("[vertex-mobile] init step failed", name, e);
+      }
+    };
+    step("wireGlobal", wireGlobal);
+    step("wireTopGlobal", wireTopGlobal);
+    step("wirePlayer", wirePlayer);
+    step("applyTheme", applyTheme);
+    setTimeout(function () { step("applyTheme", applyTheme); }, 300);
+    step("incognito", function () {
+      if (S.get("incognitoDefault")) applyIncognito(true, false);
+    });
+    step("syncPipNative", syncPipNative);
+    step("showSplash", showSplash);
+    step("applyBranding", applyBranding);
+    step("paintNavVisibility", paintNavVisibility);
+    step("reportNativeNav", reportNativeNav);
     if (!preview && api.setViewerDiscretion)
       api.setViewerDiscretion(!!S.get("revanced_remove_viewer_discretion_dialog")).catch(function () {});
     var vt = $("#vertex-theme-toggle");
@@ -6016,13 +6057,16 @@
     };
     // Label mock data in browser preview; never in the app.
     var note = $("#preview-note");
-    if (note) note.style.display = preview ? "" : "none";
+    if (note) note.style.display = params.get("preview") === "1" ? "" : "none";
     if ("MutationObserver" in window) {
       new MutationObserver(scheduleDearrow)
         .observe(document.body, { childList: true, subtree: true });
     }
-    var startLoads = function () { loadHome(); loadYou(); };
-    var languageReady = applyLanguage(false);
+    var startLoads = function () {
+      step("loadHome", loadHome); step("loadYou", loadYou);
+    };
+    var languageReady = null;
+    step("applyLanguage", function () { languageReady = applyLanguage(false); });
     var cacheReady = S.get("rvx_clear_cache_on_startup") && api.clearCache
       ? api.clearCache().catch(function () {}) : Promise.resolve();
     Promise.allSettled([languageReady, cacheReady]).then(startLoads);
@@ -6036,12 +6080,14 @@
     }
     // Screenshot / deep-link entry: ?tab=watch|you|subs|shorts|settings|vertex|theme
     var tab = params.get("tab");
-    if (tab === "watch") openWatch(params.get("v") || "preview0");
-    else if (tab === "settings") { renderSettingsHome(); openOverlay("settings"); }
-    else if (tab === "vertex") { openVertexSettings(); }
-    else if (tab === "theme") { renderVertexHome(); renderCategory("theme"); }
-    else if (tab && TABS.indexOf(tab) >= 0) showTab(tab);
-    else applyStartPage();
+    step("startPage", function () {
+      if (tab === "watch") openWatch(params.get("v") || "preview0");
+      else if (tab === "settings") { openSettingsHome(); }
+      else if (tab === "vertex") { openVertexSettings(); }
+      else if (tab === "theme") { renderVertexHome(); renderCategory("theme"); }
+      else if (tab && TABS.indexOf(tab) >= 0) showTab(tab);
+      else applyStartPage();
+    });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();

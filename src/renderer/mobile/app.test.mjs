@@ -96,6 +96,10 @@ test("preview is mock only in a plain browser, never in the app", () => {
   assert.equal(isPreview({ __TAURI__: core, __YOUTUBE_ANDROID__: true }, ""), false);
   // In-app, bridge missing: error state, NOT mock.
   assert.equal(isPreview({ __YOUTUBE_ANDROID__: true }, ""), false);
+  // Native interface attached before page scripts, flag script
+  // raced: still in-app, never mock/preview note.
+  assert.equal(isPreview({ VertexNativeNative: {} }, ""), false);
+  assert.equal(isPreview({ __vertexNative: {} }, ""), false);
   // Plain browser: mock preview.
   assert.equal(isPreview({}, ""), true);
   // Core present but invoke missing counts as no bridge.
@@ -449,6 +453,22 @@ test("native player: JS hook + Kotlin Media3 shell wired", () => {
     import.meta.url), "utf8");
   assert.match(v31, /Theme\.Branding\.System\.RevancifyRed/);
   assert.match(v31, /splash_anim_revancify_red/);
+  assert.match(v31, /windowSplashScreenAnimationDuration">1500/);
+  // Root cause: android:theme on activity-alias is silently
+  // ignored, so the splash theme must be registered at
+  // runtime with setSplashScreenTheme (boot + branding change).
+  const main = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/MainActivity.kt",
+    import.meta.url), "utf8");
+  assert.match(main, /splashScreen\.setSplashScreenTheme\(theme\)/);
+  assert.match(main, /applyStoredSplashTheme\(\)/);
+  assert.match(main, /applySplashTheme\(icon, mode\)/);
+  const branding = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/Branding.kt",
+    import.meta.url), "utf8");
+  assert.match(branding,
+    /"revancify-red:systemsplash" to R\.style\.Theme_Branding_System_RevancifyRed/);
+  assert.equal((branding.match(/R\.style\.Theme_Branding/g) || []).length, 78);
 });
 
 test("native phase2-3: shorts/settings/scroll/login wired", () => {
@@ -624,7 +644,9 @@ test("native watch body + miniplayer wired in Kotlin and JS payload", () => {
   assert.match(app, /st\.mini && st\.closed/);
   assert.match(app, /__vertexNativeNav/);
   assert.match(app, /setNativeNav\(st\.tab, st\.visible, st\.dark, cfg\)/);
-  assert.match(app, /nativeSettingsCategories\(VX\.categories/);
+  // Native settings activity disabled (exited to launcher);
+  // Vertex Settings opens the web list, overlay-first.
+  assert.doesNotMatch(app, /openNativeSettings/);
   const kt = readFileSync(new URL(
     "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/NativePlayerActivity.kt",
     import.meta.url), "utf8");
@@ -876,4 +898,24 @@ test("portrait watch actions: compact like/dislike, download, share, rest", () =
   assert.ok(nOrder.every((i) => i > 0));
   assert.deepEqual([...nOrder].sort((a, b) => a - b), nOrder);
   assert.match(player, /small = true/);
+});
+
+test("settings open: overlay first, render guarded, init steps isolated", () => {
+  const app = read("app.js");
+  // Overlay opens before render; a render throw shows an
+  // error + Retry inside instead of a dead tap.
+  assert.match(app, /function openSettingsHome\(\) \{\s*openOverlay\("settings"\);\s*try \{ renderSettingsHome\(\); \}/);
+  assert.match(app, /function openVertexSettings\(\) \{\s*openOverlay\("vertex"\);\s*try \{ renderVertexHome\(\); \}/);
+  assert.match(app, /Couldn't open Settings/);
+  assert.match(app, /Couldn't open Vertex Settings/);
+  assert.doesNotMatch(app, /renderSettingsHome\(\); openOverlay\("settings"\)/);
+  assert.doesNotMatch(app, /renderVertexHome\(\); openOverlay\("vertex"\)/);
+  // Category page same contract.
+  assert.match(app, /openOverlay\("category"\);\s*try \{/);
+  // Init: wiring first, every step isolated so one throw
+  // cannot kill taps/loads (beta.2 phone signature).
+  const init = app.slice(app.indexOf("function init()"));
+  assert.ok(init.indexOf('step("wireGlobal"') < init.indexOf('step("applyTheme"'));
+  assert.match(init, /init step failed/);
+  assert.match(init, /step\("loadHome", loadHome\); step\("loadYou", loadYou\)/);
 });

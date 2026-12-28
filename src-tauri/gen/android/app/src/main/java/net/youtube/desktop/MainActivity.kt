@@ -215,10 +215,44 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  /**
+   * Register the selected icon's splash theme with the system.
+   * android:theme on an activity-alias is silently ignored by
+   * Android (only the target activity's theme counts), so the
+   * per-icon animated splash never played from the alias theme.
+   * SplashScreen.setSplashScreenTheme (API 31+) is the real
+   * route: the system stores it and uses it on the next cold
+   * start, whichever launcher alias starts the app.
+   */
+  private fun applySplashTheme(icon: String, mode: String) {
+    if (Build.VERSION.SDK_INT < 31) return
+    val theme = Branding.THEMES[icon + mode] ?: return
+    try { splashScreen.setSplashScreenTheme(theme) } catch (_: Exception) {}
+  }
+
+  private fun applyStoredSplashTheme() {
+    val prefs = getSharedPreferences(BRANDING_PREFS, Context.MODE_PRIVATE)
+    var icon = prefs.getString("icon", "revancify-red") ?: "revancify-red"
+    if (icon !in Branding.ICONS) icon = "revancify-red"
+    val useSystemSplash = prefs.getBoolean("useSystemSplash", true)
+    val disableSystemSplash = prefs.getBoolean("disableSystemSplash", true)
+    val splashStyle = prefs.getString("splashStyle", "Color")
+    val mode = when {
+      useSystemSplash && splashStyle != "Disabled" -> ":systemsplash"
+      disableSystemSplash -> ":splashless"
+      else -> ""
+    }
+    applySplashTheme(icon, mode)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     coldLaunch = savedInstanceState == null
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    // Existing installs: register the stored icon's splash
+    // animation for the next cold start even if settings are
+    // never opened again.
+    applyStoredSplashTheme()
     val filter = IntentFilter(ACTION_PIP_TOGGLE)
     if (Build.VERSION.SDK_INT >= 33) {
       registerReceiver(pipReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -412,6 +446,7 @@ class MainActivity : TauriActivity() {
           .putString("splashStyle", splashStyle)
           .apply()
         runOnUiThread {
+          applySplashTheme(icon, mode)
           // Enable target first: never zero launcher aliases.
           // Only components whose state actually changes are
           // toggled (390 aliases; a no-op boot must stay cheap
