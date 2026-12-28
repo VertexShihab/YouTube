@@ -1,23 +1,16 @@
-name: Build YouTube (Windows + Android)
+name: Build YouTube (Windows)
 
 on:
   push:
     tags:
       - 'v*'
   workflow_dispatch:
-    inputs:
-      platform:
-        description: Which platform to build
-        type: choice
-        default: all
-        options: [all, android, windows]
 
 permissions:
   contents: write
 
 jobs:
   build-windows:
-    if: ${{ inputs.platform != 'android' && !contains(github.event.head_commit.message, '[android-only]') }}
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -74,198 +67,10 @@ jobs:
           make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.24-beta.3 (beta)
-            - Beta build for phone testing. Stable latest
-              stays on v1.3.23; this prerelease does not
-              replace it and in-app update will not offer it.
-            - Android: Home feed fix (no preview-data
-              note or endless spinner in the app; slow
-              loads get an error with Retry), splash
-              animation now registers the selected icon
-              theme with the system (animation from the
-              second launch), and Settings / Vertex
-              Settings open reliably with an on-screen
-              error and Retry if rendering fails.
-            - Android: native Kotlin/Media3 RVX player:
-              portrait, fullscreen, miniplayer over Home
-              and picture-in-picture, no title/channel
-              name in miniplayer or PiP. No PiP/mini
-              button in the player: back or collapse
-              opens the miniplayer on the previous page,
-              minimizing the app enters PiP.
-            - Android: single tap toggles clean player
-              (all controls hide/show); pause, resume,
-              next and previous only from their buttons.
-              Captions button removed (captions stay in
-              the settings sheet); fullscreen gets the
-              desktop aspect-ratio button (Fit/Stretch/
-              Crop) and a smaller settings popup.
-            - Android: settings trimmed to must-haves
-              only (RVX theme, player, video, ads block,
-              SponsorBlock, quality, speed, captions,
-              downloads, background, PiP, DeArrow, return
-              dislike, Shorts hide, icon/name/splash):
-              562 items down to 106. Bottom navigation
-              stays Home, Shorts, Subscriptions,
-              Notifications, You.
-            - Android: portrait action row reordered
-              with compact Like/Dislike, then Download,
-              Share and the rest. Native player streams
-              now resolve through the local proxy, and
-              opening settings no longer exits the app.
-            - Android: splash animation fix (per-icon RVX
-              animations now resolve on Android 12+),
-              status-bar insets, scroll lock, faster
-              sign-in account paint, audio merge fix,
-              in-app update install fix; this beta still
-              needs one manual install.
-            - Android-only build: Windows was not rebuilt.
+            ## What's new
+            - Windows release.
 
-            ## Downloads
-            - Android (arm64): YouTube_1.3.24-beta.3_arm64.apk.
-              Allow installs from your browser/files app if
-              Android asks.
-
-            ## Honest notes
-            - Beta: native playback/audio, PiP, miniplayer,
-              Shorts, splash animation, rotation and
-              settings still need testing on a real phone;
-              this build is not proven there yet.
           files: |
             target/release/bundle/nsis/*.exe
             target/release/bundle/msi/*.msi
 
-  build-android:
-    if: ${{ inputs.platform != 'windows' && !contains(github.event.head_commit.message, '[windows-only]') }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Install Rust (stable + Android target)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "."
-          cache-on-failure: true
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Install NDK 27
-        run: |
-          SDKMANAGER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f | sort | tail -n 1)
-          echo "sdkmanager: $SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "ndk;27.3.13750724" "platforms;android-36" "build-tools;36.0.0"
-
-      - name: Install Tauri CLI (prebuilt)
-        run: |
-          version="2.13.0"
-          curl -fsSL -o cargo-tauri.tgz \
-            "https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v$version/cargo-tauri-x86_64-unknown-linux-gnu.tgz"
-          tar -xzf cargo-tauri.tgz -C "$HOME/.cargo/bin"
-          cargo tauri --version
-
-      - name: Decode release keystore
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/youtube-release.jks"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/youtube-release.jks" >> "$GITHUB_ENV"
-
-      - name: Build release APK (arm64)
-        working-directory: src-tauri
-        env:
-          NDK_HOME: /usr/local/lib/android/sdk/ndk/27.3.13750724
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: youtube
-          JAVA_TOOL_OPTIONS: -Djava.net.preferIPv4Stack=true
-          GRADLE_OPTS: -Djava.net.preferIPv4Stack=true
-          BINDGEN_EXTRA_CLANG_ARGS: --target=aarch64-linux-android24 --sysroot=/usr/local/lib/android/sdk/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/sysroot
-        run: |
-          sudo apt-get update && sudo apt-get install -y libclang-dev
-          cargo tauri android build --apk --target aarch64 --ci
-
-      - name: Rename and report APK
-        run: |
-          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
-          echo "built: $apk"
-          cp "$apk" "YouTube_1.3.24-beta.3_arm64.apk"
-          ls -lh "YouTube_1.3.24-beta.3_arm64.apk"
-          /usr/local/lib/android/sdk/build-tools/36.0.0/apksigner verify --print-certs "YouTube_1.3.24-beta.3_arm64.apk" | head -n 5
-
-      - name: Publish APK to release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v3
-        with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
-          name: YouTube ${{ github.ref_name }}
-          body: |
-            ## What's new in 1.3.24-beta.3 (beta)
-            - Beta build for phone testing. Stable latest
-              stays on v1.3.23; this prerelease does not
-              replace it and in-app update will not offer it.
-            - Android: Home feed fix (no preview-data
-              note or endless spinner in the app; slow
-              loads get an error with Retry), splash
-              animation now registers the selected icon
-              theme with the system (animation from the
-              second launch), and Settings / Vertex
-              Settings open reliably with an on-screen
-              error and Retry if rendering fails.
-            - Android: native Kotlin/Media3 RVX player:
-              portrait, fullscreen, miniplayer over Home
-              and picture-in-picture, no title/channel
-              name in miniplayer or PiP. No PiP/mini
-              button in the player: back or collapse
-              opens the miniplayer on the previous page,
-              minimizing the app enters PiP.
-            - Android: single tap toggles clean player
-              (all controls hide/show); pause, resume,
-              next and previous only from their buttons.
-              Captions button removed (captions stay in
-              the settings sheet); fullscreen gets the
-              desktop aspect-ratio button (Fit/Stretch/
-              Crop) and a smaller settings popup.
-            - Android: settings trimmed to must-haves
-              only (RVX theme, player, video, ads block,
-              SponsorBlock, quality, speed, captions,
-              downloads, background, PiP, DeArrow, return
-              dislike, Shorts hide, icon/name/splash):
-              562 items down to 106. Bottom navigation
-              stays Home, Shorts, Subscriptions,
-              Notifications, You.
-            - Android: portrait action row reordered
-              with compact Like/Dislike, then Download,
-              Share and the rest. Native player streams
-              now resolve through the local proxy, and
-              opening settings no longer exits the app.
-            - Android: splash animation fix (per-icon RVX
-              animations now resolve on Android 12+),
-              status-bar insets, scroll lock, faster
-              sign-in account paint, audio merge fix,
-              in-app update install fix; this beta still
-              needs one manual install.
-            - Android-only build: Windows was not rebuilt.
-
-            ## Downloads
-            - Android (arm64): YouTube_1.3.24-beta.3_arm64.apk.
-              Allow installs from your browser/files app if
-              Android asks.
-
-            ## Honest notes
-            - Beta: native playback/audio, PiP, miniplayer,
-              Shorts, splash animation, rotation and
-              settings still need testing on a real phone;
-              this build is not proven there yet.
-          files: |
-            YouTube_1.3.24-beta.3_arm64.apk

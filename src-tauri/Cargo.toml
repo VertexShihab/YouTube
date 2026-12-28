@@ -1,17 +1,9 @@
 [package]
 name = "youtube-tauri"
-version = "1.3.24-beta.3"
+version = "1.3.24"
 edition = "2021"
 description = "YouTube Desktop for Windows — Tauri v2 app with the YouTube backend in youtube-core."
 license = "GPL-3.0-only"
-
-# Tauri mobile entry: the Android activity loads this library
-# (cdylib -> libyoutube_lib.so, matching gen/android); desktop keeps
-# the existing bin in main.rs, which does not use the lib. The lib
-# (src/lib.rs) is the Android Phase 1 shell only — see its docs.
-[lib]
-name = "youtube_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -23,16 +15,6 @@ serde_json = "1"
 tauri-plugin-opener = "2"
 tokio = { version = "1", features = ["sync", "time", "macros"] }
 
-# Desktop-only shell pieces: tray icon, single-instance (auth
-# callback argv hand-off), the native downloads-folder picker and
-# desktop deep-link registration. None of these exist on Android;
-# lib.rs / yt_commands.rs cfg-gate every use. reqwest stays split
-# by target (below) so Android never gets native-roots/system-proxy
-# features from THIS crate — note youtube-core still declares
-# rustls-tls-native-roots unconditionally, and feature unification
-# turns it on for the shared reqwest build either way; fixing that
-# belongs in youtube-core/Cargo.toml (outside the Android shell).
-[target.'cfg(not(target_os = "android"))'.dependencies]
 # "socks" (item 34): enables SOCKS5 for the user proxy setting. It is
 # declared here, in the shell crate, and feature unification turns it on
 # for youtube-core's reqwest in the app build too — core alone (tests)
@@ -44,19 +26,6 @@ tauri-plugin-deep-link = "2"
 # Called from Rust only; the renderer gets no dialog permission.
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
-
-# Android: no tray-icon (desktop feature), bundled webpki roots
-# instead of the platform store (VertexTV precedent — the native
-# store is not readable the desktop way inside an app sandbox).
-[target.'cfg(target_os = "android")'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "gzip", "json", "socks"] }
-tauri = { version = "2", features = ["protocol-asset"] }
-# youtube-core's rquickjs (EJS solver) ships no prebuilt bindings
-# for aarch64-linux-android; the bindgen feature generates them
-# at build time (needs libclang on the build machine). Declared
-# here so feature unification enables it for youtube-core's
-# rquickjs on Android only — desktop builds are unchanged.
-rquickjs = { version = "0.15", features = ["bindgen"] }
 
 # Features 2/19 (media keys / Windows media overlay + keep screen
 # on): native SMTC session and SetThreadExecutionState, Windows

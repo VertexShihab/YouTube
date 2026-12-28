@@ -43,11 +43,6 @@ SponsorBlock skipping.
   `yt-player.js`, `yt-comments.js`, `yt-library.js`, `yt-channel.js`,
   `yt-settings.js`, `yt-state.js`, `yt.css`; the shell styles are the
   original `styles*.css` / `theme.js` / `accent.js` / `fonts.js`.
-- APK probe: `rvx-app-anddea-v21.45.90.apk` (`anddea.youtube` 21.45.90,
-  ReVanced-anddea patched YouTube) was probed for its client identity,
-  endpoints and ad-hiding patch list — see
-  [`docs/youtube-apk-probe.md`](docs/youtube-apk-probe.md). Its code is
-  not executed; it is reimplemented in Rust.
 
 ## Build
 
