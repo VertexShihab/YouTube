@@ -109,7 +109,13 @@
       channel: fail,
       action: fail,
       loginStart: fail,
-      loginCancel: function () { return Promise.resolve(); },
+      loginCookie: function (cookie) {
+      return invoke("yt_login_cookie", { cookie: String(cookie || "") }).then(function (status) {
+        if (status && status.signedIn) clearAccountResidue();
+        return invalidateEverything().then(function () { return status; });
+      });
+    },
+    loginCancel: function () { return Promise.resolve(); },
       logout: fail,
       streamProxy: fail,
       proxyBase: fail,

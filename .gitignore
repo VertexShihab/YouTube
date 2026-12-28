@@ -1,2 +1,5 @@
 /target/
 .DS_Store
+/keystore/
+docs/rvx-apk/
+docs/rvx-videos/

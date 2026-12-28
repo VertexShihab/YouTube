@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use youtube_core::youtube::clients::{VISIONOS, WEB};
@@ -261,6 +262,7 @@ pub fn err_string(e: YtError) -> String {
 /// The child is `<exe> --yt-login <profile dir>`; a reader thread collects its
 /// stdout, and this loop waits for the process to exit, polling the cancel flag
 /// and a 10-minute timeout.
+#[cfg(not(target_os = "android"))]
 async fn run_login_child(profile_dir: PathBuf, cancel: Arc<AtomicBool>) -> Outcome {
     let exe = match std::env::current_exe() {
         Ok(p) => p,
@@ -331,7 +333,19 @@ pub fn yt_status(state: State<'_, YtState>) -> YtStatus {
     }
 }
 
+/// Android Phase 1 stub: desktop sign-in spawns a WebView2 child
+/// process (`<exe> --yt-login <profile>`), which has no Android
+/// equivalent yet. The embedded-WebView cookie handover is the
+/// follow-up; until then the app browses signed-out (a session
+/// file already in app-data still loads via `yt_status`).
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn yt_login_start(_state: State<'_, YtState>) -> Result<YtStatus, String> {
+    Err("login_not_supported_on_android: sign-in is not available in the Android Phase 1 build yet".to_owned())
+}
+
 /// Opens the Google sign-in window and saves the session on success.
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub async fn yt_login_start(state: State<'_, YtState>) -> Result<YtStatus, String> {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -357,6 +371,19 @@ pub async fn yt_login_start(state: State<'_, YtState>) -> Result<YtStatus, Strin
         Outcome::Cancelled => Err("cancelled: sign-in was cancelled".to_owned()),
         Outcome::Failed(e) => Err(format!("login_failed: {e}")),
     }
+}
+
+/// Android sign-in cookie handover: the native WebView signs in
+/// and passes the cookie string here; same validation/storage as
+/// the desktop child-process flow. Cookie is never logged.
+#[tauri::command]
+pub fn yt_login_cookie(state: State<'_, YtState>, cookie: String) -> Result<YtStatus, String> {
+    let session = Session::new(cookie, 0, None);
+    if !session.has_auth_cookie() {
+        return Err("sign_in_required: the sign-in did not return a YouTube session cookie".to_owned());
+    }
+    state.set_session(Some(session));
+    Ok(yt_status(state))
 }
 
 /// Stops a running sign-in window.
@@ -1700,6 +1727,18 @@ async fn apply_downloads_dir_inner(
 /// (Rust side, so the renderer needs no dialog permission), move
 /// the downloads there and persist the choice. Cancelling the
 /// dialog returns `changed: false` with the current folder.
+/// Android: no native folder picker (dialog plugin is desktop
+/// only here); downloads stay in the app-specific folder.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn yt_downloads_folder_change(
+    _app: AppHandle,
+    _state: State<'_, YtState>,
+) -> Result<serde_json::Value, String> {
+    Err("downloads_folder_not_supported_on_android: downloads use the app folder on Android".to_owned())
+}
+
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub async fn yt_downloads_folder_change(
     app: AppHandle,

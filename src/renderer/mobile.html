@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>YouTube</title>
+<link rel="stylesheet" href="mobile/mobile.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- Home -->
+  <main class="screen on" id="screen-home">
+    <header class="topbar">
+      <div class="logo" id="home-logo"></div>
+      <button class="icon-btn" data-act="cast" aria-label="Cast">
+        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11v-2H3V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/></svg>
+      </button>
+      <button class="icon-btn" data-act="search" aria-label="Search">
+        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.7 4.7 1.4-1.4-4.7-4.7A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z"/></svg>
+      </button>
+    </header>
+    <nav class="chips" id="home-chips" aria-label="Feed filters"></nav>
+    <div class="preview-note" id="preview-note" style="display:none">Preview data — open in the app for the real feed.</div>
+    <div id="home-feed"></div>
+    <div id="home-sentinel" class="spinner-row" style="display:none"><div class="spin"></div></div>
+  </main>
+
+  <!-- Shorts -->
+  <main class="screen" id="screen-shorts" style="padding-bottom:var(--nav-h)">
+    <div class="shorts-feed" id="shorts-feed"></div>
+  </main>
+
+  <!-- Subscriptions -->
+  <main class="screen" id="screen-subs">
+    <header class="topbar">
+      <div class="logo" style="font-size:20px">Subscriptions</div>
+      <button class="icon-btn" data-act="cast" aria-label="Cast">
+        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11v-2H3V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/></svg>
+      </button>
+      <button class="icon-btn" data-act="search" aria-label="Search">
+        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.7 4.7 1.4-1.4-4.7-4.7A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z"/></svg>
+      </button>
+    </header>
+    <div id="subs-body"></div>
+  </main>
+
+  <!-- Notifications -->
+  <main class="screen" id="screen-notifications">
+    <header class="topbar"><div class="logo" style="font-size:20px">Notifications</div>
+      <button class="icon-btn" data-act="cast" aria-label="Cast"><svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11v-2H3V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/></svg></button>
+      <button class="icon-btn" data-act="search" aria-label="Search"><svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.7 4.7 1.4-1.4-4.7-4.7A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z"/></svg></button>
+    </header>
+    <div class="empty"><div class="big">No notifications</div><div>Sign in to see notifications from your subscriptions.</div></div>
+  </main>
+
+  <!-- You -->
+  <main class="screen" id="screen-you">
+    <header class="topbar">
+      <div class="logo" style="font-size:20px">You</div>
+      <button class="icon-btn" data-act="cast" aria-label="Cast">
+        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11v-2H3V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/></svg>
+      </button>
+      <button class="icon-btn" data-act="bell" aria-label="Notifications">
+        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 22a2.5 2.5 0 0 0 2.5-2.5h-5A2.5 2.5 0 0 0 12 22zm7-6v-5c0-3.1-1.6-5.6-4.5-6.3V4a2.5 2.5 0 1 0-5 0v.7C6.6 5.4 5 7.9 5 11v5l-2 2v1h18v-1z"/></svg>
+        <span class="notif-dot"></span>
+      </button>
+      <button class="icon-btn" data-act="search" aria-label="Search">
+        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.7 4.7 1.4-1.4-4.7-4.7A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z"/></svg>
+      </button>
+      <button class="icon-btn" data-act="settings" aria-label="Settings">
+        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L14.9 3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4L6.4 11a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
+      </button>
+    </header>
+    <div class="account-head" id="you-head"></div>
+    <div id="you-history"></div>
+    <div class="section-title" style="padding:0 14px">Your stuff</div>
+    <button class="list-row" data-act="downloads">
+      <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M11 3h2v10.2l3.6-3.6L18 11l-6 6-6-6 1.4-1.4L11 13.2zM5 19h14v2H5z"/></svg>
+      <span class="grow"><span class="t">Downloads</span><div class="s">Built-in downloader</div></span>
+    </button>
+    <button class="list-row" data-act="history">
+      <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5a7 7 0 1 1-6.3 4H3.5A9 9 0 1 0 12 3a9 9 0 0 0-8.5 6H1l4 4 4-4H6.2A7 7 0 0 1 12 5zm1 4h-2v6l5.2 3.1 1-1.7-4.2-2.5z"/></svg>
+      <span class="grow"><span class="t">History</span></span>
+    </button>
+    <button class="list-row" data-act="settings">
+      <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L14.9 3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4L6.4 11a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
+      <span class="grow"><span class="t">Settings</span><div class="s">Includes Vertex Settings</div></span>
+    </button>
+  </main>
+
+  <!-- Watch (player shell is fixed above; body scrolls under it) -->
+  <main class="screen" id="screen-watch">
+    <div class="watch-body" id="watch-body"></div>
+  </main>
+</div>
+
+<!-- Player: one surface for watch / mini / PiP -->
+<div id="player" data-aspect="Fit" style="display:none">
+  <div class="vid-wrap" style="position:relative;width:100%;height:100%">
+    <video id="video" playsinline preload="auto"></video>
+    <audio id="audio-track" preload="auto"></audio>
+    <div class="p-loading"><div class="spin"></div></div>
+    <div class="seek-flash left"></div>
+    <div class="seek-flash right"></div>
+    <div class="gesture-hud" id="gesture-hud"></div>
+    <div class="p-controls">
+      <div class="p-top">
+        <button class="p-btn" id="p-back" aria-label="Minimize">
+          <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <span style="flex:1"></span>
+        <button class="p-btn" id="p-pip" aria-label="Picture in picture">
+          <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="5" width="19" height="14" rx="2"/><rect x="12" y="12" width="7" height="4.5" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button class="p-btn" id="p-settings" aria-label="Player settings"><svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L14.9 3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4L6.4 11a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
+      </div>
+      <div class="p-mid">
+        <button class="p-skip" id="p-prev" aria-label="Previous"><svg class="ic" width="34" height="34" viewBox="0 0 24 24" fill="currentColor"><path d="M18 6l-8 6 8 6zM6 6h3v12H6z"/></svg></button>
+        <button class="p-big" id="p-play" aria-label="Play or pause"></button>
+        <button class="p-skip" id="p-next" aria-label="Next"><svg class="ic" width="34" height="34" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6l8 6-8 6zm9 0h3v12h-3z"/></svg></button>
+      </div>
+      <div class="p-bottom">
+        <div class="p-row">
+          <span id="p-time">0:00 / 0:00</span>
+          <span class="sp"></span>
+          <button class="p-btn" id="p-full" aria-label="Fullscreen">
+            <svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M4 9V4h5v2H6v3zm11-5h5v5h-2V6h-3zm5 11v5h-5v-2h3v-3zM9 20H4v-5h2v3h3z"/></svg>
+          </button>
+        </div>
+        <div class="seek-wrap" id="seek-wrap">
+          <div class="seek-track"><div class="seek-fill" id="seek-fill"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="mini-copy" id="mini-copy" style="display:none">
+    <div class="t" id="mini-title"></div>
+    <div class="c" id="mini-channel"></div>
+  </div>
+  <button class="icon-btn" id="mini-play" aria-label="Play or pause" style="display:none"></button>
+  <button class="icon-btn" id="mini-close" aria-label="Close player" style="display:none">
+    <svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7 2.9 18.3 9.2 12 2.9 5.7 4.3 4.3l6.3 6.3 6.3-6.3z"/></svg>
+  </button>
+  <div class="mini-progress" id="mini-progress" style="display:none"><i id="mini-fill"></i></div>
+</div>
+<style>
+  /* Mini layout: video thumb left, copy + controls right. The watch
+     layout keeps the copy/controls hidden (display:none inline). */
+  #player.mini .vid-wrap{width:calc(var(--mini-h)*16/9)!important;height:100%}
+  #player.mini #mini-copy,#player.mini #mini-play,#player.mini #mini-close{display:grid!important}
+  #player.mini #mini-copy{display:block!important}
+  #player.mini #mini-progress{display:block!important}
+  #player.watch #mini-copy,#player.watch #mini-play,#player.watch #mini-close,#player.watch #mini-progress{display:none!important}
+</style>
+
+<!-- Bottom nav -->
+<nav id="nav" aria-label="Main">
+  <button class="nav-btn on" data-tab="home">
+    <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></svg>
+    <span class="lbl">Home</span><span class="nav-dot"></span>
+  </button>
+  <button class="nav-btn" data-tab="shorts">
+    <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M10 3.5h4a5.5 5.5 0 0 1 5.5 5.5v6A5.5 5.5 0 0 1 14 20.5h-4A5.5 5.5 0 0 1 4.5 15V9A5.5 5.5 0 0 1 10 3.5zm.8 4.2v8.6L17 12z"/></svg>
+    <span class="lbl">Shorts</span><span class="nav-dot"></span>
+  </button>
+  <button class="nav-btn" data-tab="subs">
+    <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M4 7h16v2H4zm0 4h16v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zm6 2.2v4.6L14.5 15.5z"/></svg>
+    <span class="lbl">Subscriptions</span><span class="nav-dot"></span>
+  </button>
+  <button class="nav-btn" data-tab="notifications">
+    <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 22a2.5 2.5 0 0 0 2.5-2.5h-5A2.5 2.5 0 0 0 12 22zm7-6v-5c0-3.1-1.6-5.6-4.5-6.3V4a2.5 2.5 0 1 0-5 0v.7C6.6 5.4 5 7.9 5 11v5l-2 2v1h18v-1z"/></svg>
+    <span class="lbl">Notifications</span><span class="notif-dot" style="top:4px;right:calc(50% - 16px)"></span>
+  </button>
+  <button class="nav-btn" data-tab="you">
+    <span id="nav-you-icon">
+      <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2c-4.4 0-8 2.2-8 5v1h16v-1c0-2.8-3.6-5-8-5z"/></svg>
+    </span>
+    <span class="lbl">You</span><span class="nav-dot"></span>
+  </button>
+</nav>
+
+<!-- Search overlay -->
+<section class="overlay" id="overlay-search">
+  <div class="overlay-head">
+    <button class="icon-btn" data-back aria-label="Back">
+      <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 4.5 8 12l7.5 7.5-1.4 1.4L5.2 12l8.9-8.9z"/></svg>
+    </button>
+    <div class="search-box">
+      <input id="search-input" type="search" placeholder="Search YouTube" autocomplete="off" enterkeyhint="search">
+    </div>
+  </div>
+  <div id="search-body"></div>
+</section>
+
+<!-- Settings overlay -->
+<section class="overlay" id="overlay-settings">
+  <div class="overlay-head">
+    <button class="icon-btn" data-back aria-label="Back">
+      <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 4.5 8 12l7.5 7.5-1.4 1.4L5.2 12l8.9-8.9z"/></svg>
+    </button>
+    <div class="title">Settings</div>
+  </div>
+  <div id="settings-body"></div>
+</section>
+
+<!-- Vertex Settings overlay -->
+<section class="overlay" id="overlay-vertex">
+  <div class="overlay-head">
+    <button class="icon-btn" data-back aria-label="Back">
+      <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H5M11 5l-7 7 7 7"/></svg>
+    </button>
+    <div class="title" id="vertex-title">Vertex Settings</div><button class="icon-btn" aria-label="Language"><svg class="ic" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h9M7.5 3v2c0 3.5-2 6.8-4.5 8.5M5 8.5c1.2 2.3 3.4 4.3 6 5.5M12.5 21l4-9 4 9M14 17.5h5"/></svg></button><button class="icon-btn" id="vertex-theme-toggle" aria-label="Theme"><svg class="ic" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></button><button class="icon-btn" aria-label="Reset"><svg class="ic" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg></button>
+  </div>
+  <div class="vertex-search-wrap">
+    <div class="search-box">
+      <svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+      <input id="vertex-search" type="search" placeholder="Search settings" autocomplete="off">
+    </div>
+  </div>
+  <div id="vertex-search-results"></div>
+  <div id="vertex-body"></div>
+</section>
+
+<!-- Vertex Settings category overlay -->
+<section class="overlay" id="overlay-category">
+  <div class="overlay-head">
+    <button class="icon-btn" data-back aria-label="Back">
+      <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 4.5 8 12l7.5 7.5-1.4 1.4L5.2 12l8.9-8.9z"/></svg>
+    </button>
+    <div class="title" id="category-title"></div>
+  </div>
+  <div id="category-body"></div>
+</section>
+
+<!-- Downloads overlay -->
+<section class="overlay" id="overlay-downloads">
+  <div class="overlay-head">
+    <button class="icon-btn" data-back aria-label="Back">
+      <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 4.5 8 12l7.5 7.5-1.4 1.4L5.2 12l8.9-8.9z"/></svg>
+    </button>
+    <div class="title">Downloads</div>
+  </div>
+  <div id="downloads-body"></div>
+</section>
+
+<!-- Bottom sheet -->
+<div class="sheet-wrap" id="sheet-wrap">
+  <div class="sheet"><div class="grab"></div><div id="sheet-body"></div></div>
+</div>
+
+<div class="dialog-wrap" id="dialog-wrap"><div class="dialog" id="dialog-body"></div></div>
+<div id="toast" role="status"></div>
+
+<script src="yt-bridge.js"></script>
+<script src="mobile/icons.js"></script>
+<script src="mobile/rvx-icons.js"></script>
+<script src="mobile/settings.js"></script>
+<script src="mobile/mock.js"></script>
+<script src="mobile/app.js"></script>
+</body>
+</html>

@@ -2520,6 +2520,7 @@ fn main() {
             yt_commands::yt_channel,
             yt_commands::yt_action,
             yt_commands::yt_login_start,
+            yt_commands::yt_login_cookie,
             yt_commands::yt_login_cancel,
             yt_commands::yt_logout,
             yt_commands::yt_set_incognito,
