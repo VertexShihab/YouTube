@@ -55,6 +55,7 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.session.MediaSession
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import java.net.HttpURLConnection
 import java.net.URL
@@ -104,9 +105,11 @@ import kotlin.math.roundToInt
  * comment|channel,on,commentId,at} for watch-body taps. JS
  * runs the same handlers as the WebView watch page.
  *
- * Player rules (Shihab, standing): tap toggles chrome only,
- * never pauses; pause = centre button only. Double-tap sides
- * seek. Settings sheet is ours (Quality/Speed/Captions).
+ * Player rules (Shihab, standing): single tap anywhere on
+ * the player surface (buttons/seekbar excluded) toggles
+ * chrome clean on/off immediately; tap never pauses/resumes
+ * and never goes prev/next — those are button-only.
+ * Settings sheet is ours (Quality/Speed/Captions).
  */
 class NativePlayerActivity : Activity() {
 
@@ -119,9 +122,8 @@ class NativePlayerActivity : Activity() {
   private lateinit var chrome: FrameLayout
   private lateinit var playBtn: ImageView
   private var collapseBtn: ImageView? = null
-  private var pipBtnView: ImageView? = null
+  private var aspectBtnView: ImageView? = null
   private var fsBtnView: ImageView? = null
-  private var seekAccumSec = 0
   private lateinit var timeLabel: TextView
   private lateinit var titleLabel: TextView
   private lateinit var seekBar: SeekBar
@@ -144,6 +146,7 @@ class NativePlayerActivity : Activity() {
   private var scrubbing = false
   private var captionsOn = false
   private var subtitleIndex = 0
+  private var aspectMode = "Fit"
   private var speed = 1f
   private var ended = false
   private var inPip = false
@@ -185,6 +188,8 @@ class NativePlayerActivity : Activity() {
     streams = payload.optJSONArray("streams") ?: JSONArray()
     captionsOn = payload.optBoolean("captionsOn", false)
     subtitleIndex = payload.optInt("captionIndex", 0).coerceAtLeast(0)
+    aspectMode = payload.optString("aspectMode", "Fit")
+      .takeIf { it in listOf("Fit", "Stretch", "Crop") } ?: "Fit"
     speed = payload.optDouble("speed", 1.0).toFloat().coerceIn(0.1f, 8f)
     darkTheme = payload.optBoolean("dark", true)
     liked = payload.optBoolean("liked", false)
@@ -285,15 +290,19 @@ class NativePlayerActivity : Activity() {
         ViewGroup.LayoutParams.MATCH_PARENT, dp(72), Gravity.BOTTOM)
     })
     // Top row: collapse (portrait) / title (fullscreen) left,
-    // PiP + settings gear right — RVX portrait layout.
+    // settings gear right — RVX portrait layout.
+    // No PiP/mini button in the player (user order
+    // 2026-12-28): back or the collapse chevron goes to the
+    // miniplayer over the previous page; PiP activates only
+    // when the app itself is minimized while playing.
+    // No captions button in either player (user order
+    // 2026-12-28): captions live in the settings sheet.
+    // Fullscreen gets an aspect-ratio button instead, in
+    // the bottom row level with the fullscreen button.
     val collapse = iconBtn(R.drawable.player_collapse).apply {
       collapseBtn = this
       layoutParams = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.START)
-      // RVX collapse = in-app miniplayer; PiP stays on its own
-      // button. Mini disabled in settings -> old PiP/finish.
-      setOnClickListener {
-        if (miniEnabled()) enterMini() else enterPipOrFinish()
-      }
+      setOnClickListener { enterMini() }
     }
     titleLabel = TextView(this).apply {
       text = payload.optString("title")
@@ -305,22 +314,15 @@ class NativePlayerActivity : Activity() {
       visibility = View.GONE
       layoutParams = FrameLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, dp(48), Gravity.TOP or Gravity.START).apply {
-        leftMargin = dp(12); rightMargin = dp(104); topMargin = dp(10)
+        leftMargin = dp(12); rightMargin = dp(56); topMargin = dp(10)
       }
-    }
-    val pipBtn = iconBtn(R.drawable.player_pip).apply {
-      pipBtnView = this
-      layoutParams = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply {
-        rightMargin = dp(48)
-      }
-      setOnClickListener { enterPipOrFinish() }
     }
     val gear = iconBtn(R.drawable.player_settings).apply {
       layoutParams = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END)
       setOnClickListener { showSheet() }
     }
     chrome.addView(collapse); chrome.addView(titleLabel)
-    chrome.addView(pipBtn); chrome.addView(gear)
+    chrome.addView(gear)
 
     // Centre: prev / play / next.
     val centre = LinearLayout(this).apply {
@@ -385,6 +387,17 @@ class NativePlayerActivity : Activity() {
         Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(22) }
       setOnClickListener { setFullscreen(!fullscreen) }
     }
+    // Aspect-ratio button: fullscreen only, bottom row level
+    // with the fullscreen button (user order 2026-12-28).
+    val aspectBtn = iconBtn(R.drawable.player_aspect).apply {
+      aspectBtnView = this
+      visibility = View.GONE
+      layoutParams = FrameLayout.LayoutParams(dp(48), dp(40),
+        Gravity.BOTTOM or Gravity.END).apply {
+        rightMargin = dp(48); bottomMargin = dp(22)
+      }
+      setOnClickListener { cycleAspect() }
+    }
     seekBar = SeekBar(this).apply {
       max = 1000
       progressDrawable.setTint(0xFFCC0000.toInt()) // APK inline_time_bar_played_not_highlighted_color
@@ -409,7 +422,9 @@ class NativePlayerActivity : Activity() {
         }
       })
     }
-    chrome.addView(timeLabel); chrome.addView(fsBtn); chrome.addView(seekBar)
+    chrome.addView(timeLabel); chrome.addView(aspectBtn)
+    chrome.addView(fsBtn); chrome.addView(seekBar)
+    applyAspect()
     playerBox.addView(chrome)
 
     // Settings sheet (ours): Quality / Speed / Captions.
@@ -572,22 +587,24 @@ class NativePlayerActivity : Activity() {
 
   private fun paintLikeChips() {
     likeChip?.let {
-      it.background = roundedBg(if (liked) textColor() else chipColor(), 18)
+      it.background = roundedBg(if (liked) textColor() else chipColor(), 16)
       it.setTextColor(if (liked) bgColor() else textColor())
     }
     dislikeChip?.let {
-      it.background = roundedBg(if (disliked) textColor() else chipColor(), 18)
+      it.background = roundedBg(if (disliked) textColor() else chipColor(), 16)
       it.setTextColor(if (disliked) bgColor() else textColor())
     }
   }
 
-  private fun actionChip(label: String, onTap: () -> Unit): TextView =
+  private fun actionChip(label: String, small: Boolean = false,
+      onTap: () -> Unit): TextView =
     TextView(this).apply {
       text = label
-      textSize = 14f
+      textSize = if (small) 12.5f else 14f
       setTextColor(textColor())
-      background = roundedBg(chipColor(), 18)
-      setPadding(dp(14), dp(8), dp(14), dp(8))
+      background = roundedBg(chipColor(), if (small) 16 else 18)
+      if (small) setPadding(dp(10), dp(6), dp(10), dp(6))
+      else setPadding(dp(14), dp(8), dp(14), dp(8))
       layoutParams = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.WRAP_CONTENT,
         ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -655,15 +672,17 @@ class NativePlayerActivity : Activity() {
     }
     below.addView(channelRow)
 
-    // Action row: Like/Dislike/Share/Save/Download, counts only
-    // when the payload really has them.
+    // Action row: compact Like/Dislike, then Download, Share,
+    // Save. Counts only when the payload really has them.
     val actions = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
     }
     if (shown("like")) {
       val count = payload.optString("likeCountText")
       likeChip = actionChip(
-        if (count.isNotEmpty()) "▲ $count" else "▲ Like") {
+        if (count.isNotEmpty()) "▲ $count" else "▲ Like",
+        small = true) {
         liked = !liked
         if (liked) disliked = false
         paintLikeChips()
@@ -674,7 +693,8 @@ class NativePlayerActivity : Activity() {
     if (shown("dislike")) {
       val count = payload.optString("dislikeCountText")
       dislikeChip = actionChip(
-        if (count.isNotEmpty()) "▼ $count" else "▼") {
+        if (count.isNotEmpty()) "▼ $count" else "▼",
+        small = true) {
         disliked = !disliked
         if (disliked) liked = false
         paintLikeChips()
@@ -683,15 +703,15 @@ class NativePlayerActivity : Activity() {
       actions.addView(dislikeChip)
     }
     paintLikeChips()
-    if (shown("share")) {
-      actions.addView(actionChip("↗ Share") { recordAction("share") })
-    }
     if (shown("download")) {
       actions.addView(actionChip("↓ Download") {
         recordAction("download")
         Toast.makeText(this, "Download starts in the app",
           Toast.LENGTH_SHORT).show()
       })
+    }
+    if (shown("share")) {
+      actions.addView(actionChip("↗ Share") { recordAction("share") })
     }
     if (shown("save")) {
       actions.addView(actionChip("＋ Save") { recordAction("save") })
@@ -880,9 +900,6 @@ class NativePlayerActivity : Activity() {
    * kept only as the PiP-transition surface. State returns
    * mini:true + miniOverHome so JS hides its web mini. */
 
-  private fun miniEnabled(): Boolean =
-    payload.optJSONObject("mini")?.optBoolean("enabled", false) ?: false
-
   private fun miniWidthPx(): Int {
     val dip = payload.optJSONObject("mini")?.optInt("widthDip", 192) ?: 192
     val screenDip = resources.displayMetrics.widthPixels /
@@ -981,6 +998,7 @@ class NativePlayerActivity : Activity() {
       .put("speed", speed.toDouble())
       .put("captionsOn", captionsOn)
       .put("captionIndex", subtitleIndex)
+      .put("aspectMode", aspectMode)
       .put("miniPlaying", player.playWhenReady)
     miniHandoff = handoff.toString()
     saveState()
@@ -1078,12 +1096,13 @@ class NativePlayerActivity : Activity() {
       belowBox.visibility = View.GONE
       titleLabel.visibility =
         if (fullscreen) View.VISIBLE else View.GONE
-      // Fullscreen RVX top row is title + gear only: collapse
-      // and PiP belong to the portrait player.
+      // Fullscreen RVX top row is title + gear only:
+      // collapse belongs to the portrait player. The
+      // aspect button belongs to fullscreen only.
       collapseBtn?.visibility =
         if (fullscreen || inPip) View.GONE else View.VISIBLE
-      pipBtnView?.visibility =
-        if (fullscreen || inPip) View.GONE else View.VISIBLE
+      aspectBtnView?.visibility =
+        if (fullscreen && !inPip) View.VISIBLE else View.GONE
       fsBtnView?.setImageResource(
         if (fullscreen) R.drawable.player_fullscreen_exit
         else R.drawable.player_fullscreen)
@@ -1093,7 +1112,7 @@ class NativePlayerActivity : Activity() {
       belowBox.visibility = View.VISIBLE
       titleLabel.visibility = View.GONE
       collapseBtn?.visibility = View.VISIBLE
-      pipBtnView?.visibility = View.VISIBLE
+      aspectBtnView?.visibility = View.GONE
     }
     playerBox.layoutParams = lp
   }
@@ -1103,8 +1122,6 @@ class NativePlayerActivity : Activity() {
   private var downX = 0f
   private var downY = 0f
   private var downAt = 0L
-  private var lastTapAt = 0L
-  private var lastTapX = 0f
   private var swipeMode = 0 // 0 none, 1 brightness, 2 volume
   private var startBrightness = 0.5f
   private var startVolume = 0.5f
@@ -1180,36 +1197,11 @@ class NativePlayerActivity : Activity() {
           } else if (swipeMode == 0 &&
             ev.eventTime - downAt < 300 &&
             abs(ev.x - downX) < dp(16) && abs(ev.y - downY) < dp(16)) {
-            // Tap: chrome toggle only, never pause. A second
-            // tap on a side seeks instead.
-            if (sheet.visibility == View.VISIBLE) {
-              sheet.visibility = View.GONE
-              lastTapAt = 0
-            } else if (ev.eventTime - lastTapAt < 320 &&
-              abs(ev.x - lastTapX) < w / 3) {
-              if (ev.x < w / 3 || ev.x > w * 2 / 3) {
-                // RVX double-tap accumulates 10/20/30s on
-                // repeated side taps instead of resetting.
-                val dir = if (ev.x < w / 3) -1 else 1
-                seekAccumSec = if (seekAccumSec * dir > 0)
-                  seekAccumSec + dir * 10 else dir * 10
-                seekBy(dir * 10_000L)
-                showHud((if (seekAccumSec > 0) "+" else "") +
-                  seekAccumSec + "s")
-                lastTapAt = ev.eventTime; lastTapX = ev.x
-              } else { toggleControls(); lastTapAt = 0; seekAccumSec = 0 }
-            } else {
-              lastTapAt = ev.eventTime; lastTapX = ev.x
-              if (!controlsVisible) {
-                // Showing chrome needs no double-tap wait; a
-                // second side tap still seeks via lastTapAt.
-                pokeControls()
-              } else {
-                handler.postDelayed({
-                  if (lastTapAt != 0L) { lastTapAt = 0; toggleControls() }
-                }, 330)
-              }
-            }
+            // Single tap anywhere except buttons/seekbar
+            // (those consume their own touches): toggle
+            // chrome clean immediately. Never pause/resume,
+            // never prev/next, no double-tap seek wait.
+            toggleControls()
           }
           swipeMode = 0
           true
@@ -1440,9 +1432,12 @@ class NativePlayerActivity : Activity() {
   /* ---------------- chrome / sheet ---------------- */
 
   private fun toggleControls() {
-    controlsVisible = !controlsVisible
-    chrome.visibility = if (controlsVisible) View.VISIBLE else View.GONE
-    if (controlsVisible) pokeControls()
+    if (controlsVisible) {
+      controlsVisible = false
+      handler.removeCallbacks(hideControls)
+      sheet.visibility = View.GONE
+      chrome.visibility = View.GONE
+    } else pokeControls()
   }
 
   private fun pokeControls() {
@@ -1490,6 +1485,26 @@ class NativePlayerActivity : Activity() {
       setPadding(dp(14), dp(12), dp(14), dp(12))
       setOnClickListener { onTap() }
     }
+
+  /* Aspect ratio: Fit never cuts, Stretch fills, Crop is
+     the only cut mode. Video surface only. */
+  private fun applyAspect() {
+    if (!::playerView.isInitialized) return
+    playerView.resizeMode = when (aspectMode) {
+      "Stretch" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+      "Crop" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+      else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+    }
+  }
+
+  private fun cycleAspect() {
+    val modes = listOf("Fit", "Stretch", "Crop")
+    aspectMode = modes[(modes.indexOf(aspectMode) + 1) % modes.size]
+    applyAspect()
+    showHud("Aspect: $aspectMode")
+    pokeControls()
+    saveState()
+  }
 
   private fun showSheet() {
     sheet.removeAllViews()
@@ -1550,6 +1565,10 @@ class NativePlayerActivity : Activity() {
         }
       })
     }
+    sheet.addView(sheetRow("Aspect ratio", aspectMode) {
+      cycleAspect()
+      showSheet()
+    })
     sheet.visibility = View.VISIBLE
     pokeControls()
   }
@@ -1638,19 +1657,6 @@ class NativePlayerActivity : Activity() {
     }
   }
 
-  private fun enterPipOrFinish() {
-    // RVX PiP works paused too; only finish when PiP is
-    // unsupported.
-    if (pipSupported()) {
-      try {
-        enterPictureInPictureMode(pipParams())
-        return
-      } catch (_: Exception) {}
-    }
-    saveState()
-    finish()
-  }
-
   private var pipReceiver: BroadcastReceiver? = null
   private fun registerPipReceiver() {
     val receiver = object : BroadcastReceiver() {
@@ -1696,11 +1702,13 @@ class NativePlayerActivity : Activity() {
 
   @Deprecated("Deprecated in Java")
   override fun onBackPressed() {
+    // Back = miniplayer over the previous page (user order
+    // 2026-12-28), fullscreen included: enterMini leaves
+    // fullscreen first, then hands off and finishes.
     when {
       sheet.visibility == View.VISIBLE -> sheet.visibility = View.GONE
       miniMode -> exitMini()
-      fullscreen -> setFullscreen(false)
-      else -> { saveState(); finish() }
+      else -> enterMini()
     }
   }
 
@@ -1789,6 +1797,7 @@ class NativePlayerActivity : Activity() {
       .put("label", cur?.optString("label") ?: "")
       .put("speed", speed.toDouble())
       .put("captionsOn", captionsOn)
+      .put("aspectMode", aspectMode)
       .put("nextVideoId", nextVideoId)
       .put("mini", miniMode)
       .put("miniOverHome", miniMode && !miniClosed)

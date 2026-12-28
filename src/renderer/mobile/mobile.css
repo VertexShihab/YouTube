@@ -138,12 +138,6 @@ body.no-nav-labels .nav-btn span.lbl{display:none}
 .gesture-hud{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:5;
   background:rgba(0,0,0,.65);color:#fff;border-radius:12px;padding:12px 18px;display:none;
   align-items:center;gap:10px;font-weight:600}
-.seek-flash{position:absolute;top:0;bottom:0;width:38%;display:grid;place-items:center;color:#fff;
-  font-weight:600;opacity:0;pointer-events:none;background:rgba(255,255,255,.12);z-index:4}
-.seek-flash.left{left:0;border-radius:0 50% 50% 0}
-.seek-flash.right{right:0;border-radius:50% 0 0 50%}
-.seek-flash.go{animation:flash .45s ease}
-@keyframes flash{0%{opacity:1}100%{opacity:0}}
 .spin{width:44px;height:44px;border:4px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;
   animation:sp 0.9s linear infinite;margin:auto}
 @keyframes sp{to{transform:rotate(360deg)}}
@@ -606,7 +600,7 @@ html[data-theme="light"] .snow i{background:#9db3c4}
 html[data-theme="light"] .set-head{color:#456900}
 
 /* player fullscreen (native rotate+immersive) */
-#player.player-fullscreen{position:fixed;inset:0;max-width:none;width:100%;height:100%;aspect-ratio:auto;z-index:60;background:#000}
+#player.player-fullscreen{position:fixed;inset:0;left:0;transform:none;max-width:none;width:100%;height:100%;aspect-ratio:auto;z-index:60;background:#000}
 #player.player-fullscreen .vid-wrap,#player.player-fullscreen video{width:100%;height:100%}
 @media (orientation:landscape){#player.watch{max-width:none}}
 
@@ -1104,6 +1098,19 @@ body.use-app-theme .snow i{background:#cfe8ff}
 #player.player-fullscreen .p-bottom{padding:0 12px calc(var(--safe-bottom) + 4px)}
 #player.player-fullscreen .p-row{font-size:13px;min-height:40px}
 #player.player-fullscreen .seek-wrap{height:20px}
+/* fullscreen player popup: compact card, not the portrait
+   full-width bottom sheet (560px covered most of 360px height) */
+body.player-fullscreen #sheet-wrap[data-kind^="player-"] .sheet{
+  width:min(400px,calc(100% - 32px));max-width:400px;bottom:12px;
+  border-radius:14px;padding-top:6px;
+  padding-bottom:calc(8px + var(--safe-bottom));max-height:calc(100dvh - 24px)}
+body.player-fullscreen #sheet-wrap[data-kind^="player-"] .sheet .grab{margin:0 auto 6px}
+body.player-fullscreen #sheet-wrap[data-kind^="player-"] .sheet h3{font-size:15px;margin:2px 14px 4px}
+body.player-fullscreen #sheet-wrap[data-kind^="player-"] .flyout-row{gap:14px;padding:10px 14px;font-size:14px}
+body.player-fullscreen #sheet-wrap[data-kind^="player-"] .flyout-val{font-size:13px}
+body.player-fullscreen #sheet-wrap[data-kind^="player-"] .speed-grid{gap:6px;padding:6px 14px 8px}
+body.player-fullscreen #sheet-wrap[data-kind^="player-"] .speed-grid button{padding:9px 4px}
+body.player-fullscreen #sheet-wrap[data-kind^="player-"] .speed-slider{padding:6px 16px 10px}
 /* miniplayer: progress visible, title 2 lines */
 .mini-progress{height:3px;background:rgba(127,127,127,.35);z-index:3}
 .mini-copy .t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -1141,7 +1148,9 @@ body[data-nav-style="transparent"] #nav{background:transparent;border-top-color:
 body[data-nav-style="opaque"] #nav{background:var(--bg);backdrop-filter:none}
 .nav-ic-create{-webkit-mask-image:url("assets/nav-create-outline.png");mask-image:url("assets/nav-create-outline.png")}
 .nav-ic-search{-webkit-mask-image:url("assets/nav-search-outline.png");mask-image:url("assets/nav-search-outline.png")}
-.p-overlay{position:absolute;right:4px;top:48px;z-index:5;display:flex;flex-direction:column;gap:2px}
+/* overlay buttons (autoplay/CC/PiP) sit in the bottom row, same
+   level as the fullscreen button, portrait + fullscreen alike */
+.p-overlay{display:flex;flex-direction:row;align-items:center;gap:2px}
 .p-overlay button{width:40px;height:40px;display:grid;place-items:center;color:#fff;text-shadow:0 1px 3px #000}
 .p-overlay button.on{color:#fff}.p-overlay button:not(.on){opacity:.92}
 #player.mini .p-overlay,#player.mini .p-endscreen{display:none!important}
@@ -1158,7 +1167,7 @@ body[data-nav-style="opaque"] #nav{background:var(--bg);backdrop-filter:none}
 #player.hide-seekbar .seek-wrap{display:none}
 #player.large-seekbar .seek-wrap{height:28px}#player.large-seekbar .seek-track{height:6px}
 #player.compact-controls .p-mid{gap:28px}#player.compact-controls .p-big{width:44px;height:44px}
-#player.compact-controls .p-skip{width:38px;height:38px}#player.compact-controls .p-overlay{top:42px}
+#player.compact-controls .p-skip{width:38px;height:38px}
 #player.hide-fullscreen-btn #p-full,#player.hide-prev-next #p-prev,#player.hide-prev-next #p-next{display:none}
 #player[data-scale="Stretch"] video{object-fit:fill}#player[data-scale="Zoom"] video{object-fit:cover}
 #player.mini.mini-floating{left:auto;right:12px;width:var(--mini-width,192px);height:auto;aspect-ratio:16/9;border-radius:12px;overflow:hidden;box-shadow:0 8px 28px rgba(0,0,0,.45)}
@@ -1192,7 +1201,6 @@ body.shorts-hide-nav{--nav-h:0px}body.shorts-hide-nav .shorts-feed{height:calc(1
 .desc-box.no-interact a{pointer-events:none;color:inherit;text-decoration:none}
 #player.hide-collapse-btn #p-back{display:none}
 #player.hide-timestamp #p-time{display:none}
-#player.seek-flash-no-filter .seek-flash{background:transparent}
 #player.mini.mini-square{border-radius:0}
 #player.mini.mini-glass{background:rgba(20,20,20,.55);backdrop-filter:blur(14px);bottom:calc(var(--safe-bottom,0px) + var(--mini-glass-bottom,0px))}
 .sb-seg.square{border-radius:0}
@@ -1304,3 +1312,10 @@ body.native-nav #player.mini.mini-glass{bottom:calc(var(--nav-h) + var(--safe-bo
 body.native-mini #player.mini{display:none!important}
 
 body.nav-glass #player.mini{bottom:calc(var(--nav-glass-height,64px) + var(--nav-glass-bottom,0px) + var(--safe-bottom,0px) + 8px)}
+
+/* Portrait watch action row: Like/Dislike compact, then
+   Download, Share, Save, More (order set in renderWatch). */
+.actions{align-items:center}
+.actions .like-split{height:32px}
+.actions .like-split button{padding:0 10px;font-size:13px;gap:5px}
+.actions .like-split .sep{margin:6px 0}

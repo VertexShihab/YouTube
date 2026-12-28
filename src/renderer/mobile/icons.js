@@ -53,6 +53,14 @@
   };
   window.VX = window.VX || {};
   window.VX.icon = function (name, size) {
+    // Aspect-ratio button ported verbatim from the desktop
+    // player (yt-chrome.js ASPECT_SVG), not a new drawing.
+    if (name === "aspect") {
+      var s = size || 24;
+      return '<svg class="ic" viewBox="0 0 24 24" width="' + s + '" height="' + s +
+        '" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8.5 15.5 15.5 8.5"/><path d="M11 8.5h4.5V13"/><path d="M13 15.5H8.5V11"/></svg>';
+    }
     var d = P[name] || P.dots;
     return '<svg class="ic" width="' + (size || 24) + '" height="' + (size || 24) +
       '" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="' + d + '"/></svg>';

@@ -417,13 +417,13 @@ test("schema: no dead setting keys left unaccounted", () => {
     if (!app.includes(i.key) && !accounted(c.id, i.key, i)) dead.push(c.id + ":" + i.key);
   }));
   assert.deepEqual(dead, []);
-  assert.equal(window.VX.settingCounts.items, 562);
+  assert.equal(window.VX.settingCounts.items, 106); // must-only; doubleTapSeek removed (tap toggles clean)
 });
 
 test("native player: JS hook + Kotlin Media3 shell wired", () => {
   const app = read("app.js");
   assert.match(app, /function openNativePlayer\(stream, resumeAt\)/);
-  assert.match(app, /if \(openNativePlayer\(stream, resumeAt\)\) return null;/);
+  assert.match(app, /openNativePlayer\(stream, resumeAt\)\.then/); // proxy URLs first
   assert.match(app, /__vertexNativePlayerState/);
   const kt = readFileSync(new URL(
     "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/NativePlayerActivity.kt",
@@ -431,7 +431,7 @@ test("native player: JS hook + Kotlin Media3 shell wired", () => {
   // dash_pair audio merged on one timeline (no-audio fix),
   // tap never pauses, PiP + fullscreen + SponsorBlock present.
   assert.match(kt, /MergingMediaSource/);
-  assert.match(kt, /Tap: chrome toggle only, never pause/);
+  assert.match(kt, /single tap anywhere on/);
   assert.match(kt, /enterPictureInPictureMode/);
   assert.match(kt, /SCREEN_ORIENTATION_SENSOR_LANDSCAPE/);
   assert.match(kt, /sponsorSkip/);
@@ -520,13 +520,13 @@ test("native settings payload: child pages flattened with items", () => {
   const L = window.VX.mobileLogic;
   const cats = L.nativeSettingsCategories(window.VX.categories,
     (k) => window.VX.settings.get(k));
-  assert.equal(cats.length, 29);
+  assert.equal(cats.length, 11);
   const top = cats.filter((c) => !c.hideInList);
   const child = cats.filter((c) => c.hideInList);
-  assert.equal(top.length, 12);
-  assert.equal(child.length, 17);
+  assert.equal(top.length, 8);
+  assert.equal(child.length, 3);
   assert.ok(child.every((c) => c.parent));
-  const mini = cats.find((c) => c.id === "player-miniplayer");
+  const mini = cats.find((c) => c.id === "player-captions");
   assert.equal(mini.parent, "player");
   assert.ok(mini.items.length > 0);
   const all = cats.flatMap((c) => c.items);
@@ -538,14 +538,10 @@ test("native settings payload: child pages flattened with items", () => {
   const range = all.find((i) => i.key === "doubleBackExitMs");
   assert.deepEqual([range.type, range.min, range.max, range.unit],
     ["range", 500, 5000, " ms"]);
-  const select = all.find((i) => i.key === "homepage");
+  const select = all.find((i) => i.key === "qualityWifi");
   assert.equal(select.type, "select");
-  assert.ok(select.options.includes("Default"));
-  assert.equal(select.value, "Default");
-  const page = all.find((i) => i.key === "page:player-miniplayer");
-  assert.equal(page.action, "page:player-miniplayer");
-  const note = all.find((i) => i.type === "note");
-  assert.ok(note, "note rows keep type note");
+  const page = all.find((i) => i.key === "page:player-captions");
+  assert.equal(page.action, "page:player-captions");
   // enabledBy: child toggle disabled while its parent is off.
   const gated = all.find((i) => i.key === "revanced_dearrow_casual_mode");
   assert.equal(gated.enabled,
@@ -568,19 +564,19 @@ test("native settings pick: changes validated, actions + old category", () => {
     action: (k) => actions.push(k),
     openCategory: (id) => opened.push(id) };
   const out = L.applyNativeSettingsPick({
-    changes: { hideShortsButton: 1, doubleBackExitMs: 99999,
-      homepage: "Bogus page", nope_key: true, themeSettings: true },
-    actions: ["exportSettings", { key: "page:player-captions" }],
-    categoryId: "feed",
+    changes: { hideShortsShelf: 1, doubleBackExitMs: 99999,
+      qualityWifi: "Bogus", nope_key: true, themeSettings: true },
+    actions: ["openDownloads", { key: "page:player-captions" }],
+    categoryId: "ads",
   }, hooks);
-  assert.equal(set.hideShortsButton, true);
+  assert.equal(set.hideShortsShelf, true);
   assert.equal(set.doubleBackExitMs, 5000); // clamped to schema max
   assert.deepEqual([...out.skipped].sort(),
-    ["homepage", "nope_key", "themeSettings"].sort());
+    ["qualityWifi", "nope_key", "themeSettings"].sort());
   assert.deepEqual(changed.sort(),
-    ["doubleBackExitMs", "hideShortsButton"].sort());
-  assert.deepEqual(actions, ["exportSettings"]);
-  assert.deepEqual(opened, ["player-captions", "feed"]);
+    ["doubleBackExitMs", "hideShortsShelf"].sort());
+  assert.deepEqual(actions, ["openDownloads"]);
+  assert.deepEqual(opened, ["player-captions", "ads"]);
   // Old contract alone still works.
   const old = L.applyNativeSettingsPick({ categoryId: "ads" }, hooks);
   assert.equal(old.categoryId, "ads");
@@ -708,7 +704,7 @@ test("RVX player: exact icons, mini/PiP no name, prev/next track", () => {
     "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/NativePlayerActivity.kt",
     import.meta.url), "utf8");
   // Name off by default + one-time migration + payload + web class.
-  assert.match(settings, /revanced_miniplayer_hide_title[^}]*"def": true/);
+  assert.match(settings, /revanced_miniplayer_hide_title: true/); // internal default
   assert.match(app, /miniHideTitle/);
   assert.match(app, /hideTitle: S\.get\("revanced_miniplayer_hide_title"\) !== false/);
   assert.match(app, /mini-hide-title/);
@@ -718,7 +714,7 @@ test("RVX player: exact icons, mini/PiP no name, prev/next track", () => {
   assert.match(main, /native-mini-titles/);
   assert.match(player, /optBoolean\("hideTitle", true\)/);
   // RVX APK icons, no glyph controls.
-  for (const icon of ["player_collapse", "player_pip", "player_settings",
+  for (const icon of ["player_collapse", "player_settings",
     "player_prev", "player_play", "player_pause", "player_next",
     "player_fullscreen", "player_fullscreen_exit",
     "player_mini_play", "player_mini_close", "player_mini_expand"]) {
@@ -731,5 +727,153 @@ test("RVX player: exact icons, mini/PiP no name, prev/next track", () => {
   assert.match(player, /RVX prev = previous video/);
   assert.match(player, /RVX next = queue/);
   assert.match(player, /setSourceRectHint/);
-  assert.match(player, /seekAccumSec/);
+});
+
+test("must-have bottom nav: Home Shorts Subs Notifications You", () => {
+  const { window } = loadShell({ storage: fakeStorage() });
+  const d = window.VX.settingDefaults;
+  assert.equal(d.hideCreateButton, true);
+  assert.equal(d.revanced_hide_navigation_notifications_button, false);
+  assert.equal(d.revanced_switch_create_with_notifications_button, true);
+  const cfg = window.VX.mobileLogic.nativeNavConfig((k) => d[k], null);
+  assert.deepEqual([...cfg.items].map((i) => i.id),
+    ["home", "shorts", "subs", "notifications", "you"]);
+  const html = readFileSync(new URL("../mobile.html", import.meta.url), "utf8");
+  assert.match(html, /id="screen-notifications"/);
+  for (const tab of ["home", "shorts", "subs", "notifications", "you"])
+    assert.match(html, new RegExp('data-tab="' + tab + '"'), tab);
+  // Signed-out You page keeps its Sign in button.
+  assert.match(read("app.js"), /data-act="signin">Sign in<\/button>/);
+});
+
+test("player: no PiP/mini button, back/collapse mini, minimize PiP", () => {
+  const app = read("app.js");
+  const html = readFileSync(new URL("../mobile.html", import.meta.url), "utf8");
+  const main = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/MainActivity.kt",
+    import.meta.url), "utf8");
+  const player = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/NativePlayerActivity.kt",
+    import.meta.url), "utf8");
+  // No PiP button/option in either player (web + native),
+  // portrait or fullscreen: no top button, no bottom overlay
+  // button, no settings-sheet row.
+  assert.doesNotMatch(html, /id="p-pip"/);
+  assert.doesNotMatch(app, /enterPip|p-pip|revanced_pip_button_overlay/);
+  assert.doesNotMatch(app, /\["pip", "Picture in picture"/);
+  assert.doesNotMatch(player, /player_pip|pipBtn|enterPipOrFinish/);
+  // Back / collapse chevron -> mini over the previous page.
+  assert.match(app, /\$\("#p-back"\)\.onclick = function \(\) \{ minimizePlayer\(\); \}/);
+  assert.match(app, /if \(state\.playerMode === "watch"\) \{ minimizePlayer\(\); return true; \}/);
+  assert.match(app, /setPlayerMode\("mini"\); paintMini\(\); saveMiniResume\(\);/);
+  assert.doesNotMatch(app, /minimizedPlayback.*closePlayer|type === "Disabled"\) closePlayer/);
+  assert.match(player, /setOnClickListener \{ enterMini\(\) \}/);
+  assert.match(player, /else -> enterMini\(\)/);
+  assert.match(app, /mini: \{ enabled: true,/);
+  // App minimized while playing -> PiP auto-enter only.
+  assert.match(app, /setPipState\(!!S\.get\("pipEnabled"\) && playing, playing/);
+  assert.match(player, /setAutoEnterEnabled\(player\.isPlaying && !miniMode\)/);
+  assert.match(player, /onUserLeaveHint/);
+  assert.match(main, /fun syncMiniPipState/);
+  assert.match(main, /setAutoEnterEnabled\(pipActive && pipAutoEnter\)/);
+  assert.match(main, /pipFromMini/);
+});
+
+test("player: fullscreen settings popup is compact, portrait unchanged", () => {
+  const app = read("app.js");
+  const css = read("mobile.css");
+  // Fullscreen state is mirrored on <body> so the sheet (which
+  // lives outside #player) can shrink only in fullscreen.
+  assert.match(app, /document\.body\.classList\.toggle\("player-fullscreen", !!on\)/);
+  assert.match(app, /\$\("#sheet-wrap"\)\.dataset\.kind = kind;/);
+  assert.match(css, /body\.player-fullscreen #sheet-wrap\[data-kind\^="player-"\] \.sheet\{[^}]*max-width:400px/);
+  assert.match(css, /body\.player-fullscreen #sheet-wrap\[data-kind\^="player-"\] \.flyout-row\{[^}]*padding:10px 14px/);
+  // Portrait sheet keeps the full-width bottom-sheet geometry.
+  assert.match(css, /\.sheet\{position:absolute;left:50%;transform:translateX\(-50%\);bottom:0;width:100%;max-width:560px;/);
+});
+
+test("player: no captions button, aspect button fullscreen only", () => {
+  const app = read("app.js");
+  const settings = read("settings.js");
+  const player = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/NativePlayerActivity.kt",
+    import.meta.url), "utf8");
+  // Web: captions overlay button gone in portrait and
+  // fullscreen; aspect appears only in fullscreen and
+  // cycles Fit/Stretch/Crop. Captions stay in the sheet.
+  assert.doesNotMatch(app, /\["captions", "caption", "Captions"\]/);
+  assert.doesNotMatch(app, /revanced_hide_player_captions_button/);
+  assert.doesNotMatch(settings, /revanced_hide_player_captions_button/);
+  assert.match(app, /if \(state\.playerFullscreen\) list\.push\(\["aspect", "aspect", "Aspect ratio"\]\)/);
+  assert.match(app, /else if \(act === "aspect"\) \{/);
+  assert.match(app, /\["caption", "Captions", captionStateLabel\(\), "captions"\]/);
+  // Native: no CC button; aspect button fullscreen only,
+  // bottom row beside the fullscreen button, resize modes
+  // Fit/Stretch(FILL)/Crop(ZOOM). Captions stay in sheet.
+  assert.doesNotMatch(player, /player_captions|ccBtnView|toggleCaptions/);
+  assert.match(player, /R\.drawable\.player_aspect/);
+  assert.match(player, /aspectBtnView\?\.visibility =\s*\n\s*if \(fullscreen && !inPip\) View\.VISIBLE else View\.GONE/);
+  assert.match(player, /aspectBtnView\?\.visibility = View\.GONE/);
+  assert.match(player, /RESIZE_MODE_FILL/);
+  assert.match(player, /RESIZE_MODE_ZOOM/);
+  assert.match(player, /RESIZE_MODE_FIT/);
+  assert.match(player, /sheetRow\("Captions"/);
+  assert.match(player, /sheetRow\("Aspect ratio", aspectMode\)/);
+});
+
+test("player: single tap toggles clean, buttons only pause/prev/next, desktop aspect icon", () => {
+  const app = read("app.js");
+  const icons = read("icons.js");
+  const player = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/NativePlayerActivity.kt",
+    import.meta.url), "utf8");
+  const aspectXml = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/res/drawable/player_aspect.xml",
+    import.meta.url), "utf8");
+  // Web: tap toggles show-controls immediately; the old
+  // delayed tap-to-pause and double-tap seek are gone.
+  assert.match(app, /function toggleControls\(\) \{/);
+  assert.match(app, /toggleControls\(\);\s*\}\s*playerEl\.addEventListener\("pointerup", endPointer\)/);
+  assert.doesNotMatch(app, /Date\.now\(\) - lastTap >= 300\) \{ playPause/);
+  assert.doesNotMatch(app, /seekBy\(left \? -seekSec : seekSec\)/);
+  // Buttons/seekbar excluded from the tap gesture.
+  assert.match(app, /e\.target\.closest\("button,\.seek-wrap,\.p-endscreen"\)/);
+  // Pause/prev/next stay on their buttons.
+  assert.match(app, /\$\("#p-play"\)\.onclick = function \(\) \{ playPause\(\); showControls\(\); \}/);
+  assert.match(app, /\$\("#p-prev"\)\.onclick/);
+  assert.match(app, /\$\("#p-next"\)\.onclick/);
+  // Native: immediate toggle, no double-tap seek machinery.
+  assert.match(player, /toggleControls\(\)\n          \}\n          swipeMode = 0/);
+  assert.doesNotMatch(player, /seekAccumSec|lastTapAt|double-tap accumulates/);
+  assert.match(player, /setOnClickListener \{ togglePlay\(\) \}/);
+  // Aspect icon = desktop yt-chrome.js ASPECT_SVG verbatim
+  // geometry in both web icon and native drawable.
+  assert.match(icons, /<rect x="3" y="5" width="18" height="14" rx="2"\/><path d="M8\.5 15\.5 15\.5 8\.5"\/><path d="M11 8\.5h4\.5V13"\/><path d="M13 15\.5H8\.5V11"\/>/);
+  assert.match(aspectXml, /M8\.5,15\.5L15\.5,8\.5/);
+  assert.match(aspectXml, /M11,8\.5h4\.5V13/);
+  assert.match(aspectXml, /M13,15\.5H8\.5V11/);
+});
+
+test("portrait watch actions: compact like/dislike, download, share, rest", () => {
+  const app = read("app.js");
+  const css = read("mobile.css");
+  const player = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/NativePlayerActivity.kt",
+    import.meta.url), "utf8");
+  // Web order: like-split, Download, Share, Save, More.
+  const order = ["w-like", "w-dislike", "w-download", "w-share", "w-save", "w-more"]
+    .map((id) => app.indexOf('id="' + id + '"'));
+  assert.ok(order.every((i) => i > 0));
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  // Like/dislike smaller than the other pills (16px icon,
+  // 32px split height vs 36px pills).
+  assert.match(app, /icon\("like", 16\)/);
+  assert.match(app, /icon\("dislike", 16\)/);
+  assert.match(css, /\.actions \.like-split\{height:32px\}/);
+  // Native order + compact like/dislike chips.
+  const nOrder = ['"▲', '"▼', "↓ Download", "↗ Share", "＋ Save"]
+    .map((s) => player.indexOf(s));
+  assert.ok(nOrder.every((i) => i > 0));
+  assert.deepEqual([...nOrder].sort((a, b) => a - b), nOrder);
+  assert.match(player, /small = true/);
 });

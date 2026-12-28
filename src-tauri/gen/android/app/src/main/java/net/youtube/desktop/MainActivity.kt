@@ -107,6 +107,7 @@ class MainActivity : TauriActivity() {
   @Volatile private var pipVideoHeight = 0
   private var activityResumed = false
   private var webViewPausedForPipDismiss = false
+  private var pipFromMini = false
   @Volatile private var backgroundActive = false
   // While the Google sign-in overlay is up, system back belongs to
   // it (WebView history, then close), not to the app behind it.
@@ -1623,11 +1624,13 @@ class MainActivity : TauriActivity() {
         p.addListener(object : Player.Listener {
           override fun onIsPlayingChanged(isPlaying: Boolean) {
             nativeMiniPlayBtn?.setImageResource(if (isPlaying) R.drawable.player_pause else R.drawable.player_mini_play)
+            syncMiniPipState()
           }
           override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_ENDED) {
               nativeMiniPlayBtn?.setImageResource(R.drawable.player_mini_play)
             }
+            syncMiniPipState()
           }
         })
       }
@@ -1646,15 +1649,35 @@ class MainActivity : TauriActivity() {
     nativeMiniBox?.translationY = 0f
     nativeMiniBox?.visibility = View.VISIBLE
     layoutNativeMini()
+    syncMiniPipState()
     mainHandler.removeCallbacks(nativeMiniTick)
     mainHandler.post(nativeMiniTick)
+  }
+
+  /** App minimized while the mini is playing -> PiP (user
+   * order 2026-12-28). No PiP button anywhere; auto-enter
+   * only, driven by the mini player's real state. */
+  private fun syncMiniPipState() {
+    val p = nativeMiniPlayer
+    val active = p != null && nativeMiniBox?.visibility == View.VISIBLE &&
+      p.playWhenReady && p.playbackState != Player.STATE_ENDED
+    pipActive = active
+    pipPlaying = p?.isPlaying == true
+    val vs = p?.videoSize
+    if (vs != null && vs.width > 0 && vs.height > 0) {
+      pipVideoWidth = vs.width
+      pipVideoHeight = vs.height
+    }
+    if (Build.VERSION.SDK_INT >= 26) {
+      try { setPictureInPictureParams(pipParams()) } catch (_: Exception) {}
+    }
   }
 
   private fun hideNativeMini(release: Boolean) {
     mainHandler.removeCallbacks(nativeMiniTick)
     nativeMiniBox?.visibility = View.GONE
     if (release) releaseNativeMini()
-    else nativeMiniPlayer?.pause()
+    else { nativeMiniPlayer?.pause(); syncMiniPipState() }
   }
 
   private fun releaseNativeMini() {
@@ -1663,6 +1686,8 @@ class MainActivity : TauriActivity() {
     nativeMiniPlayer = null
     nativeMiniPayload = null
     nativeMiniBox?.visibility = View.GONE
+    pipFromMini = false
+    syncMiniPipState()
   }
 
   private fun closeNativeMini() {
@@ -1802,6 +1827,17 @@ class MainActivity : TauriActivity() {
     val builder = PictureInPictureParams.Builder()
       .setAspectRatio(aspect)
       .setActions(listOf(action))
+    // Mini -> PiP transition shrinks the mini box only, not
+    // the whole Home page behind it.
+    val miniBox = nativeMiniBox
+    if (miniBox != null && miniBox.visibility == View.VISIBLE &&
+        miniBox.width > 0 && miniBox.height > 0) {
+      val loc = IntArray(2)
+      miniBox.getLocationOnScreen(loc)
+      builder.setSourceRectHint(android.graphics.Rect(
+        loc[0], loc[1], loc[0] + miniBox.width,
+        loc[1] + miniBox.height))
+    }
     if (Build.VERSION.SDK_INT >= 31) {
       builder.setAutoEnterEnabled(pipActive && pipAutoEnter)
       builder.setSeamlessResizeEnabled(true)
@@ -1817,8 +1853,14 @@ class MainActivity : TauriActivity() {
   private val pipReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       if (intent?.action == ACTION_PIP_TOGGLE) {
-        mainWebView?.evaluateJavascript(
-          "window.__vertexPipToggle && window.__vertexPipToggle()", null)
+        val mini = nativeMiniPlayer
+        if (mini != null && nativeMiniBox?.visibility == View.VISIBLE) {
+          if (mini.isPlaying) mini.pause() else mini.play()
+          syncMiniPipState()
+        } else {
+          mainWebView?.evaluateJavascript(
+            "window.__vertexPipToggle && window.__vertexPipToggle()", null)
+        }
       }
     }
   }
@@ -1833,6 +1875,37 @@ class MainActivity : TauriActivity() {
     newConfig: android.content.res.Configuration
   ) {
     super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+    val miniBox = nativeMiniBox
+    if (isInPictureInPictureMode && miniBox != null &&
+        miniBox.visibility == View.VISIBLE && nativeMiniPlayer != null) {
+      // PiP from the mini: video only, no Home/nav behind it.
+      pipFromMini = true
+      mainWebView?.visibility = View.GONE
+      nativeNavBar?.visibility = View.GONE
+      miniBox.translationX = 0f
+      miniBox.translationY = 0f
+      val lp = miniBox.layoutParams as? FrameLayout.LayoutParams
+      if (lp != null) {
+        lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+        lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+        lp.rightMargin = 0
+        lp.bottomMargin = 0
+        lp.gravity = Gravity.CENTER
+        miniBox.layoutParams = lp
+      }
+      for (i in 1 until miniBox.childCount) {
+        miniBox.getChildAt(i).visibility = View.GONE
+      }
+    } else if (!isInPictureInPictureMode && pipFromMini) {
+      pipFromMini = false
+      mainWebView?.visibility = View.VISIBLE
+      if (miniBox != null) {
+        for (i in 1 until miniBox.childCount) {
+          miniBox.getChildAt(i).visibility = View.VISIBLE
+        }
+        layoutNativeMini()
+      }
+    }
     updateNativeNav()
     mainWebView?.evaluateJavascript(
       "window.__vertexPipMode && window.__vertexPipMode($isInPictureInPictureMode)",
@@ -1841,6 +1914,7 @@ class MainActivity : TauriActivity() {
       mainHandler.postDelayed({
         if (!activityResumed && !isInPictureInPictureMode && pipActive) {
           pipActive = false
+          releaseNativeMini()
           mainWebView?.evaluateJavascript(
             "window.__vertexPipClose && window.__vertexPipClose()", null)
           mainWebView?.onPause()

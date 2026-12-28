@@ -2336,13 +2336,6 @@
       : "Captions off");
     return applyCaptions();
   }
-  function toggleCaptions() {
-    var watch = state.watch;
-    var subs = (watch && watch.subtitles) || [];
-    if (!subs.length) { toast("No subtitles for this video"); return Promise.resolve(false); }
-    return selectCaptions(watch.captionsOn ? -1
-      : (watch.captionIndex >= 0 ? watch.captionIndex : pickCaptionIndex(subs)));
-  }
   function captionStateLabel() {
     var watch = state.watch;
     if (!watch) return S.get("captionsDefaultOn") ? "On" : "Off";
@@ -2389,6 +2382,7 @@
     if ("mediaSession" in navigator) {
       try { navigator.mediaSession.playbackState = playing ? "playing" : "paused"; } catch (e) {}
     }
+    syncPipNative();
   }
   function seekBy(sec) {
     videoEl.currentTime = Math.max(0, Math.min(videoEl.duration || 1e9, videoEl.currentTime + sec));
@@ -2401,24 +2395,30 @@
       if (!videoEl.paused) playerEl.classList.remove("show-controls");
     }, 2600);
   }
+  /* Single tap anywhere on the player surface (buttons and
+     seekbar excluded by the gesture handlers) toggles clean:
+     tap hides every control incl. prev/play/next + seekbar,
+     tap again brings them back. Tap never pauses/resumes and
+     never goes prev/next; those are button-only (user order
+     2026-12-28). */
+  function toggleControls() {
+    if (playerEl.classList.contains("show-controls")) {
+      clearTimeout(controlsTimer);
+      playerEl.classList.remove("show-controls");
+    } else showControls();
+  }
+  /* No PiP/mini button in the player (Shihab order): back or
+     the collapse chevron goes to the miniplayer over the
+     previous page; PiP activates only when the app itself is
+     minimized while a video is playing. */
   function syncPipNative() {
     var n = window.__vertexNative;
+    var playing = !!state.watch && !videoEl.paused && !videoEl.ended;
     if (n && n.setPipAutoEnter)
       n.setPipAutoEnter(!!S.get("pipEnabled") && !!S.get("pipAutoEnter"));
-    if (n && n.setPipState && state.watch)
-      n.setPipState(!!S.get("pipEnabled"), !videoEl.paused,
+    if (n && n.setPipState)
+      n.setPipState(!!S.get("pipEnabled") && playing, playing,
         videoEl.videoWidth || 16, videoEl.videoHeight || 9);
-    var btn = $("#p-pip");
-    if (btn) btn.style.display = S.get("pipEnabled") ? "" : "none";
-  }
-  function enterPip() {
-    if (!state.watch) return;
-    if (!S.get("pipEnabled")) { toast("Picture-in-picture is off in Vertex Settings"); return; }
-    if (native("pip", state.watch.id, "vertex-pip")) return;
-    // No native hook: WebView PiP if the platform offers it.
-    if (document.pictureInPictureEnabled && videoEl.requestPictureInPicture) {
-      videoEl.requestPictureInPicture().catch(function () { toast("PiP is not available here"); });
-    } else toast("PiP needs the native shell");
   }
   function setPlayerMode(mode) {
     state.playerMode = mode;
@@ -2454,8 +2454,27 @@
      true when the native activity took the video. */
   function openNativePlayer(stream, resumeAt) {
     var n = window.__vertexNative;
-    if (preview || !n || !n.openNativePlayer || !state.watch) return false;
-    if (state.watch.isShort) return false;
+    if (preview || !n || !n.openNativePlayer || !state.watch) return Promise.resolve(false);
+    if (state.watch.isShort) return Promise.resolve(false);
+    // Native ExoPlayer must get loopback-proxy URLs like the web
+    // player: raw googlevideo URLs 403/black-screen in ExoPlayer
+    // (video 7: player 0:00 spinner forever). Resolve every
+    // stream through the proxy first, then launch.
+    var watchRef = state.watch;
+    return Promise.all(playableStreams(watchRef.streams).map(function (st) {
+      return resolveStreamUrls(st).then(function (urls) {
+        return { kind: st.kind || "", url: urls.videoUrl || st.url || "",
+          audioUrl: urls.audioUrl || "", height: Number(st.height) || 0,
+          label: streamLabel(st) };
+      });
+    })).then(function (proxyStreams) {
+      if (state.watch !== watchRef) return false;
+      return launchNativePlayer(stream, resumeAt, proxyStreams);
+    }).catch(function () { return false; });
+  }
+  function launchNativePlayer(stream, resumeAt, proxyStreams) {
+    var n = window.__vertexNative;
+    if (!n || !n.openNativePlayer || !state.watch) return false;
     var d = state.watch.details || {};
     var commentsState = state.comments.length ? "loaded"
       : state.watch.commentsPage ? "empty"
@@ -2464,16 +2483,13 @@
       videoId: state.watch.id,
       title: d.title || "",
       channel: d.channelName || "",
-      streams: playableStreams(state.watch.streams).map(function (st) {
-        return { kind: st.kind || "", url: st.url || "",
-          audioUrl: st.audioUrl || "", height: Number(st.height) || 0,
-          label: streamLabel(st) };
-      }),
+      streams: proxyStreams,
       startHeight: stream ? Number(stream.height) || 0 : 0,
       startAt: resumeAt || 0,
       speed: defaultRateForWatch(),
       captionsOn: !!state.watch.captionsOn,
       captionIndex: state.watch.captionIndex,
+      aspectMode: playerEl.dataset.aspect || S.get("aspectMode") || "Fit",
       subtitles: (state.watch.subtitles || []).map(function (sub) {
         return { label: sub.name || sub.label || sub.languageCode || "",
           lang: sub.languageCode || sub.lang || "", url: sub.url || "" };
@@ -2484,8 +2500,7 @@
           action: sbActionFor(seg.category, function (k) { return S.get(k); }) };
       }),
       dark: document.documentElement.dataset.theme !== "light",
-      mini: { enabled: !!S.get("minimizedPlayback") &&
-          (S.get("revanced_miniplayer_type") || "Default") !== "Disabled",
+      mini: { enabled: true,
         type: S.get("revanced_miniplayer_type") || "Default",
         widthDip: Number(S.get("revanced_miniplayer_width_dip")) || 192,
         hideTitle: S.get("revanced_miniplayer_hide_title") !== false },
@@ -2685,14 +2700,16 @@
         state.pendingComments = false;
         setTimeout(function () { openCommentsPanel(""); }, 600);
       }
-      if (openNativePlayer(stream, resumeAt)) return null;
-      return attachStream(stream, { resumeAt: resumeAt, wasPlaying: !seed || seed.wasPlaying !== false, watch: state.watch })
+      return openNativePlayer(stream, resumeAt).then(function (nativeOk) {
+        if (nativeOk) return null;
+        return attachStream(stream, { resumeAt: resumeAt, wasPlaying: !seed || seed.wasPlaying !== false, watch: state.watch })
         .then(function (ok) {
           playerEl.classList.remove("buffering");
           if (ok) { playPause(true); applyCaptions(); }
           else if (!preview) toast("No playable stream came back");
           paintPlayState();
         });
+      });
     }).catch(function (e) {
       playerEl.classList.remove("buffering");
       $("#watch-body").innerHTML = emptyHtml("Couldn't load this video", String(e && e.message || e),
@@ -2710,14 +2727,14 @@
         (!S.get("hideLikeButton") || !S.get("hideDislikeButton"))) {
       acts += '<div class="like-split' + (S.get("ryd_compact_layout") ? " compact" : "") + '">' +
         (S.get("hideLikeButton") ? "" : '<button id="w-like" class="' + (d.isLiked ? "on" : "") + '">' +
-          icon("like", 19) + '<span id="w-like-count">' + esc(likeCount || "Like") + "</span></button>") +
+          icon("like", 16) + '<span id="w-like-count">' + esc(likeCount || "Like") + "</span></button>") +
         (S.get("hideLikeButton") || S.get("hideDislikeButton") ? "" : '<span class="sep"></span>') +
         (S.get("hideDislikeButton") ? "" : '<button id="w-dislike" class="' + (d.isDisliked ? "on" : "") +
-          '" aria-label="Dislike">' + icon("dislike", 19) +
+          '" aria-label="Dislike">' + icon("dislike", 16) +
           '<span id="w-dislike-count"></span></button>') + "</div>";
     }
-    if (!S.get("hideShareButton")) acts += '<button class="pill" id="w-share">' + icon("share", 19) + "Share</button>";
     if (!S.get("hideDownloadButton")) acts += '<button class="pill" id="w-download">' + icon("download", 19) + "Download</button>";
+    if (!S.get("hideShareButton")) acts += '<button class="pill" id="w-share">' + icon("share", 19) + "Share</button>";
     if (!S.get("hideSaveButton")) acts += '<button class="pill" id="w-save">' + icon("save", 19) + "Save</button>";
     if (!S.get("revanced_hide_more_button"))
       acts += '<button class="pill" id="w-more" aria-label="More">' + icon("dots", 19) + "</button>";
@@ -3240,6 +3257,7 @@
 
   /* ---------------- sheets ---------------- */
   function openSheet(kind, arg) {
+    $("#sheet-wrap").dataset.kind = kind;
     var body = $("#sheet-body");
     if (kind === "create") {
       body.innerHTML = "<h3>Create</h3>" +
@@ -3310,8 +3328,7 @@
           [["play", "Quality", qVal, "quality"],
            ["clock", "Playback speed", (state.rate || parseFloat(S.get("defaultSpeed")) || 1) + "x", "speed"],
            ["caption", "Captions", captionStateLabel(), "captions"],
-           ["aspect", "Aspect ratio", playerEl.dataset.aspect || "Fit", "aspect"],
-           ["pip", "Picture in picture", S.get("pipEnabled") ? "" : "Off", "pip"]]
+           ["aspect", "Aspect ratio", playerEl.dataset.aspect || "Fit", "aspect"]]
             .map(function (r) {
               return '<button class="flyout-row" data-player-set="' + r[3] + '">' + icon(r[0], 24) +
                 '<span class="grow"><span class="t">' + esc(r[1]) + '</span></span>' +
@@ -3526,10 +3543,9 @@
   }
   function renderSettingsHome() {
     var acc = state.account;
+    // Must-only: account switch, downloads, about (update check).
     var rows = [
-      ["gear", "General", "account"], ["user", "Switch or manage account", "account"],
-      ["globe", "Languages", "about"], ["bell", "Notifications", "bell"],
-      ["history", "Manage all history", "history"], ["shield", "Privacy", "about"],
+      ["user", "Switch or manage account", "account"],
       ["download", "Downloads", "downloads"], ["globe", "About", "about"]];
     $("#settings-body").innerHTML =
       '<button class="vertex-entry" data-act="vertex">' +
@@ -3546,7 +3562,7 @@
   }
   function openVertexSettings() {
     var n = window.__vertexNative;
-    if (!preview && n && n.openNativeSettings && VX.categories) {
+    if (false && !preview && n && n.openNativeSettings && VX.categories) { // native settings exited to launcher (video 7); web list only
       // Full payload: every category with its items (child
       // pages flattened, parent + hideInList set) so the
       // native activity renders category pages itself and
@@ -4557,6 +4573,7 @@
     state.playerFullscreen = !!on;
     if (!playerEl) return;
     playerEl.classList.toggle("player-fullscreen", !!on);
+    document.body.classList.toggle("player-fullscreen", !!on);
     var wanted = mode || (S.get("revanced_disable_landscape_mode") ? "portrait" : "landscape");
     playerEl.dataset.fullscreenMode = on ? wanted : "";
     var n = window.__vertexNative;
@@ -4621,9 +4638,13 @@
   }
   function overlayButtons() {
     var list = [];
-    if (!S.get("revanced_hide_player_autoplay_button")) list.push(["autoplay", "autoplay", "Autoplay"]);
-    if (!S.get("revanced_hide_player_captions_button")) list.push(["captions", "caption", "Captions"]);
-    if (S.get("revanced_pip_button_overlay")) list.push(["pip", "pip", "Picture in picture"]);
+    /* Autoplay/next overlay button removed: centre next button already covers it. */
+    /* No captions button in either player (user order
+       2026-12-28): captions live in the settings sheet.
+       Fullscreen gets an aspect-ratio button in its place,
+       bottom row level with the fullscreen button; the
+       portrait player gets neither. */
+    if (state.playerFullscreen) list.push(["aspect", "aspect", "Aspect ratio"]);
     if (S.get("reloadButton")) list.push(["reload", "reload", "Reload video"]);
     if (S.get("revanced_save_to_watch_later_button")) list.push(["save", "save", "Save to Watch later"]);
     if (S.get("revanced_overlay_button_speed_dialog")) list.push(["speed", "clock", "Playback speed"]);
@@ -4648,7 +4669,6 @@
     playerEl.classList.toggle("hide-prev-next", !!S.get("revanced_hide_player_previous_next_button"));
     playerEl.classList.toggle("hide-collapse-btn", !!S.get("revanced_hide_player_collapse_button"));
     playerEl.classList.toggle("hide-timestamp", !!S.get("revanced_hide_time_stamp"));
-    playerEl.classList.toggle("seek-flash-no-filter", !!S.get("revanced_hide_double_tap_overlay_filter"));
     var scaleLabel = S.get("revanced_fullscreen_video_scale") || "Default";
     playerEl.dataset.scale = scaleLabel.indexOf("Stretch") === 0 ? "Stretch"
       : scaleLabel.indexOf("Zoom") === 0 ? "Zoom" : "Default";
@@ -4660,7 +4680,6 @@
         ? "revanced_overlay_buttons_max_landscape" : "revanced_overlay_buttons_max_portrait"));
       overlay.innerHTML = overlayButtons().slice(0, maxBtns > 0 ? maxBtns : 99).map(function (b) {
         var on = (b[0] === "autoplay" && state.autoplay !== false) ||
-          (b[0] === "captions" && state.watch && state.watch.captionsOn) ||
           (b[0] === "repeat" && state.repeat) ||
           (b[0] === "mute" && videoEl && videoEl.muted) ||
           (b[0] === "loop" && state.loopA != null);
@@ -4682,6 +4701,7 @@
       S.get("revanced_custom_playback_speed_menu_type") || "Custom (Modern)";
     var cur = shorts ? (state.shortsRate || parseFloat(S.get("revanced_default_playback_speed_shorts")) || 1)
       : (state.rate || 1);
+    $("#sheet-wrap").dataset.kind = shorts ? "shorts-speed" : "player-speed";
     var body = $("#sheet-body");
     var opts = speedOptions(shorts);
     if (/slider/i.test(type)) {
@@ -4732,8 +4752,11 @@
     var watch = state.watch; if (!watch) return;
     var id = watch.id;
     if (act === "autoplay") { state.autoplay = state.autoplay === false; toast("Autoplay " + (state.autoplay ? "on" : "off")); }
-    else if (act === "captions") toggleCaptions();
-    else if (act === "pip") enterPip();
+    else if (act === "aspect") {
+      var aspectModes = ["Fit", "Stretch", "Crop"];
+      var nextAspect = aspectModes[(aspectModes.indexOf(playerEl.dataset.aspect) + 1) % aspectModes.length];
+      setAspect(nextAspect, true); S.set("aspectMode", nextAspect);
+    }
     else if (act === "reload") {
       var at = videoEl.currentTime, playing = !videoEl.paused;
       if (api.invalidateWatch) api.invalidateWatch(id);
@@ -5361,42 +5384,7 @@
           setFullscreen(false);
         return;
       }
-      var now = Date.now(), rect = playerEl.getBoundingClientRect();
-      var seekSec = parseInt(S.get("doubleTapSeek"), 10) || 0;
-      if (state.watch && state.watch.isDownload) {
-        var leftSide = e.clientX < rect.left + rect.width / 2;
-        var perDir = Number(S.get(leftSide
-          ? "revanced_double_tap_seek_backward" : "revanced_double_tap_seek_forward"));
-        if (perDir > 0) seekSec = perDir;
-      }
-      if (seekSec && now - lastTap < 320 && Math.abs(e.clientX - lastTapX) < 90) {
-        var left = e.clientX < rect.left + rect.width / 2;
-        var chapters = (state.watch && state.watch.chapters) || [];
-        if (chapters.length && !S.get("revanced_disable_chapter_skip_double_tap")) {
-          var t = videoEl.currentTime;
-          var target = left
-            ? chapters.filter(function (c) { return c.startSecs < t - 2; }).pop()
-            : chapters.find(function (c) { return c.startSecs > t + 2; });
-          if (target) {
-            seekToTime(target.startSecs);
-            hud(left ? "prev" : "next", target.title || fmtDur(target.startSecs));
-            lastTap = 0; showControls(); return;
-          }
-        }
-        seekBy(left ? -seekSec : seekSec);
-        var flash = $(left ? ".seek-flash.left" : ".seek-flash.right");
-        flash.textContent = S.get("revanced_hide_seek_message") ? ""
-          : (left ? "-" : "+") + seekSec + "s";
-        flash.classList.remove("go"); void flash.offsetWidth; flash.classList.add("go");
-        lastTap = 0; showControls();
-        return;
-      }
-      lastTap = now; lastTapX = e.clientX;
-      if (playerEl.classList.contains("show-controls")) {
-        setTimeout(function () {
-          if (Date.now() - lastTap >= 300) { playPause(); showControls(); }
-        }, 310);
-      } else showControls();
+      toggleControls();
     }
     playerEl.addEventListener("pointerup", endPointer);
     playerEl.addEventListener("pointercancel", endPointer);
@@ -5432,7 +5420,6 @@
     });
     $("#p-play").onclick = function () { playPause(); showControls(); };
     $("#p-back").onclick = function () { minimizePlayer(); };
-    $("#p-pip").onclick = enterPip;
     $("#p-prev").onclick = function () {
       if (S.get("queueUnlock") && state.playHistory.length > 1) {
         state.playHistory.pop();
@@ -5471,11 +5458,11 @@
     }, { passive: true });
   }
   function minimizePlayer() {
+    // Back / collapse chevron: miniplayer over the previous
+    // page, always (no PiP/mini option in the player).
     if (state.playerMode === "watch") {
       if (state.playerFullscreen) setFullscreen(false);
-      var type = S.get("revanced_miniplayer_type") || "Default";
-      if (!S.get("minimizedPlayback") || type === "Disabled") closePlayer();
-      else { setPlayerMode("mini"); paintMini(); saveMiniResume(); }
+      setPlayerMode("mini"); paintMini(); saveMiniResume();
     }
   }
 
@@ -5697,7 +5684,7 @@
           var modes = ["Fit", "Stretch", "Crop"];
           var nxt = modes[(modes.indexOf(playerEl.dataset.aspect) + 1) % modes.length];
           setAspect(nxt, true); S.set("aspectMode", nxt);
-        } else if (act2 === "pip") enterPip();
+        }
         return;
       }
       var shortAct = e.target.closest("[data-short-act]");
