@@ -4,16 +4,20 @@
 // assets/reseam/rvx-patches/settings.json (1,094,875 B) plus the
 // default.json string tables (YouTubeSettingsStrings,
 // SharedSettingsStrings, YouTubePatchStrings, GmsCoreStrings).
-// All 865 section entries (53 pages: 14 top-level + 39 child) carry
-// the APK title, summary, default, options and type; the former 699
-// undoc(...) placeholders are gone (placeholder count 0). Mapping to
+// Entries carry the APK title, summary, default, options and type.
+// Normally-unused features were pruned 2026-12-28 (Gemini, Voice Over
+// Translation, Return YouTube Username, custom filter, explore menu,
+// glass menus, account/settings/snackbar/toolbar hide pages, AI
+// channel filter, flyout/post button pages, debugging/QUIC, and
+// assorted single toggles; see docs/android-rvx-plan.md). Remaining:
+// 37 categories (12 top-level + 25 child), 779 items. Theme settings
+// stay full, including custom DPI and the Vertex Settings name/icon.
+// Mapping to
 // this shell: choice -> select (def/options are the APK labels,
 // optionValues/apkDefault keep the APK values), number -> range
 // (min/max/unit/step from the APK slider), color def is #rrggbb for
 // the color input with argb/apkDefault keeping the exact ARGB,
-// note -> action with apkType "note", and the one APK range entry
-// (gradient seekbar positions) -> action with apkType "range" and
-// def {start, end}. Toggle summaryOn/summaryOff, restart and
+// note -> action with apkType "note". Toggle summaryOn/summaryOff, restart and
 // enabledBy are kept where the APK sets them. Two swipe-preview
 // notes have title/summary null in the APK; they keep a readable
 // label and apkTitle: null.
@@ -25,9 +29,9 @@
 // default "Vertex Settings"); navLabels stays the inverse of APK
 // revanced_hide_navigation_label so app.js label logic is unchanged.
 // Theme settings keep the full dark/light/icon option lists.
-// 38 of 45 APK `stored` values have a row here; the other 7 are
-// dialog-backed values with no section row in the APK either.
-// Values persist in localStorage (vertex.settings.v1). Branding
+// Values persist in localStorage (vertex.settings.v1); stored values
+// for keys no longer in the schema are dropped on load/import, so
+// pruned features do not linger or re-export. Branding
 // values are handed to the native side through
 // window.__vertexNative.applyBranding (see app.js).
 (function () {
@@ -70,15 +74,8 @@
   var CATEGORIES = [
     {"id": "general", "title": "General", "icon": "sliders", "items": [
       {"key": "themeSettings", "label": "Theme settings", "type": "action", "icon": "palette", "desc": "Customize the app theme, appearance, and branding"},
-      {"key": "page:general-account-menu", "label": "Account menu", "type": "action", "icon": "user", "desc": "Hide or show elements in account menu and You tab"},
-      {"key": "page:general-custom-filter", "label": "Custom filter", "type": "action", "icon": "eyeOff", "desc": "Hide components using custom filters"},
-      {"key": "page:general-explore-menu", "label": "Explore menu", "type": "action", "icon": "globe", "desc": "Choose which components appear in the explore menu"},
       {"key": "page:general-hook-buttons", "label": "Hook buttons", "type": "action", "icon": "download", "desc": "Overrides the click action of in-app buttons"},
       {"key": "page:general-navigation-bar", "label": "Navigation bar", "type": "action", "icon": "home", "desc": "Hide or show navigation bar components"},
-      {"key": "page:general-settings-menu", "label": "Settings menu", "type": "action", "icon": "gear", "desc": "Hide elements of the YouTube settings menu"},
-      {"key": "page:general-snack-bar", "label": "Snack bar", "type": "action", "icon": "comment", "desc": "Hide or change snack bar related components"},
-      {"key": "page:general-toolbar", "label": "Toolbar", "type": "action", "icon": "search", "desc": "Hide or change toolbar components, such as the header, search bar, and toolbar buttons"},
-      {"key": "page:general-glass-menus", "label": "Glass menus", "type": "action", "icon": "palette", "desc": ""},
       {"key": "homepage", "apkKey": "revanced_change_start_page", "label": "Change start page", "type": "select", "def": "Default", "options": ["Default", "All subscriptions", "Browse channels", "Courses / Learning", "Fashion & Beauty", "Gaming", "History", "Library", "Liked videos", "Live", "Movies", "Music", "Notifications", "Playlists", "Search", "Shorts", "Sports", "Subscriptions", "Trending", "Virtual Reality", "Watch later", "Your clips"], "optionValues": ["DEFAULT", "ALL_SUBSCRIPTIONS", "BROWSE", "COURSES", "FASHION", "GAMING", "HISTORY", "LIBRARY", "LIKED_VIDEO", "LIVE", "MOVIE", "MUSIC", "NOTIFICATIONS", "PLAYLISTS", "SEARCH", "SHORTS", "SPORTS", "SUBSCRIPTIONS", "TRENDING", "VIRTUAL_REALITY", "WATCH_LATER", "YOUR_CLIPS"], "apkDefault": "DEFAULT", "desc": "", "restart": true},
       {"key": "revanced_change_start_page_type", "label": "Change start page type", "type": "toggle", "def": false, "desc": "Start page always changes\n\nLimitation: Back button on the toolbar may not work", "summaryOff": "Start page changes only once", "restart": true},
       {"key": "revanced_force_original_audio", "label": "Force original audio language", "type": "toggle", "def": true, "desc": "Always plays the video's original audio track instead of a dubbed version", "summaryOn": "Using original audio language", "summaryOff": "Using default audio", "restart": true},
@@ -86,14 +83,9 @@
       {"key": "revanced_auto_captions_style", "label": "Auto captions visibility", "type": "select", "def": "Always show", "options": ["Always show", "Never show", "Show when unmuted", "Show when muted"], "optionValues": ["BOTH_ENABLED", "BOTH_DISABLED", "WITH_VOLUME_ONLY", "WITHOUT_VOLUME_ONLY"], "apkDefault": "BOTH_ENABLED", "desc": "", "restart": true},
       {"key": "revanced_auto_translate_additional_languages", "label": "Add additional auto-translate languages", "type": "toggle", "def": true, "desc": "Adds more languages to the auto-translate menu"},
       {"key": "hideSignInToTvPopup", "apkKey": "revanced_disable_signin_to_tv_popup", "label": "Disable Sign in to TV popup", "type": "toggle", "def": false, "desc": "Sign in to TV popup is disabled", "summaryOff": "Sign in to TV popup is enabled"},
-      {"key": "revanced_enable_gradient_loading_screen", "label": "Enable gradient loading screen", "type": "toggle", "def": false, "desc": "Gradient loading screen is enabled", "summaryOff": "Gradient loading screen is disabled", "restart": true},
       {"key": "revanced_hide_floating_microphone", "label": "Hide floating microphone button", "type": "toggle", "def": true, "desc": "Floating microphone button is hidden", "summaryOff": "Floating microphone button is shown", "restart": true},
       {"key": "revanced_hide_visual_spacer", "label": "Hide visual spacer", "type": "toggle", "def": true, "desc": "Visual spacer is hidden", "summaryOff": "Visual spacer is shown", "restart": true},
       {"key": "revanced_remove_viewer_discretion_dialog", "label": "Remove viewer discretion dialog", "type": "toggle", "def": false, "desc": "Removes the viewer discretion dialog\nThis does not bypass the age restriction. It just accepts it automatically"},
-      {"key": "revanced_set_transcript_cookies", "label": "Set Transcript Cookies", "type": "toggle", "def": false, "desc": "Transcript Cookies are set", "summaryOff": "Transcript Cookies are not set", "restart": true},
-      {"key": "revanced_set_transcript_cookies_all", "label": "Set Cookies for all Transcript API requests", "type": "toggle", "def": false, "desc": "Cookies are set for all Transcript API requests", "summaryOff": "Cookies are set only for auto-translated subtitle requests", "restart": true, "enabledBy": "revanced_set_transcript_cookies"},
-      {"key": "revanced_transcript_cookies", "label": "Transcript Cookies", "type": "text", "def": "", "showValue": false, "desc": "Cookies to use in Transcript API requests", "restart": true, "enabledBy": "revanced_set_transcript_cookies"},
-      {"key": "revanced_transcript_cookies_about", "label": "About Transcript Cookies", "type": "action", "apkType": "action", "desc": "Click to see how to get Cookies", "enabledBy": "revanced_set_transcript_cookies"},
       {"key": "revanced_search_comments", "label": "Search comments", "type": "toggle", "def": true, "desc": "Tap the search button in the comments to show only the loaded comments that contain all of the searched words. Put words in quotes to search for a phrase"},
       {"key": "copyTitle", "apkKey": "revanced_copy_video_title", "label": "Copy video title", "type": "toggle", "def": true, "desc": "Tap and hold the title of the video to copy it"},
       {"key": "revanced_copy_comments", "label": "Copy comments", "type": "toggle", "def": true, "desc": "Tap and hold a comment to copy it"},
@@ -101,11 +93,6 @@
       {"key": "revanced_fix_transcript", "label": "Fix transcript", "type": "toggle", "def": true, "desc": "Transcript is available", "summaryOff": "Transcript may not be available due to a precondition check failure", "restart": true},
       {"key": "revanced_hide_sync_button", "label": "Hide 'Sync to video' button", "type": "toggle", "def": false, "desc": "", "restart": true},
       {"key": "queueUnlock", "apkKey": "revanced_unlock_queue", "label": "Unlock queue", "type": "toggle", "def": true, "desc": "Unlocks YouTube’s video queue"},
-      {"type": "head", "label": "Experimental flags"},
-      {"key": "revanced_disable_layout_updates", "label": "Disable layout updates", "type": "toggle", "def": false, "desc": "Layout will not be updated by the server", "summaryOff": "Layout will be updated by the server", "restart": true},
-      {"key": "revanced_change_form_factor", "label": "Layout form factor", "type": "select", "def": "Default", "options": ["Default", "Phone", "Phone (Max 480 dp)", "Tablet", "Tablet (Min 600 dp)", "Automotive"], "optionValues": ["DEFAULT", "SMALL", "SMALL_WIDTH_DP", "LARGE", "LARGE_WIDTH_DP", "AUTOMOTIVE"], "apkDefault": "DEFAULT", "desc": "", "restart": true},
-      {"key": "revanced_spoof_app_version", "label": "Spoof app version", "type": "toggle", "def": false, "desc": "Version spoofed", "summaryOff": "Version not spoofed", "restart": true},
-      {"key": "revanced_spoof_app_version_target", "label": "Spoof app version target", "type": "text", "def": "20.05.46", "desc": "Type the spoof app version target", "restart": true, "enabledBy": "revanced_spoof_app_version"},
       {"key": "doubleBackExitMs", "label": "Double-back exit timeout", "type": "range", "def": 2000, "min": 500, "max": 5000, "unit": " ms", "desc": ""},
       {"key": "incognitoDefault", "label": "Start in incognito", "type": "toggle", "def": false, "desc": ""},
     ]},
@@ -126,7 +113,6 @@
       {"key": "hidePremiumPromotion", "apkKey": "revanced_hide_youtube_premium_promotion", "label": "Hide YouTube Premium promotion", "type": "toggle", "def": true, "desc": "YouTube Premium promotion is hidden\n\nKnown issue: When this setting is enabled, YouTube Doodles are not clickable", "summaryOff": "YouTube Premium promotion is shown", "restart": true},
     ]},
     {"id": "dearrow", "title": "DeArrow", "icon": "eyeOff", "items": [
-      {"key": "revanced_dearrow_vote_button", "label": "Show DeArrow button", "type": "toggle", "def": false, "desc": "Adds a button to the top of the video player to vote on DeArrow titles and thumbnails, or submit new ones", "restart": true},
       {"key": "dearrowTitles", "apkKey": "revanced_dearrow_titles", "label": "DeArrow titles", "type": "toggle", "def": false, "desc": "Replaces video titles with the crowdsourced titles submitted to DeArrow", "restart": true},
       {"key": "revanced_dearrow_titles_icon", "label": "Show DeArrow icon", "type": "toggle", "def": true, "desc": "Shows the DeArrow icon on crowdsourced video titles", "restart": true, "enabledBy": "revanced_dearrow_titles"},
       {"key": "revanced_dearrow_clean_up_titles", "label": "Clean up titles", "type": "toggle", "def": false, "desc": "Cleans up the titles of videos without a DeArrow title. Words in capitals are changed to normal case, and emojis, fancy text and repeated exclamation marks are removed", "restart": true},
@@ -137,11 +123,6 @@
       {"key": "revanced_alt_thumbnail_search", "label": "Search results", "type": "select", "def": "Original thumbnails", "options": ["Original thumbnails", "DeArrow & original thumbnails", "DeArrow & still captures", "Still captures"], "optionValues": ["ORIGINAL", "DEARROW", "DEARROW_STILL_IMAGES", "STILL_IMAGES"], "apkDefault": "ORIGINAL", "desc": ""},
       {"key": "revanced_alt_thumbnail_subscriptions", "label": "Subscriptions tab", "type": "select", "def": "Original thumbnails", "options": ["Original thumbnails", "DeArrow & original thumbnails", "DeArrow & still captures", "Still captures"], "optionValues": ["ORIGINAL", "DEARROW", "DEARROW_STILL_IMAGES", "STILL_IMAGES"], "apkDefault": "ORIGINAL", "desc": ""},
       {"key": "revanced_alt_thumbnail_library", "label": "You tab", "type": "select", "def": "Original thumbnails", "options": ["Original thumbnails", "DeArrow & original thumbnails", "DeArrow & still captures", "Still captures"], "optionValues": ["ORIGINAL", "DEARROW", "DEARROW_STILL_IMAGES", "STILL_IMAGES"], "apkDefault": "ORIGINAL", "desc": ""},
-      {"type": "head", "label": "Submitting titles and thumbnails"},
-      {"key": "revanced_dearrow_guidelines", "label": "Guidelines", "type": "action", "apkType": "action", "desc": "Guidelines contain rules and tips for submitting and voting on titles and thumbnails"},
-      {"key": "revanced_dearrow_vote_time_step", "label": "Time adjustment step", "type": "text", "def": "100", "showValue": false, "desc": "Seek amount of the fine time adjustment buttons when submitting a thumbnail (in milliseconds)", "enabledBy": "revanced_dearrow_vote_button"},
-      {"key": "sb_private_user_id_Do_Not_Share", "label": "Your private user ID", "type": "text", "def": "", "desc": "The same user ID as SponsorBlock. This should be kept private. This is like a password and should not be shared with anyone. If someone has this, they can impersonate you"},
-      {"key": "revanced_dearrow_account", "label": "Stats", "type": "action", "apkType": "action", "desc": ""},
       {"key": "revanced_dearrow_about", "label": "DeArrow", "type": "action", "apkType": "action", "desc": "DeArrow provides crowdsourced titles and thumbnails for YouTube videos. These are often more relevant than those provided by YouTube\n\nIf enabled, video URLs will be sent to the API server and no other data is sent. If a video does not have DeArrow thumbnails, then the original or still captures are shown\n\nTap here to open DeArrow.ajay.app"},
       {"key": "revanced_alt_thumbnail_dearrow_connection_toast", "label": "Show a toast if API is unavailable", "type": "toggle", "def": false, "desc": "Toast is shown if DeArrow is unavailable", "summaryOff": "Toast is not shown if DeArrow is unavailable"},
       {"key": "revanced_alt_thumbnail_dearrow_api_url", "label": "DeArrow API endpoint", "type": "text", "def": "https://dearrow-thumb.ajay.app/api/v1/getThumbnail", "showValue": false, "desc": "The URL of the DeArrow thumbnail cache endpoint", "restart": true},
@@ -151,24 +132,18 @@
       {"key": "revanced_bypass_image_region_restrictions", "label": "Bypass image region restrictions", "type": "toggle", "def": false, "desc": "Bypasses the domain that is blocked in some regions so that playlist thumbnails, channel avatars, etc. can be received", "summaryOn": "Using image host yt4.ggpht.com", "summaryOff": "Using original image host\n\nEnabling this can fix missing images that are blocked in some regions", "restart": true},
     ]},
     {"id": "feed", "title": "Feed", "icon": "home", "items": [
-      {"key": "page:feed-ai-channel-filter", "label": "AI channel filter", "type": "action", "icon": "shield", "desc": "Hide videos from channels flagged as AI-generated content by the AiSList community list"},
       {"key": "page:feed-carousel-shelf", "label": "Carousel shelf", "type": "action", "icon": "home", "desc": "Hide or show carousel shelf in home, search results, and subscriptions"},
       {"key": "page:feed-category-bar", "label": "Category bar", "type": "action", "icon": "sliders", "desc": "Hide or show category bar in feeds, related videos, search results, and watch history"},
       {"key": "page:feed-channel-page", "label": "Channel page", "type": "action", "icon": "user", "desc": "Hide or show channel page components"},
       {"key": "page:feed-community-posts", "label": "Community posts", "type": "action", "icon": "comment", "desc": "Hide or show community posts in channel page, feeds, and related videos"},
-      {"key": "page:feed-flyout-menu", "label": "Flyout menu", "type": "action", "icon": "dots", "desc": "Hide or show feed flyout menu components"},
-      {"key": "page:feed-post-buttons", "label": "Post buttons", "type": "action", "icon": "like", "desc": "Choose the layout of the buttons below the community posts and which buttons to hide"},
       {"key": "page:feed-video-filter", "label": "Video filter", "type": "action", "icon": "eyeOff", "desc": "Hide videos by keywords or views"},
       {"key": "revanced_playback_in_feeds", "label": "Playback in feeds", "type": "select", "def": "Always on", "options": ["Always on", "Wi-Fi only", "Off"], "optionValues": ["2", "1", "0"], "apkDefault": "2", "desc": "", "restart": true},
-      {"key": "revanced_ungroup_notifications", "label": "Ungroup notifications", "type": "toggle", "def": false, "desc": "Shows every video of a channel's grouped uploads as its own notification"},
       {"key": "disableAutoFeedRefresh", "apkKey": "revanced_disable_auto_feed_refresh", "label": "Disable auto feed refresh", "type": "toggle", "def": false, "desc": "Prevents feeds from refreshing automatically after they become outdated"},
       {"key": "revanced_hide_album_card", "label": "Hide album cards", "type": "toggle", "def": false, "desc": "Album cards are hidden", "summaryOff": "Album cards are shown"},
       {"key": "revanced_hide_feed_captions_button", "label": "Hide Captions button", "type": "toggle", "def": false, "desc": "Captions button is hidden", "summaryOff": "Captions button is shown", "restart": true},
       {"key": "revanced_hide_floating_button", "label": "Hide floating button", "type": "toggle", "def": false, "desc": "Floating button is hidden", "summaryOff": "Floating button is shown", "restart": true},
       {"key": "revanced_hide_image_shelf", "label": "Hide image shelves", "type": "toggle", "def": true, "desc": "Image shelves are hidden", "summaryOff": "Image shelves are shown"},
-      {"key": "revanced_hide_auto_dubbed_label", "label": "Hide 'Auto-dubbed' label", "type": "toggle", "def": false, "desc": ""},
       {"key": "revanced_hide_channel_buttons", "label": "Hide channel buttons", "type": "toggle", "def": false, "desc": "Hides buttons such as Subscribe, View Channel, Community, and YouTube Music from channel profiles in search results"},
-      {"key": "revanced_hide_hyped_label", "label": "Hide Hyped label", "type": "toggle", "def": false, "desc": ""},
       {"key": "revanced_hide_invite_to_message_card", "label": "Hide 'Invite others to message' card", "type": "toggle", "def": true, "desc": "Hides the invite card shown in the Notifications tab Messages section"},
       {"key": "revanced_hide_chips_shelf", "label": "Hide chips shelf", "type": "toggle", "def": true, "desc": "Chips shelf is hidden", "summaryOff": "Chips shelf is shown"},
       {"key": "revanced_hide_expandable_card", "label": "Expandable cards under videos", "type": "select", "def": "Hide all", "options": ["Show all", "Hide product card only", "Hide summary card only", "Hide product and summary cards", "Hide all"], "optionValues": ["SHOW_ALL", "HIDE_PRODUCT_ONLY", "HIDE_SUMMARY_ONLY", "HIDE_PRODUCT_AND_SUMMARY", "HIDE_ALL"], "apkDefault": "HIDE_ALL", "desc": ""},
@@ -186,14 +161,11 @@
       {"key": "revanced_hide_section_header_in_feed", "label": "Hide subscriptions section header", "type": "toggle", "def": false, "desc": "Subscriptions section header is hidden\n\nThe Subscriptions section header includes 'Visit Community' and 'Visit Channel' buttons when clicking on a subscribed channel’s icon in the Subscriptions section", "summaryOn": "Subscriptions section header is hidden\n\nThe Subscriptions section header includes 'Visit Community' and 'Visit Channel' buttons when clicking on a subscribed channel\\’s icon in the Subscriptions section", "summaryOff": "Subscriptions section header is shown\n\nThe Subscriptions section header includes 'Visit Community' and 'Visit Channel' buttons when clicking on a subscribed channel\\’s icon in the Subscriptions section", "restart": true},
       {"key": "revanced_hide_surveys", "label": "Hide surveys", "type": "toggle", "def": true, "desc": "Surveys are hidden", "summaryOff": "Surveys are shown"},
       {"key": "revanced_hide_ticket_shelf", "label": "Hide ticket shelves", "type": "toggle", "def": true, "desc": "Ticket shelves are hidden", "summaryOff": "Ticket shelves are shown"},
-      {"key": "revanced_hide_video_recommendation_labels", "label": "Hide video recommendation labels", "type": "toggle", "def": true, "desc": "Thumbnail labels - such as 'People also watched' and 'You might also like' - are hidden"},
       {"key": "revanced_open_channel_of_live_avatar", "label": "Open channel from live avatar", "type": "toggle", "def": false, "desc": "Prevents the live stream from opening when tapping the channel's avatar"},
       {"key": "originalTitles", "apkKey": "revanced_restore_original_titles", "label": "Restore original titles", "type": "toggle", "def": false, "desc": "Shows the original video titles, video descriptions and channel descriptions instead of the auto-translated ones", "restart": true},
       {"key": "revanced_feed_long_press_menu", "label": "Tap and hold to open video menu", "type": "toggle", "def": false, "desc": "Tapping and holding anywhere on a feed video opens its menu", "restart": true},
       {"key": "feedWatchLater", "apkKey": "revanced_feed_watch_later_button", "label": "Show Watch later button on thumbnails", "type": "toggle", "def": false, "desc": "A Watch later button is shown on the thumbnails of feed videos. Tapping and holding it opens Save to playlist", "restart": true},
-      {"key": "revanced_playlist_wide_drag_handles", "label": "Widen playlist drag handles", "type": "toggle", "def": true, "desc": "Playlist drag handles are easier to grab"},
       {"key": "revanced_playlist_hide_removal_snackbar", "label": "Hide playlist removal snackbar", "type": "toggle", "def": false, "desc": "The confirmation is not shown after a video is removed from a playlist"},
-      {"key": "revanced_playlist_long_press_drag", "label": "Long press to reorder playlist videos", "type": "toggle", "def": true, "desc": "Touch and hold a video of your playlist to drag it to a new position"},
       {"key": "hideFeedChips", "label": "Hide feed filter chips", "type": "toggle", "def": false, "desc": ""},
     ]},
     {"id": "player", "title": "Player", "icon": "play", "items": [
@@ -203,7 +175,6 @@
       {"key": "page:player-casting", "label": "Casting", "type": "action", "icon": "cast", "desc": "Keep the Cast session connected and cast without ads"},
       {"key": "page:player-channel-bar", "label": "Channel bar", "type": "action", "icon": "user", "desc": "Hide or show channel bar components under videos"},
       {"key": "page:player-comments", "label": "Comments", "type": "action", "icon": "comment", "desc": "Hide or show comments section components"},
-      {"key": "page:player-flyout-menu", "label": "Flyout menu", "type": "action", "icon": "dots", "desc": "Hide or change video player flyout menu components"},
       {"key": "page:player-fullscreen", "label": "Fullscreen", "type": "action", "icon": "full", "desc": "Hide or change fullscreen related components"},
       {"key": "page:player-haptic-feedback", "label": "Haptic feedback", "type": "action", "icon": "bolt", "desc": "Disable or enable haptic feedback"},
       {"key": "page:player-live-chat-translation", "label": "Live chat translation", "type": "action", "icon": "globe", "desc": "Translate live chat and live chat replay messages"},
@@ -212,7 +183,6 @@
       {"key": "page:player-seekbar", "label": "Seekbar", "type": "action", "icon": "sliders", "desc": "Hide or customize seekbar components"},
       {"key": "page:player-video-description", "label": "Video description", "type": "action", "icon": "comment", "desc": "Hide or show video description components"},
       {"key": "playlistAutoplayOff", "apkKey": "revanced_disable_playlist_autoplay", "label": "Disable playlist autoplay", "type": "toggle", "def": false, "desc": "Playlists are prevented from automatically advancing to the next video", "summaryOff": "Playlists automatically advance to the next video", "restart": true},
-      {"key": "revanced_custom_player_overlay_opacity", "label": "Custom player overlay opacity", "type": "range", "def": 100, "min": 0, "max": 100, "unit": "%", "step": 1, "desc": "Opacity value between 0-100, where 0 is transparent", "restart": true},
       {"key": "revanced_disable_auto_switch_mix_playlists", "label": "Disable auto switch mix playlists", "type": "toggle", "def": false, "desc": "Auto switch mix playlists is disabled", "summaryOff": "Auto switch mix playlists is enabled when autoplay is turned on\n\nAutoplay can be changed in YouTube settings:\nSettings → Autoplay / Playback → Autoplay next video", "restart": true},
       {"key": "revanced_disable_chapter_skip_double_tap", "label": "Disable double tap chapter skip", "type": "toggle", "def": false, "desc": "Double tap can never trigger a skip to the next / previous chapter", "summaryOff": "Double tap can occasionally trigger a skip to the next / previous chapter"},
       {"key": "revanced_disable_auto_player_popup_panels", "label": "Disable player popup panels", "type": "toggle", "def": true, "desc": "Auto player popup panels are disabled", "summaryOff": "Auto player popup panels are enabled", "restart": true},
@@ -356,12 +326,6 @@
       {"type": "head", "label": "About"},
       {"key": "revanced_ryd_attribution", "label": "ReturnYouTubeDislike.com", "type": "action", "apkType": "action", "desc": "Dislike data is provided by the Return YouTube Dislike API. Tap here to learn more"},
     ]},
-    {"id": "ryu", "title": "Return YouTube Username", "icon": "user", "items": [
-      {"key": "returnUsername", "apkKey": "revanced_return_youtube_username_enabled", "label": "Enable Return YouTube Username", "type": "toggle", "def": false, "desc": "Replaces handles with usernames in comments", "summaryOn": "Username is used", "summaryOff": "Handle is used", "restart": true},
-      {"key": "revanced_return_youtube_username_display_format", "label": "Display format", "type": "select", "def": "Username", "options": ["Username", "Username (@handle)", "@handle (Username)"], "optionValues": ["USERNAME_ONLY", "USERNAME_HANDLE", "HANDLE_USERNAME"], "apkDefault": "USERNAME_ONLY", "desc": "Select the username display format", "restart": true, "enabledBy": "revanced_return_youtube_username_enabled"},
-      {"key": "revanced_return_youtube_username_youtube_data_api_v3_developer_key", "label": "YouTube Data API key", "type": "text", "def": "", "showValue": false, "desc": "The developer key for using the YouTube Data API v3", "restart": true, "enabledBy": "revanced_return_youtube_username_enabled"},
-      {"key": "revanced_return_youtube_username_youtube_data_api_v3_about", "label": "About YouTube Data API key", "type": "action", "apkType": "action", "desc": "A YouTube Data API v3 Developer Key is required to replace handles with usernames\n\nThe daily quota for API keys on the free plan is 10,000, and 1 quota is used to replace a handle with a username for 1 comment\n\nClick to see how to issue an API key"},
-    ]},
     {"id": "sponsorblock", "title": "SponsorBlock", "icon": "shield", "items": [
       {"key": "sbEnabled", "apkKey": "sb_enabled", "label": "Enable SponsorBlock", "type": "toggle", "def": true, "desc": "SponsorBlock is a crowdsourced system for skipping annoying parts of YouTube videos"},
       {"key": "sbOfflineInclude", "apkKey": "sb_offline_segments", "label": "Offline segments", "type": "toggle", "def": true, "desc": "Save SponsorBlock segments for downloaded videos", "enabledBy": "sb_enabled"},
@@ -411,35 +375,13 @@
       {"key": "sb_filler", "label": "Tangent / Jokes", "type": "select", "def": "Disable", "options": ["Skip automatically", "Skip automatically once", "Show a skip button", "Show in seekbar", "Disable"], "optionValues": ["skip", "skip-once", "manual-skip", "seekbar-only", "ignore"], "apkDefault": "ignore", "desc": "Tangential scenes or jokes that are not required to understand the main content of the video. Does not include sections providing context or background details", "enabledBy": "sb_enabled"},
       {"key": "sb_music_offtopic", "label": "Music: Non-Music Section", "type": "select", "def": "Show a skip button", "options": ["Skip automatically", "Skip automatically once", "Show a skip button", "Show in seekbar", "Disable"], "optionValues": ["skip", "skip-once", "manual-skip", "seekbar-only", "ignore"], "apkDefault": "manual-skip", "desc": "Only for use in music videos. Sections of music videos without music, that aren't already covered by another category", "enabledBy": "sb_enabled"},
     ]},
-    {"id": "gemini", "title": "Gemini", "icon": "bolt", "items": [
-      {"key": "revanced_overlay_button_gemini_summarize", "label": "Show Gemini button", "type": "toggle", "def": false, "desc": "Tap to summarize the video. Tap and hold to transcribe\n\nSummarized and transcribed results are saved unless you closed the app or used Gemini on another video. Tap the button again to view results"},
-      {"key": "revanced_shorts_custom_actions_gemini", "label": "Show Gemini in Shorts", "type": "toggle", "def": false, "desc": "The Gemini summary action is shown in the Shorts custom actions menu", "summaryOff": "The Gemini summary action is hidden from the Shorts custom actions menu", "restart": true},
-      {"key": "revanced_settings_search_gemini", "label": "Search settings with Gemini", "type": "toggle", "def": true, "desc": "Gemini is used when local settings search finds no results", "summaryOff": "Gemini is not used for settings search"},
-      {"key": "revanced_overlay_button_gemini_summarize_api_key", "label": "Gemini API keys", "type": "text", "def": "", "multiline": true, "showValue": false, "desc": "Enter one Gemini API key per line. Get API keys at https://aistudio.google.com/apikey", "restart": true},
-      {"key": "revanced_gemini_models", "label": "Model cascade", "type": "text", "def": "gemini-3.8-flash\ngemini-3.6-flash\ngemini-3.5-flash\ngemini-3.5-flash-lite\ngemini-3.1-flash-lite\ngemini-3-flash-preview\ngemini-3.1-pro-preview\ngemini-2.5-flash\ngemini-2.5-flash-lite\ngemini-2.5-pro", "multiline": true, "showValue": false, "desc": "Enter one model ID per line, in fallback order. All API keys are tried for each model before moving to the next. Leave empty to use the default cascade, or use Reset to restore it"},
-      {"key": "revanced_gemini_transcribe_subtitles_font_size", "label": "Subtitles font size", "type": "range", "def": 16, "min": 8, "max": 48, "unit": "sp", "step": 1, "desc": "The font size of the transcribed video subtitles. Tap the subtitle box to hide it, or long-press to drag it to a different position", "restart": true},
-      {"key": "revanced_gemini_google_search", "label": "Ground with Google Search", "type": "toggle", "def": false, "desc": "Let Gemini search the web for summaries and chat answers, with source links. Gemini 3 Search Grounding requires paid Gemini API access with available quota. Google AI subscription plans do not include paid API access, API billing is separate. Additional API charges may apply"},
-      {"key": "revanced_gemini_highlight_words", "label": "Highlight spoken words", "type": "toggle", "def": true, "desc": "Highlight each spoken word in video subtitles"},
-      {"key": "revanced_yandex_transcribe_subtitles", "label": "Yandex transcription", "type": "toggle", "def": true, "desc": "Use Yandex transcription instead of Gemini. Yandex is faster and more reliable. No API key is required"},
-      {"key": "revanced_yandex_transcribe_subtitles_language", "label": "Yandex language", "type": "select", "def": "App language", "options": ["App language", "Russian\nРусский", "English\nEnglish", "Kazakh\nҚазақ тілі"], "optionValues": ["app", "ru", "en", "kk"], "apkDefault": "app", "desc": "Target language for Yandex subtitles: Russian (ru), English (en), Kazakh (kk) or the app language ('app'). Other app languages are reached through Gemini translation (API key is required)", "restart": true},
-      {"key": "revanced_overlay_button_gemini_about", "label": "About Gemini", "type": "action", "apkType": "action", "desc": "Parsing the video may take a while depending on its length. Transcribing long videos may exceed Gemini's limits\n\nAI-generated responses may contain inaccurate information\n\nTap here to get an API key"},
-    ]},
-    {"id": "vot", "title": "Voice Over Translation", "icon": "comment", "items": [
-      {"key": "page:vot-google", "label": "Google", "type": "action", "icon": "globe", "desc": ""},
-      {"key": "page:vot-yandex", "label": "Yandex", "type": "action", "icon": "globe", "desc": ""},
-      {"key": "voiceOverTranslation", "label": "Voice-over translation", "type": "toggle", "def": false, "desc": ""},
-    ]},
     {"id": "watch", "title": "Miscellaneous", "icon": "comment", "items": [
       {"key": "page:misc-spoof-video-streams", "label": "Spoof video streams", "type": "action", "icon": "play", "desc": "Spoof the client video streams to prevent playback issues"},
-      {"key": "page:misc-debugging", "label": "Debugging", "type": "action", "icon": "gear", "desc": "Enable or disable debugging options"},
       {"key": "page:misc-watch-history", "label": "Watch history", "type": "action", "icon": "history", "desc": "Change settings related with watch history"},
       {"key": "page:misc-patch-information", "label": "Patch information", "type": "action", "icon": "shield", "desc": "Information about applied patches"},
       {"key": "revanced_potoken_provider", "label": "PoToken provider", "type": "toggle", "def": false, "desc": "Fixes playback issues using the built-in PoToken provider (Experimental)\n\nIf you are a YouTube Premium user, this setting may not be required", "restart": true},
-      {"key": "revanced_app_refresh_rate_dialog", "label": "App refresh rate", "type": "action", "apkType": "action", "desc": ""},
-      {"key": "revanced_app_refresh_rate_type", "label": "Override refresh rate", "type": "select", "def": "Always", "options": ["Always", "Playback portrait", "Playback fullscreen", "Playback portrait and fullscreen"], "optionValues": ["ALWAYS", "PORTRAIT", "FULLSCREEN", "PORTRAIT_FULLSCREEN"], "apkDefault": "ALWAYS", "desc": "", "restart": true},
       {"key": "revanced_auto_pause_on_screen_lock", "label": "Auto pause when device is locked", "type": "select", "def": "Off", "options": ["Off", "Always pause when locked", "Pause unless wireless audio is connected"], "optionValues": ["OFF", "ALWAYS", "EXCEPT_WIRELESS_AUDIO"], "apkDefault": "OFF", "desc": ""},
       {"key": "revanced_bypass_url_redirects", "label": "Bypass URL redirects", "type": "toggle", "def": true, "desc": "URL redirects are bypassed", "summaryOff": "URL redirects are not bypassed"},
-      {"key": "revanced_disable_quic_protocol", "label": "Disable QUIC protocol", "type": "toggle", "def": false, "desc": "Disables CronetEngine's QUIC protocol", "restart": true},
       {"key": "revanced_disable_scrolling_speed_limit", "label": "Disable scrolling speed limit", "type": "toggle", "def": true, "desc": "", "restart": true},
       {"key": "openLinksExternally", "apkKey": "revanced_open_links_externally", "label": "Open links externally", "type": "toggle", "def": true, "desc": "Opens links in external browser", "summaryOff": "Opens links in in-app browser", "restart": true},
       {"key": "sanitizeLinks", "apkKey": "revanced_sanitize_sharing_links", "label": "Sanitize sharing links", "type": "toggle", "def": true, "desc": "Removes tracking query parameters from shared links", "summaryOn": "Tracking query parameter is removed from shared links", "summaryOff": "Tracking query parameter is not removed from shared links"},
@@ -494,41 +436,6 @@
       {"key": "foregroundColor", "label": "Foreground color", "type": "color", "def": "#ffffff", "desc": ""},
       {"key": "accentColor", "label": "Accent color", "type": "color", "def": "#7fb800", "desc": "Links, selected states and the seekbar"},
     ]},
-    {"id": "general-account-menu", "title": "Account menu", "icon": "user", "parent": "general", "hideInList": true, "items": [
-      {"key": "revanced_hide_account_menu", "label": "Hide account menu", "type": "toggle", "def": false, "desc": "Hide elements of the account menu and You tab\nSome components may not be hidden"},
-      {"key": "revanced_hide_account_menu_filter_type", "label": "Account menu filter type", "type": "toggle", "def": false, "desc": "Filter if contains.\n\nTo hide the 'Get YouTube Premium' menu, you can use 'YouTube Premium' or 'Premium' as keywords", "summaryOff": "Filter if matches.\n\nTo hide the 'Get YouTube Premium' menu, you can only use 'Get YouTube Premium' as keywords", "restart": true, "enabledBy": "revanced_hide_account_menu"},
-      {"key": "revanced_hide_account_menu_filter_strings", "label": "Account menu filter", "type": "text", "def": "", "multiline": true, "showValue": false, "desc": "List of account menu names to filter, separated by new lines", "restart": true, "enabledBy": "revanced_hide_account_menu"},
-      {"key": "revanced_hide_handle", "label": "Hide handle", "type": "toggle", "def": true, "desc": "Handle is hidden", "summaryOff": "Handle is shown", "restart": true},
-    ]},
-    {"id": "general-custom-filter", "title": "Custom filter", "icon": "eyeOff", "parent": "general", "hideInList": true, "items": [
-      {"key": "revanced_custom_filter", "label": "Enable custom filter", "type": "toggle", "def": false, "desc": "Custom filter is enabled", "summaryOff": "Custom filter is disabled"},
-      {"key": "revanced_custom_filter_strings", "label": "Custom filter", "type": "text", "def": "", "multiline": true, "showValue": false, "desc": "List of component path builder strings to filter, separated by new lines", "restart": true, "enabledBy": "revanced_custom_filter"},
-    ]},
-    {"id": "general-explore-menu", "title": "Explore menu", "icon": "globe", "parent": "general", "hideInList": true, "items": [
-      {"key": "revanced_hide_explore_button", "label": "Hide Explore button", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_shopping_menu", "label": "Hide Shopping menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_music_menu", "label": "Hide 'Music & TV' menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_movies_menu", "label": "Hide Movies menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_hype_menu", "label": "Hide Hype menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_live_menu", "label": "Hide Live menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_gaming_menu", "label": "Hide Gaming menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_news_menu", "label": "Hide News menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_sports_menu", "label": "Hide Sports menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_courses_menu", "label": "Hide Courses menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_fashion_menu", "label": "Hide 'Fashion & Beauty' menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_podcasts_menu", "label": "Hide Podcasts menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_posts_menu", "label": "Hide Posts menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_playables_menu", "label": "Hide Playables menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_memberships_menu", "label": "Hide Memberships menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_learning_menu", "label": "Hide Learning menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_youtube_premium_menu", "label": "Hide YouTube Premium menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_youtube_studio_menu", "label": "Hide YouTube Studio menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_youtube_music_menu", "label": "Hide YouTube Music menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_youtube_kids_menu", "label": "Hide YouTube Kids menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_youtube_create_menu", "label": "Hide YouTube Create menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_youtube_works_menu", "label": "Hide 'How YouTube works' menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_privacy_tos_footer", "label": "Hide legal and privacy footers", "type": "toggle", "def": false, "desc": ""},
-    ]},
     {"id": "general-hook-buttons", "title": "Hook buttons", "icon": "download", "parent": "general", "hideInList": true, "items": [
       {"key": "revanced_override_playlist_download_button", "label": "Override playlist download button", "type": "toggle", "def": false, "desc": "Native playlist download button is always shown, and in public playlists, it opens your external downloader", "summaryOff": "Native playlist download button, if shown, opens the native in-app downloader", "restart": true},
       {"key": "revanced_external_downloader_package_name_playlist_dialog", "label": "Playlist downloader package name", "type": "action", "apkType": "action", "desc": "Package name of your installed external downloader app"},
@@ -550,7 +457,7 @@
       {"key": "revanced_offline_min_height", "label": "Lowest quality", "type": "range", "def": 144, "min": 144, "max": 4320, "unit": "", "step": 1, "desc": "", "enabledBy": "revanced_in_app_downloader"},
       {"key": "revanced_offline_max_height", "label": "Highest quality", "type": "range", "def": 4320, "min": 144, "max": 4320, "unit": "", "step": 1, "desc": "", "enabledBy": "revanced_in_app_downloader"},
       {"key": "revanced_offline_show_format_ids", "label": "Show format IDs", "type": "toggle", "def": false, "desc": "Format IDs are hidden", "summaryOn": "The quality picker shows the format ID of each stream", "enabledBy": "revanced_in_app_downloader"},
-      {"key": "revanced_offline_show_option_icons", "label": "Show download option icons", "type": "toggle", "def": false, "desc": "Show icons beside the options of the built-in downloader: subtitles, SponsorBlock, audio language and voice-over", "enabledBy": "revanced_in_app_downloader"},
+      {"key": "revanced_offline_show_option_icons", "label": "Show download option icons", "type": "toggle", "def": false, "desc": "Show icons beside the options of the built-in downloader: subtitles, SponsorBlock and audio language", "enabledBy": "revanced_in_app_downloader"},
       {"key": "revanced_offline_video_folder", "label": "Video folder", "type": "text", "def": "RVX/Video", "desc": "Folder inside Movies for downloaded videos", "enabledBy": "revanced_in_app_downloader"},
       {"key": "revanced_offline_audio_folder", "label": "Audio folder", "type": "text", "def": "RVX/Audio", "desc": "Folder inside Music for downloaded audio", "enabledBy": "revanced_in_app_downloader"},
       {"key": "revanced_offline_thumbnail_folder", "label": "Thumbnail folder", "type": "text", "def": "RVX/Thumbnails", "desc": "Folder inside Pictures for saved thumbnails", "enabledBy": "revanced_in_app_downloader"},
@@ -561,8 +468,6 @@
       {"key": "openDownloads", "apkKey": "revanced_open_offline_library", "label": "Open offline library", "type": "action", "apkType": "action", "desc": "Videos downloaded with the built-in downloader"},
       {"key": "revanced_show_offline_library_button", "label": "Downloads button in You tab", "type": "toggle", "def": true, "desc": "A Downloads button next to Settings in the You tab opens the offline library", "summaryOff": "No Downloads button in the You tab", "restart": true, "enabledBy": "revanced_in_app_downloader"},
       {"key": "revanced_override_play_next_in_queue", "label": "Override Play next in queue", "type": "toggle", "def": false, "desc": "Play next in queue opens the RVX queue manager", "summaryOff": "Play next in queue uses YouTube's native queue", "restart": true},
-      {"key": "revanced_override_youtube_music_buttons", "label": "Override YouTube Music buttons", "type": "toggle", "def": false, "desc": "Opens your preferred music app instead of the stock YouTube Music app", "restart": true},
-      {"key": "revanced_music_package_name", "label": "Music app package name", "type": "text", "def": "anddea.youtube.music", "showValue": false, "desc": "Package name of your installed music app", "restart": true, "enabledBy": "revanced_override_youtube_music_buttons"},
       {"key": "downloadQuality", "label": "Download quality", "type": "select", "def": "720p", "options": ["2160p", "1440p", "1080p", "720p", "480p", "360p", "Audio only"], "desc": ""},
       {"key": "downloadAudioBitrate", "label": "Audio bitrate", "type": "select", "def": "Best", "options": ["Best", "256 kbps", "160 kbps", "128 kbps", "64 kbps"], "desc": ""},
       {"key": "downloadSubtitles", "apkKey": "revanced_offline_subtitles_include", "label": "Include subtitles", "type": "toggle", "def": false, "desc": ""},
@@ -572,7 +477,6 @@
       {"key": "revanced_offline_subtitles_languages", "label": "Subtitle languages", "type": "text", "def": "", "desc": ""},
       {"key": "revanced_offline_subtitles_format", "label": "Subtitle format", "type": "text", "def": "srt", "desc": ""},
       {"key": "revanced_offline_sponsorblock_include", "label": "Include SponsorBlock", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_offline_voice_over_include", "label": "Include voice-over translation", "type": "toggle", "def": false, "desc": ""},
       {"key": "revanced_offline_aspect_mode", "label": "Offline player aspect ratio", "type": "text", "def": "FIT", "desc": ""},
       {"key": "revanced_offline_library_sort", "label": "Title", "type": "text", "def": "NEWEST", "desc": ""},
     ]},
@@ -587,7 +491,6 @@
       {"key": "revanced_navigation_bar_glass_height_dialog", "label": "Glass navigation bar size", "type": "action", "apkType": "action", "desc": "Adjust the height, the width, the button spacing and the minimum bottom spacing of the glass navigation bar, with a preview. Buttons that do not fit in the width of the screen are hidden"},
       {"key": "navAnimations", "apkKey": "revanced_navigation_bar_animations", "label": "Enable navigation bar animations", "type": "toggle", "def": false, "desc": "Animates transitions when switching between tabs", "restart": true},
       {"key": "navLabels", "label": "Navigation labels", "type": "toggle", "def": true, "desc": "Inverse of APK revanced_hide_navigation_label (default false)", "apkKey": "revanced_hide_navigation_label"},
-      {"key": "revanced_show_settings_button_type", "label": "Settings button action", "type": "toggle", "def": false, "desc": "Tap to open RVX settings", "summaryOff": "Tap to open YouTube settings", "restart": true, "enabledBy": "revanced_show_settings_button"},
       {"type": "head", "label": "Experimental flags"},
       {"key": "revanced_disable_icon_only_navigation_buttons", "label": "Disable navigation buttons without labels", "type": "toggle", "def": true, "desc": "Shows the navigation buttons with labels, if YouTube sends them without labels", "restart": true},
       {"key": "revanced_disable_toolbar_navigation_tabs", "label": "Disable toolbar navigation tabs", "type": "toggle", "def": true, "desc": "Shows Subscriptions in the navigation bar, if YouTube moves it to a tab at the top of Home", "restart": true},
@@ -605,7 +508,6 @@
       {"key": "revanced_hide_navigation_library_button", "label": "Hide Library button", "type": "toggle", "def": false, "desc": "Library button is hidden", "restart": true},
       {"key": "revanced_hide_navigation_explore_button", "label": "Hide navigation explore button", "type": "toggle", "def": false, "desc": "", "restart": true},
       {"key": "revanced_show_search_button", "label": "Show Search", "type": "toggle", "def": false, "desc": "", "restart": true},
-      {"key": "revanced_show_settings_button", "label": "Show Settings", "type": "toggle", "def": false, "desc": "Settings button is shown", "restart": true},
       {"key": "revanced_show_watch_later_button", "label": "Show watch later button", "type": "toggle", "def": false, "desc": "", "restart": true},
       {"key": "revanced_switch_create_with_notifications_button", "label": "Swap Create and Notifications buttons", "type": "toggle", "def": true, "desc": "Swaps the positions of the Create button with the Notifications button by spoofing device information\n\n• The device may need to be rebooted for a change of this setting to take effect\n• Disabling this setting loads more ads from the server side\n• You should disable this setting to make video ads visible", "restart": true},
       {"key": "revanced_navigation_bar_order", "label": "Navigation bar order value", "type": "text", "def": "", "desc": "The saved order of the navigation bar items, as a comma-separated list. Navigation bar items edits it", "restart": true},
@@ -613,67 +515,6 @@
       {"key": "revanced_navigation_bar_glass_width", "label": "Maximum width", "type": "range", "def": 100, "min": 50, "max": 100, "unit": "%", "step": 5, "desc": "", "restart": true},
       {"key": "revanced_navigation_bar_glass_button_spacing", "label": "Button spacing", "type": "range", "def": 48, "min": 8, "max": 96, "unit": "dp", "step": 4, "desc": "", "restart": true},
       {"key": "revanced_navigation_bar_glass_bottom_spacing", "label": "Bottom spacing", "type": "range", "def": 14, "min": 0, "max": 96, "unit": "dp", "step": 2, "desc": "", "restart": true},
-    ]},
-    {"id": "general-settings-menu", "title": "Settings menu", "icon": "gear", "parent": "general", "hideInList": true, "items": [
-      {"key": "revanced_settings_menu_filter", "label": "Settings menu filter", "type": "action", "apkType": "action", "desc": "Hide items on the standard app settings screen by their visible name"},
-      {"key": "revanced_restore_old_settings_menus", "label": "Restore old YouTube settings screen", "type": "toggle", "def": false, "desc": "", "restart": true},
-      {"key": "revanced_settings_menu_filter_strings", "label": "Settings menu filter strings", "type": "text", "def": "", "desc": "", "restart": true},
-    ]},
-    {"id": "general-snack-bar", "title": "Snack bar", "icon": "comment", "parent": "general", "hideInList": true, "items": [
-      {"key": "revanced_hide_snack_bar", "label": "Hide snack bar", "type": "toggle", "def": false, "desc": "Snack bar is hidden", "summaryOff": "Snack bar is shown", "restart": true},
-      {"key": "revanced_hide_server_side_snack_bar", "label": "Hide server-side snack bar", "type": "toggle", "def": false, "desc": "Server-side snack bar is hidden", "summaryOff": "Server-side snack bar is shown", "restart": true},
-      {"key": "revanced_invert_snack_bar_theme", "label": "Invert snack bar theme", "type": "toggle", "def": false, "desc": "Theme of the snack bar is inverted", "summaryOff": "Theme of the snack bar is not inverted", "restart": true},
-      {"type": "head", "label": "Experimental flags"},
-      {"key": "revanced_change_server_side_snack_bar_background", "label": "Change server-side snack bar background", "type": "toggle", "def": false, "desc": "Background color of the server-side snackbar has changed", "summaryOff": "Background color of the server-side snackbar has not changed", "restart": true},
-    ]},
-    {"id": "general-toolbar", "title": "Toolbar", "icon": "search", "parent": "general", "hideInList": true, "items": [
-      {"key": "revanced_change_youtube_header", "label": "Change YouTube header", "type": "toggle", "def": true, "desc": "Premium header is enabled", "summaryOff": "Generic header is enabled", "restart": true},
-      {"key": "revanced_enable_wide_search_bar", "label": "Enable wide search bar", "type": "toggle", "def": false, "desc": "Wide search bar is enabled", "summaryOff": "Wide search bar is disabled", "restart": true},
-      {"key": "revanced_enable_wide_search_bar_with_header", "label": "Enable wide search bar with header", "type": "toggle", "def": true, "desc": "Wide search bar is enabled along with YouTube header", "summaryOff": "Wide search bar disables and uses YouTube header space", "restart": true, "enabledBy": "revanced_enable_wide_search_bar"},
-      {"key": "revanced_enable_wide_search_bar_in_you_tab", "label": "Enable wide search bar in You tab", "type": "toggle", "def": false, "desc": "Wide search bar is enabled in You tab\n\nTo access settings, please use the following path:\nYou tab → View channel → Menu → Settings", "summaryOff": "Wide search bar is disabled in You tab", "restart": true, "enabledBy": "revanced_enable_wide_search_bar"},
-      {"key": "revanced_hide_toolbar_cast_button", "label": "Hide Cast button", "type": "toggle", "def": false, "desc": "Cast button is hidden", "summaryOff": "Cast button is shown", "restart": true},
-      {"key": "revanced_hide_toolbar_create_button", "label": "Hide Create button", "type": "toggle", "def": false, "desc": "Create button is hidden", "summaryOff": "Create button is shown", "restart": true},
-      {"key": "revanced_hide_toolbar_messages_button", "label": "Hide Messages button", "type": "toggle", "def": false, "desc": "Hides the Messages button from the toolbar when YouTube shows it", "restart": true},
-      {"key": "revanced_hide_toolbar_notification_button", "label": "Hide Notifications button", "type": "toggle", "def": false, "desc": "Notifications button is hidden", "summaryOff": "Notifications button is shown", "restart": true},
-      {"key": "revanced_hide_toolbar_search_button", "label": "Hide Search button", "type": "toggle", "def": false, "desc": "Search button is hidden\n\nThis setting may not work if the wide search bar is enabled", "summaryOff": "Search button is shown", "restart": true},
-      {"key": "revanced_search_in_channel_use_webview", "label": "Use WebView for channel search", "type": "toggle", "def": true, "desc": "Channel search opens the mobile web channel search page", "summaryOff": "Channel search uses native YouTube search. This will show some irrelevant results"},
-      {"key": "revanced_hide_search_term_thumbnail", "label": "Hide search term thumbnails", "type": "toggle", "def": false, "desc": "Thumbnails in search term history are hidden", "summaryOff": "Thumbnails in search term history are shown"},
-      {"key": "revanced_hide_search_bar_back_button", "label": "Hide search bar back button", "type": "toggle", "def": false, "desc": "Search bar back button is hidden", "summaryOff": "Search bar back button is shown", "restart": true},
-      {"key": "revanced_hide_voice_search_button", "label": "Hide voice search button", "type": "toggle", "def": false, "desc": "Voice search button is hidden", "summaryOff": "Voice search button is shown", "restart": true},
-      {"key": "revanced_show_toolbar_settings_button", "label": "Show Settings in toolbar", "type": "toggle", "def": false, "desc": "Settings button is shown in the toolbar", "summaryOff": "Settings button is not shown in the toolbar", "restart": true},
-      {"key": "revanced_show_toolbar_settings_button_index", "label": "Toolbar Settings button index", "type": "select", "def": "3", "options": ["1", "2", "3"], "optionValues": ["1", "2", "3"], "apkDefault": "3", "desc": "", "restart": true, "enabledBy": "revanced_show_toolbar_settings_button"},
-      {"key": "revanced_show_toolbar_settings_button_type", "label": "Settings button action", "type": "toggle", "def": false, "desc": "Tap to open RVX settings\nTap and hold to open YouTube settings", "summaryOff": "Tap to open YouTube settings\nTap and hold to open RVX settings", "restart": true, "enabledBy": "revanced_show_toolbar_settings_button"},
-      {"key": "revanced_show_toolbar_settings_button_type_in_you_tab", "label": "Apply to You tab", "type": "toggle", "def": true, "desc": "Settings button action is applied to the You tab", "summaryOff": "Original Settings button action is preserved in the You tab", "restart": true, "enabledBy": "revanced_show_toolbar_settings_button"},
-      {"key": "revanced_hide_you_may_like_section", "label": "Hide You may like section", "type": "toggle", "def": false, "desc": "You may like section is hidden", "summaryOff": "You may like section is shown", "restart": true},
-      {"key": "revanced_hide_youtube_doodles", "label": "Hide YouTube Doodles", "type": "toggle", "def": false, "desc": "YouTube Doodles are hidden", "summaryOff": "YouTube Doodles are shown", "restart": true},
-    ]},
-    {"id": "general-glass-menus", "title": "Glass menus", "icon": "palette", "parent": "general", "hideInList": true, "items": [
-      {"key": "revanced_glass_menus", "label": "Enable glass menus", "type": "toggle", "def": false, "desc": "Shows menus and bottom sheets as frosted glass, with the content behind them blurred on Android 12 and newer. Menus remain nearly opaque when neither system nor in-app blur is available"},
-      {"key": "revanced_glass_menus_opacity", "label": "Glass opacity", "type": "range", "def": 30, "min": 0, "max": 100, "unit": "%", "step": 5, "desc": "How much the menu covers the blurred content (0 is clear, 100 is opaque)", "restart": true, "enabledBy": "revanced_glass_menus"},
-      {"key": "revanced_glass_menus_blur", "label": "Blur", "type": "range", "def": 24, "min": 4, "max": 60, "unit": "dp", "step": 2, "desc": "How much the content behind the menu is blurred", "restart": true, "enabledBy": "revanced_glass_menus"},
-      {"key": "revanced_glass_menus_dim", "label": "Dim", "type": "range", "def": 20, "min": 0, "max": 80, "unit": "%", "step": 5, "desc": "How much the screen around a bottom sheet is darkened", "restart": true, "enabledBy": "revanced_glass_menus"},
-      {"key": "revanced_glass_menus_video_tint", "label": "Video color tint", "type": "toggle", "def": true, "desc": "Tint menus over a video with its colors while keeping text readable", "restart": true, "enabledBy": "revanced_glass_menus"},
-      {"key": "revanced_glass_menus_video_rate", "label": "Video glass update rate", "type": "select", "def": "Smooth", "options": ["Real time (uses more battery)", "Smooth", "Battery saver", "Static"], "optionValues": ["REAL_TIME", "SMOOTH", "BATTERY_SAVER", "STATIC"], "apkDefault": "SMOOTH", "desc": "", "restart": true, "enabledBy": "revanced_glass_menus"},
-      {"key": "revanced_glass_snackbars", "label": "Glass snackbars", "type": "toggle", "def": false, "desc": "Shows snackbars as frosted glass when glass menus are enabled", "enabledBy": "revanced_glass_menus"},
-    ]},
-    {"id": "feed-ai-channel-filter", "title": "AI channel filter", "icon": "shield", "parent": "feed", "hideInList": true, "items": [
-      {"type": "head", "label": "Blocklist"},
-      {"key": "revanced_hide_aislist_blocklist_home", "label": "Hide videos in Home", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_aislist_blocklist_search", "label": "Hide videos in search", "type": "toggle", "def": false, "desc": ""},
-      {"type": "head", "label": "Warnlist"},
-      {"key": "revanced_hide_aislist_warnlist_home", "label": "Hide videos in Home", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_aislist_warnlist_search", "label": "Hide videos in search", "type": "toggle", "def": false, "desc": ""},
-      {"type": "head", "label": "Report AI channels"},
-      {"key": "revanced_aislist_submit_flyout_menu", "label": "Add report entry to video menu", "type": "toggle", "def": false, "desc": "Add an entry to the video menu that reports the channel of a video to AiSList"},
-      {"key": "revanced_aislist_submit_username", "label": "Submitter name", "type": "text", "def": "", "showValue": false, "desc": "Name shown next to your reports on the public AiSList leaderboard. Reporting is unavailable while this is empty", "enabledBy": "revanced_aislist_submit_flyout_menu"},
-      {"type": "head", "label": "Stats"},
-      {"key": "revanced_hide_stats_hidden_24h", "label": "Videos hidden, last 24 hours", "type": "action", "apkType": "action", "desc": ""},
-      {"key": "revanced_hide_stats_hidden_all", "label": "Videos hidden, all time", "type": "action", "apkType": "action", "desc": ""},
-      {"key": "revanced_hide_aislist_stats_blocklist_channels", "label": "Blocklist channels", "type": "action", "apkType": "note", "desc": ""},
-      {"key": "revanced_hide_aislist_stats_warnlist_channels", "label": "Warnlist channels", "type": "action", "apkType": "note", "desc": ""},
-      {"type": "head", "label": "About"},
-      {"key": "revanced_hide_aislist_about", "label": "AI channel filter", "type": "action", "apkType": "note", "desc": "Home and search results are filtered to hide videos from channels flagged by AiSList\n\nLimitations:\n• Filtered AI Shorts may show as an empty space\n• Some AI videos may still show"},
-      {"key": "revanced_hide_aislist_attribution", "label": "AiSList", "type": "action", "apkType": "action", "desc": "Data is provided by AiSList\n\nTap here to open AiSlopList.com and see downloads for other platforms"},
     ]},
     {"id": "feed-carousel-shelf", "title": "Carousel shelf", "icon": "home", "parent": "feed", "hideInList": true, "items": [
       {"key": "revanced_hide_carousel_shelf_home", "label": "Hide in Home feed and related videos", "type": "toggle", "def": false, "desc": "Hidden in Home feed and related videos", "summaryOff": "Shown in Home feed and related videos"},
@@ -703,20 +544,6 @@
       {"key": "revanced_hide_community_posts_channel", "label": "Hide in channel page", "type": "toggle", "def": false, "desc": "Hidden in channel page", "summaryOff": "Shown in channel page"},
       {"key": "revanced_hide_community_posts_home_related_videos", "label": "Hide in Home feed and related videos", "type": "toggle", "def": true, "desc": "Hidden in Home feed and related videos", "summaryOff": "Shown in Home feed and related videos"},
       {"key": "revanced_hide_community_posts_subscriptions", "label": "Hide in Subscriptions feed", "type": "toggle", "def": false, "desc": "Hidden in Subscriptions feed", "summaryOff": "Shown in Subscriptions feed"},
-    ]},
-    {"id": "feed-flyout-menu", "title": "Flyout menu", "icon": "dots", "parent": "feed", "hideInList": true, "items": [
-      {"key": "revanced_hide_feed_flyout_menu", "label": "Enable feed flyout menu filter", "type": "toggle", "def": false, "desc": "Feed flyout menu filter is enabled", "summaryOff": "Feed flyout menu filter is disabled"},
-      {"key": "revanced_hide_feed_flyout_menu_filter_type", "label": "Feed flyout menu filter type", "type": "toggle", "def": false, "desc": "Filter if contains.\n\nTo hide the 'Play next in queue' menu, you can use 'Play next' or 'in queue' as keywords", "summaryOff": "Filter if matches.\n\nTo hide the 'Play next in queue' menu, you can only use 'Play next in queue' as keywords", "restart": true, "enabledBy": "revanced_hide_feed_flyout_menu"},
-      {"key": "revanced_hide_feed_flyout_menu_filter_strings", "label": "Feed flyout menu filter", "type": "text", "def": "", "multiline": true, "showValue": false, "desc": "List of flyout menu names to filter, separated by new lines", "restart": true, "enabledBy": "revanced_hide_feed_flyout_menu"},
-    ]},
-    {"id": "feed-post-buttons", "title": "Post buttons", "icon": "like", "parent": "feed", "hideInList": true, "items": [
-      {"key": "revanced_post_buttons_layout", "label": "Post buttons layout", "type": "select", "def": "Server", "options": ["Server", "Enforced"], "optionValues": ["SERVER", "ENFORCED"], "apkDefault": "SERVER", "desc": ""},
-      {"key": "revanced_post_image_download", "label": "Download post images", "type": "toggle", "def": true, "desc": "A download button is shown next to the Share button of posts with images or GIFs, and a download item is added to their menu"},
-      {"key": "revanced_hide_post_like_dislike_buttons", "label": "Hide like and dislike buttons", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_post_dislike_button", "label": "Hide dislike button", "type": "toggle", "def": false, "desc": "With the Enforced layout, the space of the button is left"},
-      {"key": "revanced_hide_post_comment_button", "label": "Hide comment button", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_post_comments_preview", "label": "Hide comments preview", "type": "toggle", "def": false, "desc": "Hides the preview of the comments below the posts"},
-      {"key": "revanced_hide_post_share_button", "label": "Hide share button", "type": "toggle", "def": false, "desc": "The download button of the post images is drawn next to the share button, so it's hidden too"},
     ]},
     {"id": "feed-video-filter", "title": "Video filter", "icon": "eyeOff", "parent": "feed", "hideInList": true, "items": [
       {"type": "head", "label": "Keyword filter"},
@@ -822,32 +649,6 @@
       {"key": "revanced_hide_comments_thanks_button", "label": "Hide Thanks button", "type": "toggle", "def": false, "desc": "Thanks button is hidden", "summaryOff": "Thanks button is shown", "restart": true},
       {"key": "revanced_sanitize_comments_category_bar", "label": "Sanitize category bar", "type": "toggle", "def": false, "desc": "Category buttons except 'Top' and 'Newest' are hidden in the comment category bar", "summaryOff": "Category buttons are shown in the comment category bar"},
     ]},
-    {"id": "player-flyout-menu", "title": "Flyout menu", "icon": "dots", "parent": "player", "hideInList": true, "items": [
-      {"key": "revanced_pip_button_flyout", "label": "Show Picture-in-Picture menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_player_flyout_menu_enhanced_bitrate", "label": "Hide 1080p Premium menu", "type": "toggle", "def": false, "desc": "1080p Premium menu is hidden", "summaryOff": "1080p Premium menu is shown", "restart": true},
-      {"key": "revanced_hide_player_flyout_quality", "label": "Hide quality menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_player_flyout_menu_quality_header", "label": "Hide quality menu header", "type": "toggle", "def": false, "desc": "Quality menu header is hidden", "summaryOff": "Quality menu header is shown"},
-      {"key": "revanced_hide_player_flyout_menu_quality_footer", "label": "Hide quality menu footer", "type": "toggle", "def": false, "desc": "Quality menu footer is hidden", "summaryOff": "Quality menu footer is shown", "restart": true},
-      {"key": "revanced_hide_player_flyout_menu_playback_speed", "label": "Hide Playback speed menu", "type": "toggle", "def": false, "desc": "Playback speed menu is hidden", "summaryOff": "Playback speed menu is shown"},
-      {"key": "revanced_hide_player_flyout_menu_captions", "label": "Hide Captions menu", "type": "toggle", "def": false, "desc": "Captions menu is hidden", "summaryOff": "Captions menu is shown"},
-      {"key": "revanced_hide_player_flyout_menu_captions_footer", "label": "Hide captions menu footer", "type": "toggle", "def": false, "desc": "Captions menu footer is hidden", "summaryOff": "Captions menu footer is shown", "restart": true},
-      {"key": "revanced_hide_player_flyout_menu_audio_track", "label": "Hide Audio track menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_player_flyout_menu_lock_screen", "label": "Hide Lock screen menu", "type": "toggle", "def": false, "desc": "Lock screen menu is hidden", "summaryOff": "Lock screen menu is shown"},
-      {"key": "revanced_hide_player_flyout_on_the_go", "label": "Hide 'On-the-go' menu", "type": "toggle", "def": false, "desc": ""},
-      {"key": "revanced_hide_player_flyout_menu_more_info", "label": "Hide More information menu", "type": "toggle", "def": false, "desc": "More information menu is hidden", "summaryOff": "More information menu is shown"},
-      {"key": "revanced_hide_player_flyout_menu_report", "label": "Hide Report menu", "type": "toggle", "def": false, "desc": "Report menu is hidden", "summaryOff": "Report menu is shown"},
-      {"type": "head", "label": "Additional settings"},
-      {"key": "revanced_hide_player_flyout_menu_loop_video", "label": "Hide Loop video menu", "type": "toggle", "def": false, "desc": "Loop video menu is hidden", "summaryOff": "Loop video menu is shown"},
-      {"key": "revanced_hide_player_flyout_menu_ambient_mode", "label": "Hide Ambient mode menu", "type": "toggle", "def": false, "desc": "Ambient mode menu is hidden", "summaryOff": "Ambient mode menu is shown"},
-      {"key": "revanced_hide_player_flyout_menu_stable_volume", "label": "Hide Stable volume menu", "type": "toggle", "def": false, "desc": "Stable volume menu is hidden", "summaryOff": "Stable volume menu is shown"},
-      {"key": "revanced_hide_player_flyout_menu_sleep_timer", "label": "Hide Sleep timer menu", "type": "toggle", "def": false, "desc": "Sleep timer menu is hidden", "summaryOff": "Sleep timer menu is shown"},
-      {"key": "revanced_hide_player_flyout_menu_listen_with_youtube_music", "label": "Hide Listen with YouTube Music menu", "type": "toggle", "def": false, "desc": "Listen with YouTube Music menu is hidden", "summaryOff": "Listen with YouTube Music menu is shown"},
-      {"key": "revanced_hide_player_flyout_menu_watch_in_vr", "label": "Hide Watch in VR menu", "type": "toggle", "def": false, "desc": "Watch in VR menu is hidden", "summaryOff": "Watch in VR menu is shown"},
-      {"key": "revanced_hide_player_flyout_menu_help", "label": "Hide Help & feedback menu", "type": "toggle", "def": true, "desc": "Help & feedback menu is hidden", "summaryOff": "Help & feedback menu is shown"},
-      {"key": "revanced_hide_player_flyout_menu_stats_for_nerds", "label": "Hide Stats for nerds menu", "type": "toggle", "def": false, "desc": "Stats for nerds menu is hidden", "summaryOff": "Stats for nerds menu is shown"},
-      {"key": "revanced_hide_player_flyout_menu_pip", "label": "Hide Picture-in-picture menu", "type": "toggle", "def": false, "desc": "Picture-in-picture menu is hidden", "summaryOff": "Picture-in-picture menu is shown", "restart": true},
-      {"key": "revanced_hide_player_flyout_menu_premium_controls", "label": "Hide Premium controls menu", "type": "toggle", "def": false, "desc": "Premium controls menu is hidden", "summaryOff": "Premium controls menu is shown"},
-    ]},
     {"id": "player-fullscreen", "title": "Fullscreen", "icon": "full", "parent": "player", "hideInList": true, "items": [
       {"key": "revanced_disable_engagement_panel", "label": "Disable engagement panel", "type": "toggle", "def": false, "desc": "Engagement panel is disabled", "summaryOff": "Engagement panel is enabled", "restart": true},
       {"key": "revanced_open_videos_fullscreen", "label": "Open videos in fullscreen mode", "type": "select", "def": "Disabled", "options": ["Disabled", "Portrait", "Landscape"], "optionValues": ["DISABLED", "PORTRAIT", "LANDSCAPE"], "apkDefault": "DISABLED", "desc": ""},
@@ -857,16 +658,6 @@
       {"key": "revanced_hide_related_videos_overlay", "label": "Hide related videos overlay", "type": "toggle", "def": false, "desc": "More videos section in quick actions container and related videos overlay are hidden", "summaryOff": "More videos section in quick actions container and related videos overlay are shown", "restart": true},
       {"type": "head", "label": "Quick actions"},
       {"key": "revanced_hide_quick_actions", "label": "Hide quick actions container", "type": "toggle", "def": false, "desc": "Quick actions container is hidden", "summaryOff": "Quick actions container is shown", "restart": true},
-      {"key": "revanced_hide_quick_actions_like_button", "label": "Hide Like button", "type": "toggle", "def": false, "desc": "Like button is hidden", "summaryOff": "Like button is shown"},
-      {"key": "revanced_hide_quick_actions_dislike_button", "label": "Hide Dislike button", "type": "toggle", "def": false, "desc": "Dislike button is hidden", "summaryOff": "Dislike button is shown"},
-      {"key": "revanced_hide_quick_actions_comment_button", "label": "Hide Comments button", "type": "toggle", "def": false, "desc": "Comments button is hidden", "summaryOff": "Comments button is shown"},
-      {"key": "revanced_hide_quick_actions_live_chat_button", "label": "Hide live chat button", "type": "toggle", "def": false, "desc": "Live chat button is hidden", "summaryOff": "Live chat button is shown"},
-      {"key": "revanced_hide_live_chat_replay_button", "label": "Hide live chat replay button", "type": "toggle", "def": false, "desc": "Live chat replay button in video overlay is hidden", "summaryOff": "Live chat replay button in video overlay is shown"},
-      {"key": "revanced_hide_quick_actions_save_to_playlist_button", "label": "Hide Save button", "type": "toggle", "def": false, "desc": "Save button is hidden", "summaryOff": "Save button is shown"},
-      {"key": "revanced_hide_quick_actions_share_button", "label": "Hide Share button", "type": "toggle", "def": false, "desc": "Share button is hidden", "summaryOff": "Share button is shown"},
-      {"key": "revanced_hide_quick_actions_more_button", "label": "Hide More button", "type": "toggle", "def": false, "desc": "More button is hidden", "summaryOff": "More button is shown"},
-      {"key": "revanced_hide_quick_actions_open_mix_playlist_button", "label": "Hide Open mix playlist button", "type": "toggle", "def": false, "desc": "Open mix playlist button is hidden", "summaryOff": "Open mix playlist button is shown"},
-      {"key": "revanced_hide_quick_actions_open_playlist_button", "label": "Hide Open playlist button", "type": "toggle", "def": false, "desc": "Open playlist button is hidden", "summaryOff": "Open playlist button is shown"},
       {"key": "revanced_quick_actions_top_margin", "label": "Quick actions top margin", "type": "range", "def": 0, "min": 0, "max": 32, "unit": "dp", "step": 1, "desc": "Configure the spacing from the seekbar to the quick action container, between 0-32", "restart": true},
       {"type": "head", "label": "Experimental flags"},
       {"key": "revanced_disable_landscape_mode", "label": "Disable landscape mode", "type": "toggle", "def": false, "desc": "Video orientation is portrait mode in fullscreen", "summaryOff": "Video orientation follows device settings in fullscreen", "restart": true},
@@ -951,22 +742,14 @@
       {"key": "revanced_append_time_stamp_information_video_quality_menu_type", "label": "Video quality menu type", "type": "toggle", "def": true, "desc": "Custom dialog is used", "summaryOff": "Old style flyout menu is used", "enabledBy": "revanced_append_time_stamp_information"},
       {"key": "revanced_replace_time_stamp_action", "label": "Replace timestamp action", "type": "toggle", "def": true, "desc": "Tap to open playback speed or video quality flyout menu", "summaryOff": "Tap to show the remaining time", "restart": true, "enabledBy": "revanced_append_time_stamp_information"},
       {"key": "revanced_disable_seekbar_chapters", "label": "Disable seekbar chapters", "type": "toggle", "def": false, "desc": "Seekbar chapters are disabled", "summaryOff": "Seekbar chapters are enabled", "restart": true},
-      {"key": "revanced_enable_custom_seekbar_color", "label": "Enable custom seekbar color", "type": "toggle", "def": false, "desc": "Custom seekbar color is enabled", "summaryOff": "Custom seekbar color is disabled", "restart": true},
-      {"key": "seekbarColor", "apkKey": "revanced_custom_seekbar_color_primary", "label": "Custom seekbar primary color", "type": "color", "def": "#ff0033", "argb": "#ffff0033", "apkDefault": 4294901811, "opacity": false, "desc": "Type the hex code of the seekbar primary color", "restart": true, "enabledBy": "revanced_enable_custom_seekbar_color"},
-      {"key": "revanced_custom_seekbar_color_accent", "label": "Custom seekbar accent color", "type": "color", "def": "#ff2791", "argb": "#ffff2791", "apkDefault": 4294911889, "opacity": false, "desc": "Type the hex code of the seekbar accent color", "restart": true, "enabledBy": "revanced_enable_custom_seekbar_color"},
-      {"key": "revanced_gradient_seekbar_positions", "label": "Gradient seekbar bounds", "type": "action", "apkType": "range", "def": {"start": 0.7, "end": 1.0}, "min": 0, "max": 1, "unit": "", "step": 0.001, "desc": "Gradient start and end positions from 0 to 1 separated by comma", "enabledBy": "revanced_enable_custom_seekbar_color"},
       {"key": "revanced_fullscreen_large_seekbar", "label": "Enable fullscreen large seekbar", "type": "toggle", "def": false, "desc": ""},
       {"key": "seekbarTapSeek", "apkKey": "revanced_enable_seekbar_tapping", "label": "Enable seekbar tapping", "type": "toggle", "def": true, "desc": "Seekbar tapping is enabled", "summaryOff": "Seekbar tapping is disabled"},
-      {"key": "revanced_custom_seekbar_thumb", "label": "Enable custom seekbar thumb", "type": "toggle", "def": false, "desc": "Replace the seekbar thumb with a custom image or animated GIF"},
-      {"key": "revanced_custom_seekbar_thumb_file_picker", "label": "Thumb image", "type": "action", "apkType": "action", "desc": "Select an image or animated GIF from device storage", "enabledBy": "revanced_custom_seekbar_thumb"},
-      {"key": "revanced_custom_seekbar_thumb_scale_type", "label": "Thumb size", "type": "select", "def": "Fit seekbar", "options": ["Fit seekbar", "Original size"], "optionValues": ["FIT_SEEKBAR", "ORIGINAL"], "apkDefault": "FIT_SEEKBAR", "desc": "", "enabledBy": "revanced_custom_seekbar_thumb"},
       {"key": "seekbarThumbnail", "apkKey": "revanced_seekbar_thumbnail_preview", "label": "Enable seekbar thumbnails", "type": "toggle", "def": true, "desc": "Shows a video thumbnail while dragging the seekbar"},
       {"key": "revanced_hide_seekbar_chapter_label", "label": "Hide seekbar chapter labels", "type": "toggle", "def": false, "desc": "Seekbar chapter labels are hidden", "summaryOff": "Seekbar chapter labels are shown", "restart": true},
       {"key": "revanced_hide_time_stamp", "label": "Hide timestamp", "type": "toggle", "def": false, "desc": "Timestamp is hidden", "summaryOff": "Timestamp is shown", "restart": true},
       {"key": "revanced_hide_seekbar", "label": "Hide video player seekbar", "type": "toggle", "def": false, "desc": "Video player seekbar is hidden", "summaryOff": "Video player seekbar is shown", "restart": true},
       {"key": "revanced_hide_seekbar_thumbnail", "label": "Hide video thumbnail seekbar", "type": "toggle", "def": false, "desc": "Video thumbnail seekbar is hidden", "summaryOff": "Video thumbnail seekbar is shown", "restart": true},
       {"key": "revanced_livestream_dvr", "label": "Enable livestream DVR", "type": "toggle", "def": false, "desc": "Allows seeking on all livestreams, even those that normally restrict it", "restart": true},
-      {"key": "revanced_expand_livestream_dvr_duration", "label": "Expand livestream DVR duration", "type": "toggle", "def": false, "desc": "Allows you to rewind live broadcasts up to 7 days into the past", "restart": true},
     ]},
     {"id": "player-video-description", "title": "Video description", "icon": "comment", "parent": "player", "hideInList": true, "items": [
       {"key": "revanced_disable_rolling_number_animations", "label": "Disable Rolling number animations", "type": "toggle", "def": false, "desc": "Rolling numbers are not animated", "summaryOff": "Rolling numbers are animated"},
@@ -999,7 +782,6 @@
       {"key": "hideDescriptionSections", "label": "Hide description sections", "type": "toggle", "def": false, "desc": ""},
     ]},
     {"id": "shorts-player", "title": "Shorts player", "icon": "shorts", "parent": "shorts", "hideInList": true, "items": [
-      {"key": "revanced_hide_shorts_auto_dubbed_label", "label": "Hide Auto-dubbed label", "type": "toggle", "def": false, "desc": "Auto-dubbed label is hidden", "summaryOff": "Auto-dubbed label is shown"},
       {"key": "revanced_hide_shorts_channel_bar", "label": "Hide channel bar", "type": "toggle", "def": false, "desc": "Channel bar is hidden", "summaryOff": "Channel bar is shown"},
       {"key": "revanced_hide_shorts_comments_panel", "label": "Hide comments panel", "type": "toggle", "def": false, "desc": "Comments panel is hidden", "summaryOff": "Comments panel is shown"},
       {"key": "revanced_hide_shorts_preview_comment", "label": "Hide preview comment", "type": "toggle", "def": false, "desc": "Preview comment is hidden", "summaryOff": "Preview comment is shown"},
@@ -1011,11 +793,9 @@
       {"key": "revanced_hide_shorts_paused_header", "label": "Hide paused header", "type": "toggle", "def": false, "desc": "Paused header is hidden", "summaryOff": "Paused header is shown", "restart": true},
       {"key": "revanced_hide_shorts_paused_overlay_buttons", "label": "Hide paused overlay buttons", "type": "toggle", "def": false, "desc": "Paused overlay buttons are hidden", "summaryOff": "Paused overlay buttons are shown"},
       {"key": "revanced_hide_shorts_shopping_button", "label": "Hide Shopping button", "type": "toggle", "def": true, "desc": "Shopping button is hidden", "summaryOff": "Shopping button is shown"},
-      {"key": "revanced_hide_shorts_sound_metadata_label", "label": "Hide sound metadata label", "type": "toggle", "def": true, "desc": "Sound metadata label is hidden", "summaryOff": "Sound metadata label is shown"},
       {"key": "revanced_hide_shorts_stickers", "label": "Hide stickers", "type": "toggle", "def": true, "desc": "Stickers are hidden", "summaryOff": "Stickers are shown"},
       {"key": "revanced_hide_shorts_subscribe_button", "label": "Hide Subscribe button", "type": "toggle", "def": true, "desc": "Subscribe button is hidden", "summaryOff": "Subscribe button is shown"},
       {"key": "revanced_hide_shorts_trends_button", "label": "Hide Trends button", "type": "toggle", "def": true, "desc": "Trends button is hidden", "summaryOff": "Trends button is shown"},
-      {"key": "revanced_hide_shorts_video_link_label", "label": "Hide video link label", "type": "toggle", "def": true, "desc": "Video link label is hidden", "summaryOff": "Video link label is shown"},
       {"key": "revanced_hide_shorts_video_title", "label": "Hide video title", "type": "toggle", "def": false, "desc": "Video title is hidden", "summaryOff": "Video title is shown"},
       {"type": "head", "label": "Suggested actions"},
       {"key": "revanced_hide_shorts_green_screen_button", "label": "Hide Green screen button", "type": "toggle", "def": false, "desc": "Green screen button is hidden", "summaryOff": "Green screen button is shown"},
@@ -1057,37 +837,6 @@
       {"key": "revanced_shorts_navigation_bar_height_percentage", "label": "Height percentage of empty space", "type": "range", "def": 45, "min": 0, "max": 100, "unit": "%", "step": 1, "desc": "Configure the height percentage of the empty space left when the navigation bar is hidden, between 0 and 100 (%)", "restart": true, "enabledBy": "revanced_hide_shorts_navigation_bar"},
       {"key": "revanced_replace_channel_handle", "label": "Replace channel handle", "type": "toggle", "def": false, "desc": "Channel name is used", "summaryOff": "Channel handle is used", "restart": true},
     ]},
-    {"id": "vot-google", "title": "Google", "icon": "globe", "parent": "vot", "hideInList": true, "items": [
-      {"key": "revanced_vot_enabled", "label": "Voice over translation", "type": "toggle", "def": false, "desc": "", "restart": true},
-      {"key": "revanced_vot_pause_while_preparing", "label": "Pause video while preparing translation", "type": "toggle", "def": false, "desc": "Video pauses when translation is requested and resumes when translated audio is ready", "summaryOff": "Video keeps playing while translation is prepared", "enabledBy": "revanced_vot_enabled"},
-      {"key": "revanced_vot_auto_translate", "label": "Automatically translate videos", "type": "toggle", "def": false, "desc": "Google translation starts automatically for each video", "summaryOff": "Tap the translation button to start Google translation", "enabledBy": "revanced_vot_enabled"},
-      {"key": "revanced_vot_caption_language", "label": "Language", "type": "select", "def": "App language", "options": ["App language", "Afrikaans", "Azərbaycan", "Bahasa Melayu", "Basa Jawa", "Basa Sunda", "Bokmål", "Български", "Bosanski", "Català", "Čeština", "Српски", "Cymraeg", "Dansk", "Deutsch", "Eesti", "Ελληνικά", "English", "Español", "Filipino", "Français", "Gaeilge", "Galego", "Hrvatski", "Indonesia", "isiZulu", "Íslenska", "Italiano", "Kiswahili", "Қазақша", "Latviešu", "Lietuvių", "Македонски", "Magyar", "Malti", "Монгол", "Nederlands", "Oʻzbekcha", "Polski", "Português (Brasil)", "Português (Portugal)", "Română", "Shqip", "Slovenčina", "Slovenščina", "Soomaali", "Suomi", "Svenska", "Tiếng Việt", "Türkçe", "Русский", "Українська", "አማርኛ", "العربية", "বাংলা", "فارسی", "ગુજરાતી", "עברית", "हिन्दी", "ᐃᓄᒃᑎᑐᑦ", "ქართული", "ភាសាខ្មែរ", "ಕನ್ನಡ", "ລາວ", "മലയാളം", "मराठी", "မြန်မာစာ", "नेपाली", "پښتو", "සිංහල", "தமிழ்", "తెలుగు", "ไทย", "اردو", "日本語", "한국어", "中文"], "optionValues": ["app", "af-ZA", "az-AZ", "ms-MY", "jv-ID", "su-ID", "nb-NO", "bg-BG", "bs-BA", "ca-ES", "cs-CZ", "sr-RS", "cy-GB", "da-DK", "de-DE", "et-EE", "el-GR", "en-US", "es-ES", "fil-PH", "fr-FR", "ga-IE", "gl-ES", "hr-HR", "id-ID", "zu-ZA", "is-IS", "it-IT", "sw-TZ", "kk-KZ", "lv-LV", "lt-LT", "mk-MK", "hu-HU", "mt-MT", "mn-MN", "nl-NL", "uz-UZ", "pl-PL", "pt-BR", "pt-PT", "ro-RO", "sq-AL", "sk-SK", "sl-SI", "so-SO", "fi-FI", "sv-SE", "vi-VN", "tr-TR", "ru-RU", "uk-UA", "am-ET", "ar-EG", "bn-BD", "fa-IR", "gu-IN", "he-IL", "hi-IN", "iu-CA", "ka-GE", "km-KH", "kn-IN", "lo-LA", "ml-IN", "mr-IN", "my-MM", "ne-NP", "ps-AF", "si-LK", "ta-IN", "te-IN", "th-TH", "ur-PK", "ja-JP", "ko-KR", "zh-CN"], "apkDefault": "app", "desc": "", "enabledBy": "revanced_vot_enabled"},
-      {"key": "revanced_vot_max_speech_rate", "label": "Max speech rate", "type": "range", "def": 1.5, "min": 1, "max": 2.5, "unit": "x", "step": 0.1, "desc": "Maximum speed multiplier when fitting speech into a subtitle slot", "enabledBy": "revanced_vot_enabled"},
-      {"key": "revanced_vot_translation_service", "label": "Translation provider", "type": "select", "def": "Google Translate", "options": ["Google Translate", "OpenRouter", "MyMemory"], "optionValues": ["google", "openrouter", "mymemory"], "apkDefault": "google", "desc": "", "enabledBy": "revanced_vot_enabled"},
-      {"key": "revanced_vot_openrouter_info", "label": "OpenRouter", "type": "action", "apkType": "action", "desc": "", "enabledBy": "revanced_vot_enabled"},
-      {"key": "revanced_vot_openrouter_api_key", "label": "OpenRouter API key", "type": "text", "def": "", "showValue": false, "desc": "Your OpenRouter API key. Create a key at OpenRouter.ai > Workspace > API Keys"},
-      {"key": "revanced_vot_openrouter_model_dialog", "label": "OpenRouter Model", "type": "action", "apkType": "action", "desc": ""},
-      {"key": "revanced_vot_mymemory_info", "label": "MyMemory", "type": "action", "apkType": "action", "desc": "", "enabledBy": "revanced_vot_enabled"},
-      {"key": "revanced_vot_mymemory_email", "label": "MyMemory email", "type": "text", "def": "", "showValue": false, "desc": "Optional. Enter your MyMemory email address to increase the daily limit from 5,000 to 50,000 characters. Leave empty to use the anonymous limit"},
-      {"key": "revanced_vot_openrouter_model", "label": "OpenRouter Model", "type": "text", "def": "mistralai/mistral-nemo", "desc": ""},
-    ]},
-    {"id": "vot-yandex", "title": "Yandex", "icon": "globe", "parent": "vot", "hideInList": true, "items": [
-      {"key": "vot_enabled", "label": "Enable voice-over translation", "type": "toggle", "def": false, "desc": "Yandex voice-over translation is enabled", "summaryOff": "Yandex voice-over translation is disabled"},
-      {"key": "revanced_shorts_custom_actions_voice_over_translation", "label": "Voice-over translation in Shorts", "type": "toggle", "def": false, "desc": "Voice-over translation menu is shown. Custom actions in Shorts settings should be enabled", "summaryOff": "Voice-over translation menu is hidden. Custom actions in Shorts settings should be enabled", "restart": true},
-      {"key": "vot_source_language", "label": "Source language", "type": "select", "def": "Auto-detect", "options": ["Auto-detect", "English\nEnglish", "Russian\nРусский", "German\nDeutsch", "French\nFrançais", "Spanish\nEspañol", "Italian\nItaliano", "Japanese\n日本語", "Korean\n한국어", "Chinese\n中文"], "optionValues": ["auto", "en", "ru", "de", "fr", "es", "it", "ja", "ko", "zh"], "apkDefault": "auto", "desc": "Select the language of the video audio", "enabledBy": "vot_enabled"},
-      {"key": "vot_target_language", "label": "Target language", "type": "select", "def": "Russian\nРусский", "options": ["Russian\nРусский", "English\nEnglish", "Kazakh\nҚазақ тілі"], "optionValues": ["ru", "en", "kk"], "apkDefault": "ru", "desc": "Select the language to translate to", "enabledBy": "vot_enabled"},
-      {"key": "vot_pause_video_while_preparing_translation", "label": "Pause video while preparing translation", "type": "toggle", "def": false, "desc": "Video pauses when translation is requested and resumes when translated audio is ready", "summaryOff": "Video keeps playing while translation is prepared", "enabledBy": "vot_enabled"},
-      {"key": "vot_auto_translate", "label": "Automatically translate videos", "type": "toggle", "def": false, "desc": "Yandex translation starts automatically for each video", "summaryOff": "Tap the translation button to start Yandex translation", "enabledBy": "vot_enabled"},
-      {"key": "vot_translation_volume", "label": "Translation volume", "type": "range", "def": 100, "min": 0, "max": 100, "unit": "%", "step": 1, "desc": "Volume of the translated audio track (0-100). Default: 100", "enabledBy": "vot_enabled"},
-      {"key": "vot_original_audio_volume", "label": "Original audio volume", "type": "range", "def": 20, "min": 0, "max": 100, "unit": "%", "step": 1, "desc": "Volume of the original video track when translation is playing (0-100). Default: 20", "enabledBy": "vot_enabled"},
-      {"key": "vot_proxy_url", "label": "Proxy server", "type": "text", "def": "vot-worker.eu.cc", "showValue": false, "desc": "VOT worker proxy host. Default: vot-worker.eu.cc", "enabledBy": "vot_enabled"},
-      {"key": "vot_proxy_url_fetch", "label": "Fetch latest proxy server", "type": "action", "apkType": "action", "desc": "Fetch the current proxy worker host manually. It is never updated automatically", "enabledBy": "vot_enabled"},
-      {"key": "vot_use_live_voices", "label": "Live voices", "type": "toggle", "def": true, "desc": "Natural-sounding voices from Yandex", "summaryOff": "Standard TTS voices", "enabledBy": "vot_enabled"},
-      {"key": "vot_audio_proxy_enabled", "label": "Proxy audio stream", "type": "toggle", "def": false, "desc": "Audio stream is proxied through the worker", "summaryOff": "Audio stream uses direct URL", "enabledBy": "vot_enabled"},
-      {"key": "vot_oauth_sign_in", "label": "Yandex OAuth token", "type": "action", "apkType": "action", "desc": "Required for live voices", "enabledBy": "vot_enabled"},
-      {"key": "revanced_vot_about", "label": "About Voice-Over Translation", "type": "action", "apkType": "note", "desc": "Voice-Over Translation provides translated audio tracks for YouTube videos using Yandex VoT\n\nIf Yandex servers are unavailable in your region, use the «Proxy audio stream» option\n\nAuthorization is required to request translation with live voices for videos that do not yet have one"},
-      {"key": "revanced_vot_credits", "label": "Credits", "type": "action", "apkType": "note", "desc": "Yandex VOT implementation by anddea, COOLak, Jav1x, and sashade8-ship-it. Based on ilyhalight/voice-over-translation"},
-    ]},
     {"id": "misc-spoof-video-streams", "title": "Spoof video streams", "icon": "play", "parent": "watch", "hideInList": true, "items": [
       {"key": "revanced_spoof_video_streams", "label": "Spoof video streams", "type": "toggle", "def": true, "desc": "Fixes playback issues for most users by requesting a compatible video stream\n\nIf you are a YouTube Premium user, this setting may not be required", "summaryOn": "Video streams are spoofed\n\nIf you are a YouTube Premium user, this setting may not be required", "summaryOff": "Video streams are not spoofed\n\nPlayback may not work\n\nTo use this feature, turn off 'PoToken provider'", "restart": true},
       {"key": "revanced_spoof_video_streams_client_type", "label": "Default client", "type": "select", "def": "TV", "options": ["Android Studio", "Android VR", "Android VR Downgraded", "Android VR Experimental", "Mobile Web", "TV", "TV Simply", "visionOS", "visionOS Experimental"], "optionValues": ["ANDROID_CREATOR", "ANDROID_VR_SABR", "ANDROID_VR_DASH", "ANDROID_VR_EXPERIMENTAL", "MWEB", "TV_SABR", "TV_SIMPLY", "VISIONOS_1_02", "VISIONOS_1_06"], "apkDefault": "TV_SABR", "desc": "", "restart": true, "enabledBy": "revanced_spoof_video_streams"},
@@ -1099,20 +848,6 @@
       {"key": "revanced_spoof_video_streams_av1", "label": "Allow Android VR / visionOS AV1", "type": "toggle", "def": false, "desc": "Video codec is AVC (H.264), VP9, or AV1\n\nPlayback may stutter or drop frames", "summaryOff": "Video codec is AVC (H.264) or VP9", "restart": true},
       {"type": "head", "label": "JavaScript"},
       {"key": "revanced_spoof_video_streams_player_js_variant", "label": "Player JavaScript variant", "type": "select", "def": "House Brand", "options": ["House Brand", "Phone", "TV ES6", "Web", "Web ES6", "Web Embed"], "optionValues": ["HOUSE_BRAND", "PHONE", "TV_ES6", "WEB", "WEB_ES6", "WEB_EMBED"], "apkDefault": "HOUSE_BRAND", "desc": "", "restart": true},
-    ]},
-    {"id": "misc-debugging", "title": "Debugging", "icon": "gear", "parent": "watch", "hideInList": true, "items": [
-      {"key": "revanced_debug", "label": "Enable debug logging", "type": "toggle", "def": false, "desc": "Prints the debug log", "summaryOn": "Debug logs are enabled", "summaryOff": "Debug logs are disabled"},
-      {"key": "revanced_debug_protobuffer", "label": "Log protocol buffer", "type": "toggle", "def": false, "desc": "Includes proto buffer in the debug log", "summaryOn": "Debug logs include proto buffer", "summaryOff": "Debug logs do not include proto buffer", "enabledBy": "revanced_debug"},
-      {"key": "revanced_debug_spannable", "label": "Log spannable", "type": "toggle", "def": false, "desc": "Includes spannable in the debug log", "summaryOn": "Debug logs include spannable", "summaryOff": "Debug logs do not include spannable", "enabledBy": "revanced_debug"},
-      {"key": "revanced_debug_toast_on_error", "label": "Show toast on RVX error", "type": "toggle", "def": false, "desc": "Toast is shown if error occurs", "summaryOff": "Toast is not shown if error occurs"},
-      {"key": "revanced_debug_export_logs_to_clipboard", "label": "Copy debug logs", "type": "action", "apkType": "action", "desc": "Copies RVX debug logs to the clipboard"},
-      {"key": "revanced_debug_export_logs_to_file", "label": "Export debug logs", "type": "action", "apkType": "action", "desc": "Export RVX debug logs to a file"},
-      {"key": "revanced_enable_watch_next_processing_delay", "label": "Enable watch next processing delay", "type": "toggle", "def": false, "desc": "Watch next processing delay is enabled", "summaryOff": "Watch next processing delay is disabled"},
-      {"key": "revanced_watch_next_processing_delay", "label": "Watch next processing delay", "type": "range", "def": 10000, "min": 0, "max": 60000, "unit": "ms", "step": 1000, "desc": "The amount of milliseconds delay in processing the watch next response", "enabledBy": "revanced_enable_watch_next_processing_delay"},
-      {"key": "revanced_debug_logs_clear_buffer", "label": "Clear debug logs", "type": "action", "apkType": "action", "desc": "Clears all stored RVX debug logs"},
-      {"key": "revanced_webview", "label": "WebView", "type": "action", "apkType": "action", "desc": "Open WebView to get Cookies"},
-      {"key": "revanced_debug_save_push_notifications", "label": "Save push notifications", "type": "toggle", "def": false, "desc": "Saves received push notifications to a file in the app data. The file can include private information, such as notification texts and channel names"},
-      {"key": "revanced_debug_saved_push_notifications", "label": "Export saved push notifications", "type": "action", "apkType": "action", "desc": "Export or clear the saved push notifications"},
     ]},
     {"id": "misc-watch-history", "title": "Watch history", "icon": "history", "parent": "watch", "hideInList": true, "items": [
       {"key": "revanced_watch_history_management", "label": "Manage all history", "type": "action", "apkType": "action", "desc": "Click to open the YouTube watch history management"},
@@ -1133,32 +868,20 @@
       {"type": "head", "label": "Feed"},
       {"key": "revanced_patch_information_disable_auto_feed_refresh", "label": "Disable auto feed refresh", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_hide_feed_components", "label": "Hide feed components", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_hide_feed_flyout_menu", "label": "Hide feed flyout menu", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_playback_in_feeds", "label": "Playback in feeds", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_skip_silence", "label": "Skip silence", "type": "action", "apkType": "note", "desc": "Included"},
       {"type": "head", "label": "General"},
-      {"key": "revanced_patch_information_change_form_factor", "label": "Change form factor", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_change_start_page", "label": "Change start page", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_custom_dpi", "label": "Custom DPI", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_disable_forced_auto_captions", "label": "Disable forced auto captions", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_disable_layout_updates", "label": "Disable layout updates", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_disable_sign_in_to_tv_popup", "label": "Disable sign in to TV popup", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_enable_gradient_loading_screen", "label": "Enable gradient loading screen", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_force_original_audio", "label": "Force original audio", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_hide_layout_components", "label": "Hide layout components", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_hook_download_actions", "label": "Hook download actions", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_override_youtube_music_buttons", "label": "Override YouTube Music buttons", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_navigation_bar_components", "label": "Navigation bar components", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_remove_viewer_discretion_dialog", "label": "Remove viewer discretion dialog", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_set_transcript_cookies", "label": "Set transcript cookies", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_settings_menu_filter", "label": "Settings menu filter", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_snack_bar_components", "label": "Snack bar components", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_spoof_app_version", "label": "Spoof app version", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_toolbar_components", "label": "Toolbar components", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_wide_search_bar", "label": "Wide search bar", "type": "action", "apkType": "note", "desc": "Included"},
       {"type": "head", "label": "Player"},
       {"key": "revanced_patch_information_ambient_mode_control", "label": "Ambient mode control", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_change_player_flyout_menu_toggles", "label": "Change player flyout menu toggles", "type": "action", "apkType": "note", "desc": "Excluded"},
       {"key": "revanced_patch_information_description_components", "label": "Description components", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_disable_haptic_feedback", "label": "Disable haptic feedback", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_disable_resuming_miniplayer_on_startup", "label": "Disable resuming Miniplayer on startup", "type": "action", "apkType": "note", "desc": "Included"},
@@ -1166,11 +889,9 @@
       {"key": "revanced_patch_information_hide_action_buttons", "label": "Hide action buttons", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_hide_comments_components", "label": "Hide comments components", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_hide_player_buttons", "label": "Hide player buttons", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_hide_player_flyout_menu", "label": "Hide player flyout menu", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_miniplayer", "label": "Miniplayer", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_overlay_buttons", "label": "Overlay buttons", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_feed_video_actions", "label": "Feed video actions", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_download_post_images", "label": "Download post images", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_copy_text", "label": "Copy text", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_picture_in_picture_button", "label": "Picture-in-picture button", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_player_components", "label": "Player components", "type": "action", "apkType": "note", "desc": "Included"},
@@ -1183,15 +904,11 @@
       {"type": "head", "label": "Swipe controls"},
       {"key": "revanced_patch_information_swipe_controls", "label": "Swipe controls", "type": "action", "apkType": "note", "desc": "Included"},
       {"type": "head", "label": "Video"},
-      {"key": "revanced_patch_information_gemini", "label": "Gemini", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_spoof_video_streams", "label": "Spoof video streams", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_video_playback", "label": "Video playback", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_voice_over_translation", "label": "Voice Over Translation", "type": "action", "apkType": "note", "desc": "Included"},
       {"type": "head", "label": "Miscellaneous"},
       {"key": "revanced_patch_information_bypass_url_redirects", "label": "Bypass URL redirects", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_change_share_sheet", "label": "Change share sheet", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_disable_quic_protocol", "label": "Disable QUIC protocol", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_enable_debug_logging", "label": "Enable debug logging", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_open_links_externally", "label": "Open links externally", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_remove_background_playback_restrictions", "label": "Remove background playback restrictions", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_sanitize_sharing_links", "label": "Sanitize sharing links", "type": "action", "apkType": "note", "desc": "Included"},
@@ -1202,34 +919,42 @@
       {"key": "revanced_patch_information_custom_shorts_action_buttons", "label": "Custom Shorts action buttons", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_gmscore_support", "label": "GmsCore support", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_hide_accessibility_controls_dialog", "label": "Hide accessibility controls dialog", "type": "action", "apkType": "note", "desc": "Excluded"},
-      {"key": "revanced_patch_information_hide_shorts_dimming", "label": "Hide Shorts dimming", "type": "action", "apkType": "note", "desc": "Excluded"},
-      {"key": "revanced_patch_information_hide_shortcuts", "label": "Hide shortcuts", "type": "action", "apkType": "note", "desc": "Excluded"},
       {"key": "revanced_patch_information_return_youtube_dislike", "label": "Return YouTube Dislike", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_return_youtube_username", "label": "Return YouTube Username", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_settings_for_youtube", "label": "Settings", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_sponsorblock", "label": "SponsorBlock", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_theme", "label": "Theme", "type": "action", "apkType": "note", "desc": "Included"},
       {"key": "revanced_patch_information_translations_for_youtube", "label": "Translations", "type": "action", "apkType": "note", "desc": "Included"},
-      {"key": "revanced_patch_information_visual_preferences_icons_for_youtube", "label": "Visual preferences icons", "type": "action", "apkType": "note", "desc": "Included"},
     ]},
   ];
   window.VX.categories = CATEGORIES;
   window.VX.pages = CATEGORIES;
 
-  window.VX.settingCounts = { pages: 53, apkEntries: 865, exact: 865, placeholder: 0, undocumented: 0, storedExact: 38, storedTotal: 45, vertexExtras: 40 };
+  window.VX.settingCounts = { categories: 37, topLevel: 12, childPages: 25, items: 779, keyed: 734, placeholder: 0 };
 
   var KEY = "vertex.settings.v1";
   var defaults = {};
+  var knownKeys = {};
   CATEGORIES.forEach(function (c) {
-    c.items.forEach(function (i) { if (i.key && "def" in i) defaults[i.key] = i.def; });
+    c.items.forEach(function (i) {
+      if (!i.key) return;
+      knownKeys[i.key] = true;
+      if ("def" in i) defaults[i.key] = i.def;
+    });
   });
   window.VX.settingDefaults = defaults;
 
+  function knownOnly(obj) {
+    var out = {};
+    Object.keys(obj || {}).forEach(function (k) {
+      if (knownKeys[k]) out[k] = obj[k];
+    });
+    return out;
+  }
   function load() {
     var out = Object.assign({}, defaults);
     try {
       var raw = localStorage.getItem(KEY);
-      if (raw) Object.assign(out, JSON.parse(raw));
+      if (raw) Object.assign(out, knownOnly(JSON.parse(raw)));
     } catch (e) { /* fresh install / private mode */ }
     return out;
   }
@@ -1243,7 +968,7 @@
       document.dispatchEvent(new CustomEvent("vertex-setting", { detail: { key: k, value: v } }));
     },
     replace: function (obj) {
-      values = Object.assign({}, defaults, obj || {});
+      values = Object.assign({}, defaults, knownOnly(obj));
       try { localStorage.setItem(KEY, JSON.stringify(values)); } catch (e) {}
     },
     reset: function () { this.replace({}); }

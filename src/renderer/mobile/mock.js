@@ -30,7 +30,7 @@
   }
 
   var rows = [
-    ["Building a tiny home studio that actually sounds good", "Studio Notes", "482K views", "2 days ago", 754],
+    ["Building a tiny home studio that actually works", "Studio Notes", "842K views", "2 days ago", 754],
     ["The history of the Sylhet rail line, in one ride", "Rail Diary", "1.2M views", "5 days ago", 1123],
     ["I tested every budget phone camera in the rain", "Pocket Lab", "3.4M views", "1 week ago", 623],
     ["Lo-fi beats to finish your assignment to", "Night Tape", "890K views", "3 days ago", 3607],
@@ -63,7 +63,7 @@
       var vids = [0, 1, 2, 3, 4, 5, 6, 7].map(video);
       var shorts = [0, 1, 2, 3, 4].map(short);
       return Promise.resolve({
-        chips: ["All", "Music", "Live", "Gaming", "News", "Mixes", "Podcasts", "Recently uploaded", "New to you"]
+        chips: ["All", "Music", "Gaming", "Live", "Podcasts", "News", "Mixes", "Recently uploaded", "New to you"]
           .map(function (label) { return { label: label, params: "" }; }),
         shelves: [
           { title: "", videos: vids.slice(0, 3) },
@@ -99,20 +99,54 @@
       return Promise.resolve([q, q + " tutorial", q + " live", q + " review"].filter(Boolean));
     },
     subscriptions: function () {
+      var names = ["Audio Lab", "City Films", "Studio Notes", "Tech Daily", "Rail Diary", "Night Tape"];
+      var vids = [
+        ["The small microphone test nobody does properly", "Audio Lab", "128K views", "3 hours ago", 1104],
+        ["Morning market, one long take", "City Films", "96K views", "5 hours ago", 667],
+        ["Building a tiny home studio that actually works", "Studio Notes", "842K views", "2 days ago", 754],
+        ["The desk setup cable trick that finally stuck", "Tech Daily", "210K views", "3 days ago", 512]
+      ].map(function (r, i) {
+        return { id: "previewsub" + i, title: r[0], channelName: r[1], channelId: "subchan" + i,
+          viewCountText: r[2], publishedTime: r[3], durationSecs: r[4],
+          thumbnails: [{ url: thumb(i + 21, 640, 360, r[1].toUpperCase()), width: 640, height: 360 }],
+          channelThumbnails: [{ url: avatar(r[1], i + 2) }] };
+      });
       return Promise.resolve({
-        channels: rows.slice(0, 6).map(function (r, i) {
-          return { id: "chan" + i, title: r[1], thumbnails: [{ url: avatar(r[1], i + 2) }] };
+        channels: names.map(function (n, i) {
+          return { id: "subchan" + i, title: n, thumbnails: [{ url: avatar(n, i + 2) }] };
         }),
-        videos: [3, 0, 5, 2].map(video), continuation: null
+        videos: vids, continuation: null
       });
     },
     shorts: function () { return Promise.resolve({ items: [0, 1, 2, 3, 4].map(short), continuation: null }); },
     account: function () {
-      return Promise.resolve({ signedIn: false, name: "", handle: "", photo: "" });
+      return Promise.resolve({ signedIn: true, name: "Shihab", handle: "@vertexshihab",
+        email: "vertexshihab@gmail.com", photo: "",
+        channels: [{ name: "Vertex", handle: "@vertexshihab", selected: true, photo: "", pageId: null }] });
+    },
+    library: function () {
+      function many(n, make) { var out = []; for (var i = 0; i < n; i++) out.push(make(i)); return out; }
+      return Promise.resolve({
+        history: many(248, function (i) { return video(i % 8); }),
+        watchLater: many(36, function (i) { return video((i + 2) % 8); }),
+        playlists: many(12, function (i) {
+          return { id: "previewpl" + i, title: ["Desk setup", "Lo-fi sessions", "Watch on train"][i % 3] + " " + (i + 1),
+            videoCount: 4 + i, videos: [0, 1, 2].map(video) };
+        }),
+        liked: many(91, function (i) { return video((i + 4) % 8); })
+      });
     },
     history: function () {
-      return Promise.resolve([1, 4, 6].map(function (i) {
-        var v = video(i); v.resumeProgress = [0.42, 0.78, 0.15][i % 3]; return v;
+      var rows2 = [
+        ["How mixers really work, explained simply", "Audio Lab", 768, 0.375],
+        ["A quiet walk through old Dhaka", "City Films", 1450, 0.337],
+        ["Desk setup tour, cable edition", "Interface Club", 512, 0.55]
+      ];
+      return Promise.resolve(rows2.map(function (r, i) {
+        return { id: "previewhist" + i, title: r[0], channelName: r[1], durationSecs: r[2],
+          resumeProgress: r[3], viewCountText: "", publishedTime: "",
+          thumbnails: [{ url: thumb(i + 31, 640, 360, r[1].toUpperCase()), width: 640, height: 360 }],
+          channelThumbnails: [{ url: avatar(r[1], i + 2) }] };
       }));
     },
     downloads: function () {

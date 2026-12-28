@@ -5,12 +5,19 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Which platform to build
+        type: choice
+        default: all
+        options: [all, android, windows]
 
 permissions:
   contents: write
 
 jobs:
   build-windows:
+    if: ${{ inputs.platform != 'android' && !contains(github.event.head_commit.message, '[android-only]') }}
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -65,25 +72,23 @@ jobs:
         with:
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.21
-            - Android: fixed the app icon shown while installing
-              (it was the default Tauri icon; now the YouTube
-              icon on black).
-            - Android: fixed Google sign-in. The login completed
-              but the session cookie never reached the app, so
-              sign-in always failed. The cookie handover now
-              merges the Google and YouTube cookie jars and
-              waits for a real session cookie.
-            - Signed-out home feed is no longer empty: YouTube
-              removed the trending feed the app fell back to, so
-              the signed-out home now builds shelves from search
-              (Trending, Music, News, Gaming, Sports).
-            - Windows desktop is verified in the same release
-              build (Rust tests, renderer tests, installers).
+            ## What's new in 1.3.22
+            - Android: Home, Subscriptions and You now use the
+              approved concept design (featured hero, continue
+              watching, channel row, profile stats and library).
+            - Android: app icon is now the RVX Revancify Red
+              icon everywhere, including the installer dialog
+              and the default launcher alias.
+            - Android: Vertex Settings trimmed. Normally-unused
+              features removed (Gemini, voice-over translation,
+              custom filters, glass menus and similar), 54
+              categories down to 37. Theme settings stay full.
+            - Android-only release: Windows was not rebuilt
+              because nothing changed on desktop.
 
             ## Downloads
-            - Windows: setup .exe or .msi installer.
-            - Android (arm64): YouTube_1.3.21_arm64.apk.
+            - Android (arm64): YouTube_1.3.22_arm64.apk.
+            - Windows: use the previous release installers.
               Allow installs from your browser/files app if
               Android asks.
 
@@ -103,6 +108,7 @@ jobs:
             target/release/bundle/msi/*.msi
 
   build-android:
+    if: ${{ inputs.platform != 'windows' && !contains(github.event.head_commit.message, '[windows-only]') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -164,13 +170,40 @@ jobs:
         run: |
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
           echo "built: $apk"
-          cp "$apk" "YouTube_1.3.21_arm64.apk"
-          ls -lh "YouTube_1.3.21_arm64.apk"
-          /usr/local/lib/android/sdk/build-tools/36.0.0/apksigner verify --print-certs "YouTube_1.3.21_arm64.apk" | head -n 5
+          cp "$apk" "YouTube_1.3.22_arm64.apk"
+          ls -lh "YouTube_1.3.22_arm64.apk"
+          /usr/local/lib/android/sdk/build-tools/36.0.0/apksigner verify --print-certs "YouTube_1.3.22_arm64.apk" | head -n 5
 
       - name: Publish APK to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
+          name: YouTube ${{ github.ref_name }}
+          body: |
+            ## What's new in 1.3.22
+            - Android: Home, Subscriptions and You now use the
+              approved concept design (featured hero, continue
+              watching, channel row, profile stats and library).
+            - Android: app icon is now the RVX Revancify Red
+              icon everywhere, including the installer dialog
+              and the default launcher alias.
+            - Android: Vertex Settings trimmed. Normally-unused
+              features removed (Gemini, voice-over translation,
+              custom filters, glass menus and similar), 54
+              categories down to 37. Theme settings stay full.
+            - Android-only release: Windows was not rebuilt
+              because nothing changed on desktop.
+
+            ## Downloads
+            - Android (arm64): YouTube_1.3.22_arm64.apk.
+              Allow installs from your browser/files app if
+              Android asks.
+            - Windows: use the previous release installers.
+
+            ## Honest notes
+            - Android sign-in, background playback,
+              picture-in-picture, icon/name/splash changes and
+              real feed/playback still need testing on a real
+              phone; this build is not proven there yet.
           files: |
-            YouTube_1.3.21_arm64.apk
+            YouTube_1.3.22_arm64.apk

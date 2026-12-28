@@ -26,8 +26,9 @@ Real feed chips, Shorts shelf, comments preview -> sheet,
 description sheet, channel page, search suggestions exact.
 
 ## Phase 4 — Vertex Settings baki category
-General/Ads/DeArrow/Feed/Player/Shorts/Swipe/Video/RYD/RYU/
-SponsorBlock/Misc/Backup prottekta frame/list onujayi,
+General/Ads/DeArrow/Feed/Player/Shorts/Swipe/Video/RYD/
+SponsorBlock/Misc/Backup prottekta frame/list onujayi
+(Gemini/Voice Over Translation/Return Username pruned 2026-12-28),
 ekta kore category, screenshot verify.
 
 ## Phase 5 — Branding native

@@ -170,14 +170,12 @@
   }
   function applyBranding() { native("applyBranding", brandingPayload(), "vertex-branding"); }
   function renderLogo() {
-    var el = $("#home-logo"); if (!el) return;
     var preset = VX.iconPreset(S.get("launcherIcon"));
     var header = S.get("headerLogo");
-    if (header === "Premium") {
-      el.innerHTML = VX.badge(preset.color, 24) + '<span class="word">Premium</span>';
-    } else {
-      el.innerHTML = VX.badge(preset.color, 26) + '<span class="word">' + esc(resolvedAppName()) + "</span>";
-    }
+    var html = header === "Premium"
+      ? VX.badge(preset.color, 24) + '<span class="word">Premium</span>'
+      : VX.badge(preset.color, 26) + '<span class="word">' + esc(resolvedAppName()) + "</span>";
+    document.querySelectorAll(".js-logo").forEach(function (el) { el.innerHTML = html; });
     document.title = resolvedAppName();
   }
 
@@ -186,6 +184,8 @@
     tab: "home", overlay: null, // search|settings|vertex|category|downloads
     category: null, account: null, homeContinuation: null,
     homeSeen: {}, homeLoading: false, chipIndex: 0,
+    heroList: [], heroIndex: 0, subsFilter: "Latest", subsExpanded: false,
+    subsData: null, library: null, downloadsCount: null,
     watch: null, // {id, details, related, streams, segments}
     playerMode: "none" // none|watch|mini
   };
@@ -194,6 +194,7 @@
   function showTab(tab) {
     
     state.tab = tab;
+    document.body.dataset.tab = tab;
     TABS.forEach(function (t) {
       var scr = $("#screen-" + t); if (scr) scr.classList.toggle("on", t === tab);
     });
@@ -207,7 +208,7 @@
   }
   function openOverlay(name) {
     state.overlay = name;
-    ["search", "settings", "vertex", "category", "downloads"].forEach(function (n) {
+    ["search", "settings", "vertex", "category", "downloads", "library"].forEach(function (n) {
       $("#overlay-" + n).classList.toggle("on", n === name);
     });
     if (name) $("#overlay-" + name).scrollTop = 0;
@@ -222,16 +223,14 @@
     return '<article class="card" data-video="' + esc(v.id) + '">' +
       '<div class="thumb"><img src="' + esc(thumbUrl(v, 640)) + '" alt="" loading="lazy">' +
       (dur ? '<span class="dur' + (live ? " live" : "") + '">' + dur + "</span>" : "") + "</div>" +
-      '<div class="card-meta"><div class="card-title">' + esc(v.title) + "</div>" +
-      '<div class="card-channel">' + avatarHtml(v) +
-      '<span class="cn">' + esc(v.channelName || "") + '</span>' +
-      (views ? '<span class="cv">▸ ' + esc(views) + "</span>" : "") + "</div></div>" +
+      '<div class="card-meta">' + avatarHtml(v) +
+      '<div class="card-text"><div class="card-title">' + esc(v.title) + "</div>" +
+      '<div class="card-sub">' + esc([v.channelName, views].filter(Boolean).join(" · ")) + "</div></div>" +
+      '<button class="dots" data-menu="' + esc(v.id) + '" aria-label="More actions">' + icon("dots", 20) + "</button></div>" +
       '<div class="card-actions">' +
       '<button data-card-act="like" aria-label="Like">' + icon("like", 20) + "</button>" +
       '<button data-card-act="comment" aria-label="Comments">' + icon("comment", 20) + "</button>" +
       '<button data-card-act="save" aria-label="Save">' + icon("save", 20) + "</button>" +
-      '<span class="sp"></span>' +
-      '<button class="dots" data-menu="' + esc(v.id) + '" aria-label="More actions">' + icon("dots", 20) + "</button>" +
       "</div></article>";
   }
   function shortCardHtml(v) {
@@ -260,17 +259,67 @@
   /* ---------------- home ---------------- */
   function renderChips(chips) {
     var el = $("#home-chips");
-    el.innerHTML = '<button class="chip" aria-label="Custom feed">+</button>' + (chips || []).map(function (c, i) {
-      var label = i === 0 && /^(all)$/i.test(c.label || "") ? "Home" : (c.label || "");
+    el.innerHTML = (chips || []).map(function (c, i) {
       return '<button class="chip' + (i === state.chipIndex ? " on" : "") + '" data-chip="' + i +
-        '" data-params="' + esc(c.params || "") + '">' + esc(label) + "</button>";
+        '" data-params="' + esc(c.params || "") + '">' + esc(c.label || "") + "</button>";
     }).join("");
     el.style.display = chips && chips.length && !S.get("hideFeedChips") ? "" : "none";
   }
+  function renderHero() {
+    var el = $("#home-hero"); if (!el) return;
+    var v = state.heroList[state.heroIndex];
+    if (!v || state.chipIndex !== 0) { el.innerHTML = ""; el.style.display = "none"; return; }
+    el.style.display = "";
+    var sub = [v.channelName, fmtViews(v), v.publishedTime].filter(Boolean).join(" · ");
+    el.innerHTML = '<section class="cx-hero" data-video="' + esc(v.id) + '">' +
+      '<img class="cx-hero-img" src="' + esc(thumbUrl(v, 640)) + '" alt="">' +
+      '<div class="cx-hero-shade"></div><div class="cx-hero-copy">' +
+      '<span class="cx-featured">FEATURED</span>' +
+      '<div class="cx-hero-title">' + esc(v.title) + "</div>" +
+      '<div class="cx-hero-sub">' + esc(sub) + "</div>" +
+      '<div class="cx-hero-btns">' +
+      '<button class="cx-btn primary" data-act="hero-watch" data-video-id="' + esc(v.id) + '">' + icon("play", 18) + "Watch now</button>" +
+      '<button class="cx-btn glass" data-card-act="save" data-video-id="' + esc(v.id) + '">' + icon("save", 17) + "Save</button>" +
+      "</div></div>" +
+      (state.heroList.length > 1 ? '<div class="cx-dots">' + state.heroList.map(function (_, i) {
+        return '<button class="cx-dot' + (i === state.heroIndex ? " on" : "") + '" data-hero-dot="' + i +
+          '" aria-label="Featured ' + (i + 1) + '"></button>';
+      }).join("") + "</div>" : "") + "</section>";
+  }
+  function loadContinue() {
+    var el = $("#home-continue"); if (!el) return;
+    if (state.chipIndex !== 0) { el.innerHTML = ""; return; }
+    var hp = preview ? VX.mock.history() : (api.history ? api.history() : Promise.resolve([]));
+    hp.then(function (items) {
+      var list = (Array.isArray(items) ? items : (items.videos || []))
+        .filter(function (v) { var pr = Number(v.resumeProgress) || 0; return v && v.id && pr > 0.02 && pr < 0.98; })
+        .slice(0, 8);
+      if (!list.length || state.chipIndex !== 0) { el.innerHTML = ""; return; }
+      el.innerHTML = '<div class="cx-sec-head"><span>Continue watching</span>' +
+        '<button class="cx-see-more" data-lib="history">See more</button></div>' +
+        '<div class="cx-continue-row">' + list.map(function (v) {
+          var pr = Number(v.resumeProgress) || 0;
+          var left = v.durationSecs ? Math.max(1, Math.round(v.durationSecs * (1 - pr) / 60)) + " min left" : "";
+          return '<div class="cx-cont-card" data-video="' + esc(v.id) + '">' +
+            '<div class="thumb"><img src="' + esc(thumbUrl(v, 480)) + '" alt="" loading="lazy">' +
+            (v.durationSecs ? '<span class="dur">' + fmtDur(v.durationSecs) + "</span>" : "") +
+            '<span class="cx-prog"><i style="width:' + Math.round(pr * 100) + '%"></i></span></div>' +
+            '<div class="t">' + esc(v.title) + '</div><div class="v">' +
+            esc([v.channelName, left].filter(Boolean).join(" · ")) + "</div></div>";
+        }).join("") + "</div>";
+    }).catch(function () { el.innerHTML = ""; });
+  }
   function renderHomePage(page, append) {
     var feed = $("#home-feed");
-    if (!append) { feed.innerHTML = ""; state.homeSeen = {}; }
-    var html = "";
+    if (!append) {
+      feed.innerHTML = ""; state.homeSeen = {};
+      var pool = [];
+      (page.shelves || []).forEach(function (sh) { (sh.videos || []).forEach(function (v) { if (v && v.id && !v.isShort) pool.push(v); }); });
+      if (Array.isArray(page.videos)) page.videos.forEach(function (v) { if (v && v.id && !v.isShort) pool.push(v); });
+      state.heroList = pool.slice(0, 4); state.heroIndex = 0;
+      renderHero(); loadContinue();
+    }
+    var html = "", shortsHtml = "";
     (page.shelves || []).forEach(function (shelf) {
       var vids = (shelf.videos || []).filter(function (v) {
         return v && v.id && !state.homeSeen[v.id] && (state.homeSeen[v.id] = 1);
@@ -279,7 +328,7 @@
       var isShorts = vids.every(function (v) { return v.isShort; }) || /shorts/i.test(shelf.title || "");
       if (isShorts) {
         if (S.get("hideShortsShelf")) return;
-        html += '<div class="shelf-head"><span class="shorts-mark">' + icon("shorts", 22) +
+        shortsHtml += '<div class="shelf-head cx-shorts-head"><span class="shorts-mark">' + icon("bolt", 20) +
           "</span>Shorts</div>" + '<div class="shorts-row">' + vids.map(shortCardHtml).join("") + "</div>";
       } else {
         if (shelf.title) html += '<div class="shelf-head">' + esc(shelf.title) + "</div>";
@@ -291,7 +340,7 @@
       html += page.videos.filter(function (v) { return v && v.id && !state.homeSeen[v.id] && (state.homeSeen[v.id] = 1); })
         .map(cardHtml).join("");
     }
-    feed.insertAdjacentHTML("beforeend", html);
+    feed.insertAdjacentHTML("beforeend", append ? shortsHtml + html : shortsHtml + html);
     state.homeContinuation = page.continuation || null;
     $("#home-sentinel").style.display = state.homeContinuation ? "" : "none";
   }
@@ -377,53 +426,184 @@
         renderSubs(chans, vids);
       });
   }
+  function isToday(v) {
+    return !!v.isLive || /^(just now|today|\d+\s*(second|minute|hour)s?\s*ago)/i.test(String(v.publishedTime || ""));
+  }
   function renderSubs(chans, vids) {
+    state.subsData = { chans: chans, vids: vids };
+    var f = state.subsFilter;
+    var shown = vids.filter(function (v) {
+      if (f === "Videos") return !v.isShort && !v.isLive;
+      if (f === "Shorts") return !!v.isShort;
+      if (f === "Live") return !!v.isLive;
+      if (f === "Posts") return false;
+      return true;
+    });
+    var newFrom = {};
+    vids.forEach(function (v) { if (isToday(v) && v.channelId) newFrom[v.channelId] = 1; });
+    var chanList = state.subsExpanded ? chans : chans.slice(0, 4);
+    var today = shown.filter(isToday), earlier = shown.filter(function (v) { return !isToday(v); });
+    function group(label, list) {
+      return list.length ? '<div class="cx-group-label">' + label + "</div>" + list.map(cardHtml).join("") : "";
+    }
     $("#subs-body").innerHTML =
-      (chans.length ? '<div class="sub-channels">' + chans.map(function (c) {
-        return '<div class="sub-chan" data-channel="' + esc(c.id) + '">' +
+      '<div class="cx-page-title">Subscriptions</div>' +
+      (chans.length ? '<div class="sub-channels cx-sub-channels">' + chanList.map(function (c) {
+        return '<div class="sub-chan" data-channel="' + esc(c.id) + '"><span class="cx-chan-ava">' +
           avatarHtml({ channelName: c.title, channelThumbnails: c.thumbnails }) +
+          (newFrom[c.id] ? '<span class="cx-new-dot"></span>' : "") + "</span>" +
           '<div class="n">' + esc(c.title) + "</div></div>";
-      }).join("") + "</div>" : "") +
-      vids.map(cardHtml).join("");
+      }).join("") +
+      (chans.length > 4 ? '<button class="sub-chan cx-see-all" data-subs-all="1">' +
+        '<span class="cx-see-all-disc">' + (state.subsExpanded ? "See<br>less" : "See<br>all") + "</span>" +
+        '<div class="n">&nbsp;</div></button>' : "") + "</div>" : "") +
+      '<nav class="chips cx-chips cx-subs-chips" aria-label="Subscription filters">' +
+      ["Latest", "Videos", "Shorts", "Live", "Posts"].map(function (label) {
+        return '<button class="chip' + (label === f ? " on" : "") + '" data-subs-chip="' + label + '">' + label + "</button>";
+      }).join("") + "</nav>" +
+      (shown.length ? group("TODAY", today) + group("EARLIER", earlier)
+        : emptyHtml("Nothing here", f === "Posts" ? "Community posts are not in this feed yet."
+          : "No " + f.toLowerCase() + " from your subscriptions right now."));
+  }
+  function libCount(lib, key) {
+    var list = lib && lib[key];
+    return Array.isArray(list) ? list.length : 0;
+  }
+  function youRow(iconName, title, sub, count, attrs) {
+    return '<button class="cx-row" ' + attrs + '><span class="cx-row-ico">' + icon(iconName, 20) + "</span>" +
+      '<span class="grow"><span class="t">' + esc(title) + '</span><span class="s">' + esc(sub) + "</span></span>" +
+      (count != null ? '<span class="cx-row-count">' + count + "</span>" : "") +
+      '<span class="cx-chev">' + icon("chevron", 18) + "</span></button>";
+  }
+  function renderYou(acc) {
+    var lib = state.library;
+    var signedIn = !!(acc && acc.signedIn);
+    var stats = [
+      [libCount(lib, "history"), "History", "history"],
+      [libCount(lib, "watchLater"), "Watch later", "watchLater"],
+      [libCount(lib, "playlists"), "Playlists", "playlists"],
+      [libCount(lib, "liked"), "Liked", "liked"]
+    ];
+    var channels = signedIn && Array.isArray(acc.channels) ? acc.channels : [];
+    var current = channels.filter(function (c) { return c.selected; })[0] || null;
+    var others = channels.filter(function (c) { return !c.selected; });
+    var head = signedIn
+      ? '<div class="cx-profile">' + avatarHtml({ channelName: acc.name || "You", channelThumbnails: acc.photo ? [{ url: acc.photo }] : [] }, "cx-profile-ava") +
+        '<div class="cx-profile-copy"><div class="name">' + esc(acc.name || "Your channel") + "</div>" +
+        (acc.handle ? '<div class="handle">' + esc(acc.handle) + "</div>" : "") +
+        (acc.email ? '<div class="handle">' + esc(acc.email) + "</div>" : "") + "</div>" +
+        '<button class="cx-btn glass cx-signout" data-act="signout">Sign out</button></div>'
+      : '<div class="cx-profile">' + avatarHtml({ channelName: "?" }, "cx-profile-ava") +
+        '<div class="cx-profile-copy"><div class="name">You</div>' +
+        '<div class="handle">Sign in to like, subscribe and sync history</div></div>' +
+        '<button class="cx-btn primary cx-signout" data-act="signin">Sign in</button></div>';
+    var accountCard = '<div class="cx-group-label">ACCOUNT</div><div class="cx-card">' +
+      youRow("loop", "Switch account", "Sign in with another Google account", null, 'data-act="switch-account"') +
+      (signedIn ? '<div class="cx-row cx-row-static">' +
+        avatarHtml({ channelName: (current && current.name) || acc.name || "You",
+          channelThumbnails: (current && current.photo) || acc.photo ? [{ url: (current && current.photo) || acc.photo }] : [] }, "cx-chan-row-ava") +
+        '<span class="grow"><span class="t">' + esc((current && current.name) || acc.name || "Your channel") + '</span>' +
+        '<span class="s">Current channel</span></span>' +
+        '<span class="cx-check">' + icon("check", 20) + "</span></div>" : "") +
+      others.map(function (c, i) {
+        return '<button class="cx-row" data-switch-chan="' + channels.indexOf(c) + '">' +
+          avatarHtml({ channelName: c.name || "Channel", channelThumbnails: c.photo ? [{ url: c.photo }] : [] }, "cx-chan-row-ava") +
+          '<span class="grow"><span class="t">' + esc(c.name || "Channel") + '</span>' +
+          '<span class="s">' + esc(c.handle || "Switch to this channel") + "</span></span>" +
+          '<span class="cx-chev">' + icon("chevron", 18) + "</span></button>";
+      }).join("") + "</div>";
+    $("#you-body").innerHTML = head +
+      '<div class="cx-stats">' + stats.map(function (st) {
+        return '<button class="cx-stat" data-lib="' + st[2] + '"><span class="n">' + st[0] +
+          '</span><span class="l">' + st[1] + "</span></button>";
+      }).join("") + "</div>" +
+      accountCard +
+      '<div class="cx-group-label">YOUR LIBRARY</div><div class="cx-card">' +
+      youRow("history", "History", "Videos you watched", libCount(lib, "history"), 'data-lib="history"') +
+      youRow("subs", "Watch later", "Saved for later", libCount(lib, "watchLater"), 'data-lib="watchLater"') +
+      youRow("playlist", "Playlists", "Created and saved playlists", libCount(lib, "playlists"), 'data-lib="playlists"') +
+      youRow("download", "Downloads", "Offline videos on this phone", state.downloadsCount, 'data-act="downloads"') +
+      "</div>" +
+      '<div class="cx-group-label">SETTINGS</div><div class="cx-card">' +
+      youRow("gear", "Settings", "App settings", null, 'data-act="settings"') +
+      youRow("sliders", "Vertex Settings", "Player, theme and more", null, 'data-act="vertex"') +
+      "</div>";
+    document.querySelectorAll(".top-avatar-img").forEach(function (el) {
+      if (signedIn && acc.photo) el.innerHTML = '<img src="' + esc(acc.photo) + '" alt="">';
+      else el.textContent = signedIn ? String(acc.name || "Y").charAt(0).toUpperCase() : "?";
+    });
+    var navAva = $("#nav-you-icon");
+    if (navAva && signedIn && acc.photo) navAva.innerHTML = '<img class="nav-avatar" src="' + esc(acc.photo) + '" alt="">';
+    else if (navAva && signedIn) navAva.innerHTML = '<span class="avatar nav-avatar-letter">' +
+      esc(String(acc.name || "Y").charAt(0).toUpperCase()) + "</span>";
   }
   function loadYou() {
-    var head = $("#you-head");
-    var p = preview ? VX.mock.account()
+    var accP = preview ? VX.mock.account()
       : Promise.allSettled([api.account(), api.status()]).then(function (r) {
           return r[0].status === "fulfilled" ? r[0].value
             : { signedIn: r[1].status === "fulfilled" && r[1].value.signedIn };
         });
-    p.then(function (acc) {
+    var libP = preview ? VX.mock.library()
+      : (api.library ? api.library().catch(function () { return null; }) : Promise.resolve(null));
+    var dlP = preview ? VX.mock.downloads()
+      : (api.downloadList ? api.downloadList().catch(function () { return null; }) : Promise.resolve(null));
+    Promise.allSettled([accP, libP, dlP]).then(function (r) {
+      var acc = r[0].status === "fulfilled" ? r[0].value : { signedIn: false };
       state.account = acc;
-      if (acc && acc.signedIn) {
-        head.innerHTML = avatarHtml({ channelName: acc.name || "You", channelThumbnails: acc.photo ? [{ url: acc.photo }] : [] }) +
-          '<div><div class="name">' + esc(acc.name || "Your channel") + '</div><div class="handle">' +
-          esc(acc.handle || acc.email || "") + "</div></div>";
+      state.library = r[1].status === "fulfilled" ? r[1].value : null;
+      var dl = r[2].status === "fulfilled" ? r[2].value : null;
+      var dlList = Array.isArray(dl) ? dl : (dl && (dl.items || dl.downloads));
+      state.downloadsCount = Array.isArray(dlList) ? dlList.length : null;
+      renderYou(acc);
+    });
+  }
+  var LIB_META = {
+    history: ["History", "Videos you watch while signed in will show up here."],
+    watchLater: ["Watch later", "Save videos to Watch later and they will show up here."],
+    playlists: ["Playlists", "Playlists you create or save will show up here."],
+    liked: ["Liked videos", "Videos you like will show up here."]
+  };
+  function openLibrary(key) {
+    var meta = LIB_META[key]; if (!meta) return;
+    $("#library-title").textContent = meta[0];
+    openOverlay("library");
+    var body = $("#library-body");
+    var paint = function (lib) {
+      var list = (lib && lib[key]) || [];
+      if (!list.length) { body.innerHTML = emptyHtml(meta[0], meta[1]); return; }
+      if (key === "playlists") {
+        body.innerHTML = '<div class="cx-card cx-lib-card">' + list.map(function (pl) {
+          var n = pl.videoCount != null ? pl.videoCount : (Array.isArray(pl.videos) ? pl.videos.length : null);
+          return youRow("playlist", pl.title || pl.name || "Playlist",
+            n != null ? n + " videos" : "Playlist", null, 'data-playlist="' + esc(pl.id || "") + '"');
+        }).join("") + "</div>";
       } else {
-        head.innerHTML = avatarHtml({ channelName: "?" }) +
-          '<div><div class="name">You</div><div class="handle">Sign in to like, subscribe and sync history</div>' +
-          '<div style="margin-top:10px"><button class="signin-btn" data-act="signin">' +
-          icon("user", 18) + "Sign in</button></div></div>";
+        body.innerHTML = list.filter(function (v) { return v && v.id; }).map(cardHtml).join("");
       }
-      var navAva = $("#nav-you-icon");
-      if (navAva && acc && acc.photo) navAva.innerHTML = '<img class="nav-avatar" src="' + esc(acc.photo) + '" alt="">';
-    }).catch(function () {});
-    // History row
-    var hp = preview ? VX.mock.history() : api.history();
-    hp.then(function (items) {
-      var list = Array.isArray(items) ? items : (items.videos || []);
-      $("#you-history").innerHTML = list.length
-        ? '<div class="section-title" style="padding:0 14px">History</div><div class="h-row">' +
-          list.slice(0, 12).map(function (v) {
-            var prog = Number(v.resumeProgress) || 0;
-            return '<div class="h-card" data-video="' + esc(v.id) + '"><div class="thumb"><img src="' +
-              esc(thumbUrl(v, 480)) + '" alt="" loading="lazy">' +
-              (v.durationSecs ? '<span class="dur">' + fmtDur(v.durationSecs) + "</span>" : "") + "</div>" +
-              (prog ? '<div class="progress-line"><i style="width:' + Math.round(prog * 100) + '%"></i></div>' : "") +
-              '<div class="t">' + esc(v.title) + '</div><div class="v">' + esc(v.channelName || "") + "</div></div>";
-          }).join("") + "</div>"
-        : "";
-    }).catch(function () { $("#you-history").innerHTML = ""; });
+    };
+    if (state.library) paint(state.library);
+    else {
+      body.innerHTML = skeleton(2);
+      (preview ? VX.mock.library() : api.library()).then(function (lib) {
+        state.library = lib; paint(lib);
+      }).catch(function () { body.innerHTML = emptyHtml(meta[0], meta[1]); });
+    }
+  }
+  function openPlaylist(id, title) {
+    if (!id) return;
+    $("#library-title").textContent = title || "Playlist";
+    var body = $("#library-body");
+    body.innerHTML = skeleton(2);
+    var p = preview ? Promise.resolve(((state.library || {}).playlists || [])
+        .filter(function (pl) { return pl.id === id; })[0] || {})
+      : api.playlist(id, null);
+    p.then(function (page) {
+      var vids = (page && (page.videos || (page.playlist && page.playlist.videos))) || [];
+      body.innerHTML = vids.length ? vids.map(cardHtml).join("")
+        : emptyHtml(title || "Playlist", "No videos in this playlist yet.");
+    }).catch(function (e) {
+      body.innerHTML = emptyHtml("Couldn't load playlist", String(e && e.message || e));
+    });
   }
   function signIn() {
     if (!preview && window.__vertexNative && window.__vertexNative.signIn) {
@@ -1736,7 +1916,15 @@
         return;
       }
       var cardAct = e.target.closest("[data-card-act]");
-      if (cardAct) { toast(cardAct.dataset.cardAct === "save" ? "Saved to Watch later" : "Sign in to do that"); return; }
+      if (cardAct) {
+        if (cardAct.dataset.cardAct === "save") {
+          var saveId = cardAct.dataset.videoId ||
+            (cardAct.closest("[data-video]") || {}).dataset && cardAct.closest("[data-video]").dataset.video;
+          if (preview || !saveId) toast("Saved to Watch later");
+          else bridgeAction({ kind: "addToWatchLater", videoId: saveId }, "Saved to Watch later");
+        } else toast("Sign in to do that");
+        return;
+      }
       var toggle = e.target.closest("[data-toggle]");
       if (toggle) {
         var k = toggle.dataset.toggle, v = !S.get(k);
@@ -1763,6 +1951,34 @@
         if (preset.dataset.iconPreset === "custom") toast("Custom icon picker opens in the native shell");
         return;
       }
+      var heroDot = e.target.closest("[data-hero-dot]");
+      if (heroDot) { state.heroIndex = Number(heroDot.dataset.heroDot); renderHero(); return; }
+      var subsChip = e.target.closest("[data-subs-chip]");
+      if (subsChip && state.subsData) {
+        state.subsFilter = subsChip.dataset.subsChip;
+        renderSubs(state.subsData.chans, state.subsData.vids); return;
+      }
+      if (e.target.closest("[data-subs-all]") && state.subsData) {
+        state.subsExpanded = !state.subsExpanded;
+        renderSubs(state.subsData.chans, state.subsData.vids); return;
+      }
+      var libBtn = e.target.closest("[data-lib]");
+      if (libBtn) { openLibrary(libBtn.dataset.lib); return; }
+      var plBtn = e.target.closest("[data-playlist]");
+      if (plBtn) { openPlaylist(plBtn.dataset.playlist, plBtn.querySelector(".t").textContent); return; }
+      var swChan = e.target.closest("[data-switch-chan]");
+      if (swChan) {
+        var ch = ((state.account || {}).channels || [])[Number(swChan.dataset.switchChan)];
+        if (ch && !preview && api.switchChannel) {
+          toast("Switching channel…");
+          api.switchChannel(ch.pageId || null).then(function () {
+            subsLoaded = false; loadYou(); loadHome(); toast("Switched to " + (ch.name || "channel"));
+          }).catch(function () { toast("Could not switch channel"); });
+        } else toast("Channel switching needs the app bridge");
+        return;
+      }
+      var gotoBtn = e.target.closest("[data-goto]");
+      if (gotoBtn) { closeOverlay(); showTab(gotoBtn.dataset.goto); return; }
       var actSet = e.target.closest("[data-action-setting]");
       if (actSet) { settingAction(actSet.dataset.actionSetting); return; }
       var catBtn = e.target.closest("[data-category]");
@@ -1774,10 +1990,17 @@
           if (state.account && state.account.signedIn) toast("Signed in as " + (state.account.name || state.account.handle || ""));
           else signIn();
         }
-        if (a === "signout" && api.logout) api.logout().then(function () { toast("Signed out"); loadYou(); renderSettingsHome(); });
+        if (a === "hero-watch" && act.dataset.videoId) openWatch(act.dataset.videoId);
+        if (a === "switch-account") signIn();
+        if (a === "signout") {
+          if (preview || !api.logout) toast("Sign-out needs the app bridge");
+          else api.logout().then(function () {
+            toast("Signed out"); subsLoaded = false; state.library = null; loadYou(); loadHome();
+          }).catch(function () { toast("Sign-out failed"); });
+        }
         if (a === "vertex") { renderVertexHome(); openOverlay("vertex"); }
         if (a === "downloads") loadDownloads();
-        if (a === "history") { closeOverlay(); showTab("you"); }
+        if (a === "history") openLibrary("history");
         if (a === "about") toast(resolvedAppName() + " Android · Phase 1");
         if (a === "settings") { renderSettingsHome(); openOverlay("settings"); }
         if (a === "search") { openOverlay("search"); setTimeout(function () { $("#search-input").focus(); }, 60); }

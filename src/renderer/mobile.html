@@ -10,18 +10,21 @@
 <div id="app">
 
   <!-- Home -->
-  <main class="screen on" id="screen-home">
-    <header class="topbar">
-      <div class="logo" id="home-logo"></div>
-      <button class="icon-btn" data-act="cast" aria-label="Cast">
-        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11v-2H3V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/></svg>
-      </button>
+  <main class="screen cx-screen on" id="screen-home">
+    <header class="topbar cx-topbar">
+      <div class="logo js-logo" id="home-logo"></div>
       <button class="icon-btn" data-act="search" aria-label="Search">
-        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.7 4.7 1.4-1.4-4.7-4.7A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z"/></svg>
+        <svg class="ic" width="23" height="23" viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.7 4.7 1.4-1.4-4.7-4.7A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z"/></svg>
       </button>
+      <button class="icon-btn" data-act="bell" aria-label="Notifications">
+        <svg class="ic" width="23" height="23" viewBox="0 0 24 24" fill="currentColor"><path d="M12 22a2.5 2.5 0 0 0 2.5-2.5h-5A2.5 2.5 0 0 0 12 22zm7-6v-5c0-3.1-1.6-5.6-4.5-6.3V4a2.5 2.5 0 1 0-5 0v.7C6.6 5.4 5 7.9 5 11v5l-2 2v1h18v-1z"/></svg>
+      </button>
+      <button class="top-avatar" data-goto="you" aria-label="Your channel"><span class="avatar top-avatar-img">?</span></button>
     </header>
-    <nav class="chips" id="home-chips" aria-label="Feed filters"></nav>
+    <div id="home-hero"></div>
+    <nav class="chips cx-chips" id="home-chips" aria-label="Feed filters"></nav>
     <div class="preview-note" id="preview-note" style="display:none">Preview data — open in the app for the real feed.</div>
+    <div id="home-continue"></div>
     <div id="home-feed"></div>
     <div id="home-sentinel" class="spinner-row" style="display:none"><div class="spin"></div></div>
   </main>
@@ -32,15 +35,16 @@
   </main>
 
   <!-- Subscriptions -->
-  <main class="screen" id="screen-subs">
-    <header class="topbar">
-      <div class="logo" style="font-size:20px">Subscriptions</div>
-      <button class="icon-btn" data-act="cast" aria-label="Cast">
-        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11v-2H3V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/></svg>
-      </button>
+  <main class="screen cx-screen" id="screen-subs">
+    <header class="topbar cx-topbar">
+      <div class="logo js-logo" id="subs-logo"></div>
       <button class="icon-btn" data-act="search" aria-label="Search">
-        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.7 4.7 1.4-1.4-4.7-4.7A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z"/></svg>
+        <svg class="ic" width="23" height="23" viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.7 4.7 1.4-1.4-4.7-4.7A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z"/></svg>
       </button>
+      <button class="icon-btn" data-act="bell" aria-label="Notifications">
+        <svg class="ic" width="23" height="23" viewBox="0 0 24 24" fill="currentColor"><path d="M12 22a2.5 2.5 0 0 0 2.5-2.5h-5A2.5 2.5 0 0 0 12 22zm7-6v-5c0-3.1-1.6-5.6-4.5-6.3V4a2.5 2.5 0 1 0-5 0v.7C6.6 5.4 5 7.9 5 11v5l-2 2v1h18v-1z"/></svg>
+      </button>
+      <button class="top-avatar" data-goto="you" aria-label="Your channel"><span class="avatar top-avatar-img">?</span></button>
     </header>
     <div id="subs-body"></div>
   </main>
@@ -55,38 +59,17 @@
   </main>
 
   <!-- You -->
-  <main class="screen" id="screen-you">
-    <header class="topbar">
-      <div class="logo" style="font-size:20px">You</div>
-      <button class="icon-btn" data-act="cast" aria-label="Cast">
-        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11v-2H3V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/></svg>
-      </button>
-      <button class="icon-btn" data-act="bell" aria-label="Notifications">
-        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 22a2.5 2.5 0 0 0 2.5-2.5h-5A2.5 2.5 0 0 0 12 22zm7-6v-5c0-3.1-1.6-5.6-4.5-6.3V4a2.5 2.5 0 1 0-5 0v.7C6.6 5.4 5 7.9 5 11v5l-2 2v1h18v-1z"/></svg>
-        <span class="notif-dot"></span>
-      </button>
+  <main class="screen cx-screen" id="screen-you">
+    <header class="topbar cx-topbar">
+      <div class="logo js-logo" id="you-logo"></div>
       <button class="icon-btn" data-act="search" aria-label="Search">
-        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.7 4.7 1.4-1.4-4.7-4.7A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z"/></svg>
+        <svg class="ic" width="23" height="23" viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.7 4.7 1.4-1.4-4.7-4.7A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z"/></svg>
       </button>
       <button class="icon-btn" data-act="settings" aria-label="Settings">
-        <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L14.9 3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4L6.4 11a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
+        <svg class="ic" width="23" height="23" viewBox="0 0 24 24" fill="currentColor"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L14.9 3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4L6.4 11a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
       </button>
     </header>
-    <div class="account-head" id="you-head"></div>
-    <div id="you-history"></div>
-    <div class="section-title" style="padding:0 14px">Your stuff</div>
-    <button class="list-row" data-act="downloads">
-      <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M11 3h2v10.2l3.6-3.6L18 11l-6 6-6-6 1.4-1.4L11 13.2zM5 19h14v2H5z"/></svg>
-      <span class="grow"><span class="t">Downloads</span><div class="s">Built-in downloader</div></span>
-    </button>
-    <button class="list-row" data-act="history">
-      <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5a7 7 0 1 1-6.3 4H3.5A9 9 0 1 0 12 3a9 9 0 0 0-8.5 6H1l4 4 4-4H6.2A7 7 0 0 1 12 5zm1 4h-2v6l5.2 3.1 1-1.7-4.2-2.5z"/></svg>
-      <span class="grow"><span class="t">History</span></span>
-    </button>
-    <button class="list-row" data-act="settings">
-      <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L14.9 3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4L6.4 11a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
-      <span class="grow"><span class="t">Settings</span><div class="s">Includes Vertex Settings</div></span>
-    </button>
+    <div id="you-body"></div>
   </main>
 
   <!-- Watch (player shell is fixed above; body scrolls under it) -->
@@ -231,6 +214,17 @@
     <div class="title" id="category-title"></div>
   </div>
   <div id="category-body"></div>
+</section>
+
+<!-- Library section overlay (History / Watch later / Playlists / Liked) -->
+<section class="overlay cx-overlay" id="overlay-library">
+  <div class="overlay-head">
+    <button class="icon-btn" data-back aria-label="Back">
+      <svg class="ic" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 4.5 8 12l7.5 7.5-1.4 1.4L5.2 12l8.9-8.9z"/></svg>
+    </button>
+    <div class="title" id="library-title">Library</div>
+  </div>
+  <div id="library-body"></div>
 </section>
 
 <!-- Downloads overlay -->

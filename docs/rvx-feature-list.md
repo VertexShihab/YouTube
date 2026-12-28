@@ -5,6 +5,23 @@ Source: age probe kora `rvx-app-anddea-v21.45.90.apk` (docs/youtube-apk-probe.md
 rvxapp.com theke notun APK download domain policy te block hoiche, tai ei list
 oi site er latest build theke na — feature set RVX er standard set.
 
+Removed 2026-12-28 (unused, settings.js pruned 54 categories/1,036
+items → 37/779): Gemini, Voice Over Translation, Return YouTube
+Username, custom filter, explore menu, glass menus, gradient
+loading, form-factor/refresh-rate force, post image download, Music
+button override, settings menu filter, snackbar/toolbar hide, Shorts
+dimming, transcript cookies, AI channel filter, account menu hide,
+separate label hides, playlist drag/reorder, player overlay opacity,
+seekbar thumb image/GIF + custom colour, livestream DVR expand,
+fullscreen quick-actions individual hides (master kept), settings
+icon/name outside Theme, preference icons, Shorts button icon style,
+launcher shortcuts hide, QUIC/debug, experimental layout/spoof app
+version, DeArrow submitting, flyout/post button components, ungroup
+notifications. Theme full (custom DPI + settings name/icon inside
+Theme), icon/name/splash, nav animation, ads, SponsorBlock,
+player/video core, swipe, Shorts core, DeArrow title/thumb, RYD,
+backup, download hook — kept.
+
 ## Must-have (core)
 1. Ads hide — video ads, general/feed ads, image shelf, merchandise, paid
    promotion banner, self-sponsored cards, Premium promotion, fullscreen ads,
@@ -26,7 +43,7 @@ oi site er latest build theke na — feature set RVX er standard set.
     speed dialog, external download
 12. Hide player jinish: endscreen cards, info cards, channel watermark,
     suggested actions, autoplay/captions/cast button, player overlay dark filter
-13. Seekbar: tap-to-seek, thumbnail preview, custom colour, time er pase speed,
+13. Seekbar: tap-to-seek, thumbnail preview, time er pase speed,
     haptic feedback off (chapters/scrub/seek/zoom alada)
 14. Fullscreen: hide autoplay preview, end screen overlay, fullscreen panels,
     quick actions (like/dislike/comment/playlist alada hide), compact controls
@@ -41,18 +58,15 @@ oi site er latest build theke na — feature set RVX er standard set.
     community posts, suggestions shelf (breaking news, shopping, watch again),
     trending searches, latest videos button, channel avatar section (subs feed)
 20. Hide layout components: album cards, join button, info/medical panels,
-    movies/ticket shelf, feed surveys, custom filter (component name diye)
-21. Tablet mini player, tablet navigation bar, wide search bar, phone/tablet
-    layout force
+    movies/ticket shelf, feed surveys
+21. Tablet mini player, tablet navigation bar
 
 ## Watch page / comments
 22. Action buttons hide alada alada (clip, thanks, download, like/dislike,
     playlist, rewards), button container hide
 23. Comments: hide section/preview/emoji picker/thanks/channel guidelines
 24. Description sections hide: chapters, game, music, info cards, transcript
-25. Flyout menu hide items alada (ambient, audio track, captions, loop,
-    stats for nerds, VR, report...), old style quality layout
-26. Feed flyout menu filter
+25. Old style quality layout
 
 ## Shorts
 27. Shorts player: app startup e Shorts auto-play off, hide like/dislike/share/
@@ -114,14 +128,12 @@ reinstall lagbe na.
     Shorts resume off kora
 55. Offline library: built-in downloader + downloaded video library/player
     (Hook download actions), offline codec choice (H.264/AV1/AAC setting)
-56. Playlist improvements: drag handle boro, long-press reorder, remove
-    confirmation hide; playlist autoplay off
+56. Playlist improvements: remove confirmation hide; playlist autoplay off
 57. Reload video button player e; livestream position mone rakha
 58. Restore original titles/descriptions (auto-translate bad diye)
-59. Return YouTube Username: comments e handle er bodle username
 60. Search comments: loaded comments er vitore search
 61. Skip silence: audio te silent pause auto-skip
-62. Translate live chat + replay; Voice Over Translation (Yandex voice-over)
+62. Translate live chat + replay
 65. Unlock queue: YouTube er video queue unlock
 67. Change share sheet: system share sheet use; open links externally
 68. Disable auto feed refresh, scrolling speed limit off, layout updates off,
@@ -136,8 +148,8 @@ reinstall lagbe na.
 29. Import/export settings
 30. Sanitize sharing links (tracking param bad), open links directly
     (redirect skip), external browser e link khola
-31. Double back to exit timeout set, hide snackbar, hide tooltip
-32. Spoof app version / player parameters (playback fix er jonno — backend e
+31. Double back to exit timeout set, hide tooltip
+32. Player parameters spoof (playback fix er jonno — backend e
     amader already VISIONOS/WEB spoof ache)
 33. Language switch in-app, header switch (regular/Premium logo)
 34. Ambient mode restrictions bypass (battery saver eo)

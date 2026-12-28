@@ -12,3 +12,4 @@ Theme defaults fixed to APK: use-app-theme false, accent #9be40b, card shading a
 Player RVX family: flyout sheet #212121 radius12, rows label+value-right+chevron, Quality/Speed sub-sheet selectable (quality 144p-4320p, speed 0.25-2.5x), seek 48dp skip icons, seekbar primary #ff0033.
 Intentional deviations (Shihab): Vertex Settings name, nav animation on, download hook built-in, Home/Subscriptions/You own pages, app name default YouTube.
 Gap: 865 APK settings vs mobile subset; child pages (39) not yet pages; player exactness from APK tokens+YT flyout pattern, no player video frame yet; phone verdict pending.
+Update 2026-12-28: unused Vertex Settings features pruned in settings.js (54 categories/1,036 items → 37/779; theme full kept) — see docs/android-rvx-plan.md deleted list.

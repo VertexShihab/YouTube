@@ -12,11 +12,25 @@ list, not that site's current build.
   AMOLED dark, white light, neutral chips, red only logo/badge.
 - **Must have: in-app app icon change, app name change, splash animation.**
 - Navigation bar animations: keep.
-- Deleted as not needed: settings icon/name, gradient loading, preference
-  icons, Shorts button icon style, hide launcher shortcuts, custom DPI,
-  refresh-rate/form-factor force, Gemini, glass menus, ungroup
-  notifications, post image download, Music button override, settings menu
-  filter, snackbar/toolbar hide, Shorts dimming hide, QUIC/debug.
+- Deleted as not needed: settings icon/name outside Theme (Theme keeps
+  the Vertex Settings name/icon and custom DPI — theme stays full),
+  gradient loading, preference icons, Shorts button icon style, hide
+  launcher shortcuts, refresh-rate/form-factor force, Gemini, glass
+  menus, ungroup notifications, post image download, Music button
+  override, settings menu filter, snackbar/toolbar hide, Shorts
+  dimming hide, QUIC/debug.
+- Also pruned 2026-12-28 from `src/renderer/mobile/settings.js`
+  (54 categories/1,036 items → 37/779): Voice Over Translation,
+  Return YouTube Username, custom filter, explore menu choose,
+  account menu hide, AI channel filter, flyout/post button component
+  pages, transcript cookies, separate label hides, playlist
+  drag/reorder, player overlay opacity, seekbar thumb image/GIF +
+  custom colour, livestream DVR expand, fullscreen quick-actions
+  individual hide list (master container toggle kept), experimental
+  layout/spoof-app-version, DeArrow submitting side (title/thumbnail
+  stay). Kept: theme full, icon/name/splash, nav animation, ads,
+  SponsorBlock, player/video core, swipe, Shorts core, DeArrow
+  title/thumb, Return YouTube Dislike, backup, download hook.
 - Everything else in the RVX list stays; some land in later phases.
 - **RVX settings are a separate section** (like RVX: Settings → RVX → …),
   not mixed into normal app settings. All feature toggles live there.
@@ -86,7 +100,7 @@ defaults: `docs/rvx-settings-schema.json`.
    swipe brightness/volume (+threshold, overlay, fullscreen restore),
    double-tap seek, press-to-swipe, overlay buttons (loop, copy timestamp,
    copy URL, speed dialog), hide endscreen/info cards/watermark/suggested
-   actions, seekbar tap-to-seek + thumbnail preview + colour + speed label,
+   actions, seekbar tap-to-seek + thumbnail preview + speed label,
    haptics per action, fullscreen hide panels/quick actions/compact,
    forced captions off, HDR off, VP9 force, Opus, buffer size, reload
    button, livestream position memory, skip silence, aspect modes
@@ -99,16 +113,15 @@ defaults: `docs/rvx-settings-schema.json`.
    components hide, tablet mini/nav, feed Watch-later button + long-press
    menu, playback in feeds.
 8. **Watch / comments** — action buttons hide individually, comments
-   section/preview hide, description sections hide, flyout items hide,
-   Return Dislike (+Shorts, percentage), Return Username, search comments,
+   section/preview hide, description sections hide,
+   Return Dislike (+Shorts, percentage), search comments,
    copy title/comments, original titles restore.
 9. **Shorts** — startup autoplay off, hide buttons/info/nav/toolbar,
    new comment panel, RYD in Shorts.
 10. **Downloads / offline** — built-in downloader (quality/audio bitrates/
     subtitle switch, desktop rules), offline library/player, codec choice.
 11. **Misc** — DeArrow thumbnails/titles + still frame, queue unlock,
-    playlist reorder/autoplay off, translate live chat, voice-over
-    translation, casting ad-free.
+    playlist autoplay off, translate live chat, casting ad-free.
 
 Normal (non-RVX) Settings keep only: account, downloads folder, storage/
 cache, about/update. Everything feature-shaped lives under RVX.
@@ -140,7 +153,7 @@ close/expand) gets written before player code and tested cell by cell.
 - **Phase 2**: Shorts, search/channel/playlist/library, downloads/offline,
   comments, DeArrow/RYD, home/feed hide options, nav customize.
 - **Phase 3**: captions bilingual, skip silence, live-chat translate,
-  voice-over, casting, queue unlock, remaining hide options, import/export.
+  casting, queue unlock, remaining hide options, import/export.
 
 No build/release without Shihab's word. Versioning: Android versionName
 tracks desktop line or own 0.1.x — Shihab's call before first release.
