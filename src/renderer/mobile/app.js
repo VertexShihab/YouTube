@@ -295,16 +295,31 @@
     state.homeContinuation = page.continuation || null;
     $("#home-sentinel").style.display = state.homeContinuation ? "" : "none";
   }
-  function loadHome() {
+  function homeVideoCount(page) {
+    var n = 0;
+    (page.shelves || []).forEach(function (s) { n += (s.videos || []).length; });
+    return n + (Array.isArray(page.videos) ? page.videos.length : 0);
+  }
+  function loadHome(force) {
     $("#home-feed").innerHTML = skeleton(3);
-    var p = preview ? VX.mock.home() : api.home();
+    var p = preview ? VX.mock.home() : api.home(force ? { force: true } : undefined);
     return p.then(function (page) {
+      // Signed-out home can come back empty (feed nudge only, or a
+      // stale empty page from the SWR/disk cache). Never paint a
+      // blank feed: force one fresh fetch, then say so + Retry.
+      if (!preview && !force && homeVideoCount(page) === 0) return loadHome(true);
       renderChips(page.chips);
       renderHomePage(page, false);
+      if (!preview && homeVideoCount(page) === 0) {
+        $("#home-feed").innerHTML = emptyHtml("Nothing here yet",
+          "The feed came back empty. Check your connection and try again.",
+          '<button class="signin-btn" id="home-retry">Retry</button>');
+        var r = $("#home-retry"); if (r) r.onclick = function () { loadHome(true); };
+      }
     }).catch(function (e) {
       $("#home-feed").innerHTML = emptyHtml("Couldn't load home", String(e && e.message || e),
         '<button class="signin-btn" id="home-retry">Retry</button>');
-      var r = $("#home-retry"); if (r) r.onclick = loadHome;
+      var r = $("#home-retry"); if (r) r.onclick = function () { loadHome(true); };
     });
   }
   function loadHomeMore() {

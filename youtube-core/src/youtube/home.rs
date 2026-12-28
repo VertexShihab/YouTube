@@ -3,8 +3,9 @@
 //! Live probes (2026-12-25): signed out, both the ANDROID and the WEB home feed
 //! only return a search bar and a "Try searching to get started" nudge. Signed
 //! in, WEB returns the rich grid with shelves. When the home feed has no items,
-//! [`home`] falls back to the trending feed (`FEtrending`) so a signed-out user
-//! still sees something.
+//! [`home`] falls back to search-built shelves so a signed-out user still sees
+//! something (`FEtrending` was removed by YouTube and now answers 400,
+//! live-probed 2026-12-28; search still answers signed out).
 
 use serde_json::json;
 
@@ -388,14 +389,34 @@ fn parse_section(section: &serde_json::Value) -> Option<Shelf> {
     Some(finish_shelf(s))
 }
 
-/// The trending feed, used when the home feed is empty (signed out).
+/// Signed-out fallback feed, used when the home feed is empty.
+/// `FEtrending` is gone (400, probed 2026-12-28), so build shelves
+/// from search, which still answers without a session. Queries run
+/// in parallel; a failed shelf is dropped, not fatal.
 pub async fn trending(client: &InnertubeClient, session: Option<&Session>) -> Result<HomePage, YtError> {
-    let mut resp = client.call(&WEB, "browse", json!({"browseId": "FEtrending"}), session).await?;
-    strip_ads(&mut resp);
-    Ok(parse_home(&resp))
+    let (hl, _gl) = client.locale();
+    let queries: &[(&str, &str)] = if hl == "bn" {
+        &[("Trending", "trending"), ("Music", "বাংলা গান"), ("News", "বাংলা খবর"), ("Gaming", "gaming"), ("Sports", "cricket")]
+    } else {
+        &[("Trending", "trending videos"), ("Music", "music"), ("News", "news"), ("Gaming", "gaming"), ("Sports", "sports")]
+    };
+    async fn shelf(client: &InnertubeClient, session: Option<&Session>, title: &str, q: &str) -> Option<Shelf> {
+        let page = crate::youtube::search::search(client, q, None, session).await.ok()?;
+        if page.videos.is_empty() { return None; }
+        Some(Shelf { title: title.to_owned(), videos: page.videos, playlists: Vec::new(), channels: Vec::new(), continuation: None, kind: "videos".to_owned() })
+    }
+    let (a, b, c, d, e) = tokio::join!(
+        shelf(client, session, queries[0].0, queries[0].1),
+        shelf(client, session, queries[1].0, queries[1].1),
+        shelf(client, session, queries[2].0, queries[2].1),
+        shelf(client, session, queries[3].0, queries[3].1),
+        shelf(client, session, queries[4].0, queries[4].1),
+    );
+    let shelves: Vec<Shelf> = [a, b, c, d, e].into_iter().flatten().collect();
+    Ok(HomePage { shelves, chips: Vec::new(), continuation: None })
 }
 
-/// The home feed: the signed-in feed for WEB when available, else trending.
+/// The home feed: the signed-in feed for WEB when available, else search shelves.
 pub async fn home(client: &InnertubeClient, session: Option<&Session>) -> Result<HomePage, YtError> {
     let mut resp = client.call(&WEB, "browse", json!({"browseId": "FEwhat_to_watch"}), session).await?;
     strip_ads(&mut resp);
@@ -404,7 +425,7 @@ pub async fn home(client: &InnertubeClient, session: Option<&Session>) -> Result
     if has_items {
         return Ok(page);
     }
-    // Signed out: WEB (and ANDROID) show only a feed nudge. Trending is the feed then.
+    // Signed out: WEB (and ANDROID) show only a feed nudge. Search shelves are the feed then.
     match trending(client, session).await {
         Ok(trending) if trending.shelves.iter().any(|s| !s.videos.is_empty()) => Ok(trending),
         _ => Ok(page),

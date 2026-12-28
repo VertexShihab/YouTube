@@ -65,23 +65,25 @@ jobs:
         with:
           name: YouTube ${{ github.ref_name }}
           body: |
-            ## What's new in 1.3.20
-            - First Android APK release, built from the same
-              repository and Rust backend as the Windows app.
-            - Android shell follows the RVX app layout, player
-              and settings structure, with the settings section
-              named Vertex Settings. Theme settings are included
-              in full, including app name and icon change and
-              splash animation options.
-            - Homepage, Subscriptions and You pages are our own,
-              with Google sign-in on the You page. The in-app
-              download button opens the built-in downloader.
+            ## What's new in 1.3.21
+            - Android: fixed the app icon shown while installing
+              (it was the default Tauri icon; now the YouTube
+              icon on black).
+            - Android: fixed Google sign-in. The login completed
+              but the session cookie never reached the app, so
+              sign-in always failed. The cookie handover now
+              merges the Google and YouTube cookie jars and
+              waits for a real session cookie.
+            - Signed-out home feed is no longer empty: YouTube
+              removed the trending feed the app fell back to, so
+              the signed-out home now builds shelves from search
+              (Trending, Music, News, Gaming, Sports).
             - Windows desktop is verified in the same release
               build (Rust tests, renderer tests, installers).
 
             ## Downloads
             - Windows: setup .exe or .msi installer.
-            - Android (arm64): YouTube_1.3.20_arm64.apk.
+            - Android (arm64): YouTube_1.3.21_arm64.apk.
               Allow installs from your browser/files app if
               Android asks.
 
@@ -162,13 +164,13 @@ jobs:
         run: |
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
           echo "built: $apk"
-          cp "$apk" "YouTube_1.3.20_arm64.apk"
-          ls -lh "YouTube_1.3.20_arm64.apk"
-          /usr/local/lib/android/sdk/build-tools/36.0.0/apksigner verify --print-certs "YouTube_1.3.20_arm64.apk" | head -n 5
+          cp "$apk" "YouTube_1.3.21_arm64.apk"
+          ls -lh "YouTube_1.3.21_arm64.apk"
+          /usr/local/lib/android/sdk/build-tools/36.0.0/apksigner verify --print-certs "YouTube_1.3.21_arm64.apk" | head -n 5
 
       - name: Publish APK to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
           files: |
-            YouTube_1.3.20_arm64.apk
+            YouTube_1.3.21_arm64.apk

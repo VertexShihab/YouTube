@@ -109,13 +109,8 @@
       channel: fail,
       action: fail,
       loginStart: fail,
-      loginCookie: function (cookie) {
-      return invoke("yt_login_cookie", { cookie: String(cookie || "") }).then(function (status) {
-        if (status && status.signedIn) clearAccountResidue();
-        return invalidateEverything().then(function () { return status; });
-      });
-    },
-    loginCancel: function () { return Promise.resolve(); },
+      loginCookie: fail,
+      loginCancel: function () { return Promise.resolve(); },
       logout: fail,
       streamProxy: fail,
       proxyBase: fail,
@@ -875,6 +870,15 @@
         // A completed sign-in may be a different account: its local
         // subscription/playlist/continue copies must not paint from
         // the previous one. A cancelled sign-in keeps local copies.
+        if (status && status.signedIn) clearAccountResidue();
+        return invalidateEverything().then(function () { return status; });
+      });
+    },
+    // Android cookie handover: native WebView signs in and passes
+    // the merged cookie header here (yt_login_cookie validates
+    // SAPISID + stores the session, same as desktop login).
+    loginCookie: function (cookie) {
+      return invoke("yt_login_cookie", { cookie: String(cookie || "") }).then(function (status) {
         if (status && status.signedIn) clearAccountResidue();
         return invalidateEverything().then(function () { return status; });
       });

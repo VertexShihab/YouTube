@@ -257,12 +257,22 @@ class MainActivity : TauriActivity() {
     /** Google sign-in in a separate WebView; on reaching a
      * signed-in YouTube page, hand cookies to JS
      * (__vertexSignInCookie) for Rust validation/storage, then
-     * wipe this WebView's cookies. Cookie never logged. */
+     * wipe this WebView's cookies. Cookie never logged.
+     *
+     * Cookie domains matter: SAPISID/__Secure-1PAPISID (what Rust
+     * `has_auth_cookie` requires) live on .google.com, while
+     * youtube.com only carries LOGIN_INFO etc. Reading only the
+     * youtube.com jar therefore handed over a cookie Rust always
+     * rejected. Merge both jars (youtube wins per name), require
+     * a real SAPISID, and poll: onPageFinished can fire before
+     * the cookies land, and Google may land on mail/myaccount
+     * instead of the continue URL — then navigate to YouTube
+     * ourselves once the Google session exists. */
     @JavascriptInterface
     fun signIn() {
       runOnUiThread {
         val cm = CookieManager.getInstance()
-        cm.removeAllCookies(null); cm.flush()
+        cm.setAcceptCookie(true)
         val signWeb = WebView(this@MainActivity)
         signWeb.settings.javaScriptEnabled = true
         signWeb.settings.domStorageEnabled = true
@@ -271,7 +281,6 @@ class MainActivity : TauriActivity() {
         signWeb.settings.userAgentString =
           "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
           "(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
-        cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(signWeb, true)
         val overlay = FrameLayout(this@MainActivity)
         overlay.setBackgroundColor(Color.WHITE)
@@ -283,6 +292,29 @@ class MainActivity : TauriActivity() {
           ViewGroup.LayoutParams.MATCH_PARENT,
           ViewGroup.LayoutParams.MATCH_PARENT))
         var done = false
+        var sentToYoutube = false
+        fun mergedCookie(): String {
+          val map = LinkedHashMap<String, String>()
+          // google first, youtube overrides per name.
+          for (host in listOf("https://www.google.com",
+                              "https://accounts.google.com",
+                              "https://www.youtube.com",
+                              "https://m.youtube.com")) {
+            val raw = cm.getCookie(host) ?: continue
+            for (part in raw.split(";")) {
+              val kv = part.trim()
+              val eq = kv.indexOf('=')
+              if (eq > 0) map[kv.substring(0, eq)] = kv.substring(eq + 1)
+            }
+          }
+          return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        }
+        fun hasSapisid(cookie: String): Boolean =
+          cookie.split(";").any {
+            val kv = it.trim()
+            (kv.startsWith("SAPISID=") && kv.length > 8) ||
+              (kv.startsWith("__Secure-1PAPISID=") && kv.length > 19)
+          }
         fun finishSignIn(cookie: String?) {
           if (done) return; done = true
           decor.removeView(overlay)
@@ -294,24 +326,46 @@ class MainActivity : TauriActivity() {
             org.json.JSONObject.quote(cookie) + ")"
           mainWebView?.evaluateJavascript(js, null)
         }
-        signWeb.webViewClient = object : WebViewClient() {
-          override fun onPageFinished(view: WebView?, url: String?) {
-            if (url == null) return
-            if (url.contains("youtube.com") &&
-                !url.contains("accounts.google")) {
-              val cookie = cm.getCookie("https://www.youtube.com")
-              if (!cookie.isNullOrEmpty() &&
-                  (cookie.contains("SAPISID") ||
-                   cookie.contains("__Secure-3PAPISID") ||
-                   cookie.contains("LOGIN_INFO"))) {
-                finishSignIn(cookie)
-              }
+        // Close button so a stuck/blocked page can be left.
+        val closeBtn = android.widget.Button(this@MainActivity)
+        closeBtn.text = "\u2715"
+        closeBtn.setOnClickListener { finishSignIn(null) }
+        overlay.addView(closeBtn, FrameLayout.LayoutParams(
+          ViewGroup.LayoutParams.WRAP_CONTENT,
+          ViewGroup.LayoutParams.WRAP_CONTENT,
+          android.view.Gravity.TOP or android.view.Gravity.END))
+        fun check() {
+          if (done) return
+          val cookie = mergedCookie()
+          val url = signWeb.url ?: ""
+          if (hasSapisid(cookie)) {
+            if (url.contains("youtube.com")) {
+              finishSignIn(cookie); return
+            }
+            if (!sentToYoutube && !url.contains("accounts.google")) {
+              // Google session exists but we landed elsewhere
+              // (mail/myaccount): go mint the YouTube cookies.
+              sentToYoutube = true
+              signWeb.loadUrl("https://www.youtube.com/")
+              return
             }
           }
+          mainHandler.postDelayed({ check() }, 1000)
         }
-        signWeb.loadUrl(
-          "https://accounts.google.com/ServiceLogin?service=youtube" +
-          "&continue=https://www.youtube.com/")
+        signWeb.webViewClient = object : WebViewClient() {
+          override fun onPageFinished(view: WebView?, url: String?) { check() }
+        }
+        // Clear any stale session first, then start (async wipe
+        // must finish before the login page loads).
+        cm.removeAllCookies {
+          cm.flush()
+          runOnUiThread {
+            signWeb.loadUrl(
+              "https://accounts.google.com/ServiceLogin?service=youtube" +
+              "&continue=https://www.youtube.com/")
+            mainHandler.postDelayed({ check() }, 1500)
+          }
+        }
       }
     }
   }

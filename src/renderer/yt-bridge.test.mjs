@@ -84,6 +84,7 @@ test("action, login, proxy, download, probe commands", async () => {
   const { youtube, calls } = loadWithTauri();
   await youtube.action({ kind: "like", videoId: "v1" });
   await youtube.loginStart();
+  await youtube.loginCookie("SID=a; SAPISID=k");
   await youtube.loginCancel();
   await youtube.logout();
   await youtube.streamProxy({ kind: "dash_pair", url: "https://x/v", audioUrl: "https://x/a", label: "1080p", height: 1080, mime: "video/mp4", expiresAt: null });
@@ -97,8 +98,9 @@ test("action, login, proxy, download, probe commands", async () => {
   await youtube.status();
   await youtube.suggest("ban");
   assert.deepEqual(calls[0], { cmd: "yt_action", args: { action: { kind: "like", videoId: "v1" } } });
-  assert.deepEqual(calls[8].args, { videoId: "v1", maxHeight: 720, audioOnly: false, subtitleLang: null, audioItag: null, audioTrackId: null });
-  assert.deepEqual(calls[13].args, { query: "ban" });
+  assert.deepEqual(calls[2], { cmd: "yt_login_cookie", args: { cookie: "SID=a; SAPISID=k" } });
+  assert.deepEqual(calls[9].args, { videoId: "v1", maxHeight: 720, audioOnly: false, subtitleLang: null, audioItag: null, audioTrackId: null });
+  assert.deepEqual(calls[14].args, { query: "ban" });
 });
 
 test("download pause/resume and start options reach the yt commands", async () => {
