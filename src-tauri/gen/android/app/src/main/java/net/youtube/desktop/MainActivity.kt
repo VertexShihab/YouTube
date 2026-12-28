@@ -11,8 +11,17 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.drawable.GradientDrawable
+import android.graphics.PorterDuff
+import android.graphics.Typeface
 import android.graphics.drawable.Icon
+import android.graphics.drawable.RippleDrawable
+import android.text.TextUtils
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -26,6 +35,9 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import java.io.FileInputStream
 import android.util.Rational
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewOutlineProvider
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.CookieManager
@@ -33,6 +45,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -41,7 +56,26 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.PlayerView
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import java.io.File
 import java.lang.ref.WeakReference
 
@@ -53,8 +87,10 @@ import java.lang.ref.WeakReference
  * VertexNativeNative): pip / setPipState / applyBranding /
  * setBrightness / setVolume / getVolume / setPlayerFullscreen /
  * requestNotificationPermission / start|update|stopBackgroundPlayback
- * / isColdLaunch. Kotlin -> JS: __vertexPipMode, __vertexPipToggle,
- * __vertexPipClose, __vertexMediaAction, __vertexNativeBack.
+ * / isColdLaunch / setNativeNav(tab, visible, dark).
+ * Kotlin -> JS: __vertexPipMode, __vertexPipToggle,
+ * __vertexPipClose, __vertexMediaAction, __vertexNativeBack,
+ * __vertexNativeNav(tab) on native bottom-nav tap.
  * Feature toggles live in the frontend's "Vertex Settings".
  * PiP shape follows the proven VertexTV MainActivity.
  */
@@ -83,7 +119,100 @@ class MainActivity : TauriActivity() {
   @Volatile private var insetTopDp = 0.0
   @Volatile private var insetBottomDp = 0.0
   @Volatile private var insetTopPx = 0
+  @Volatile private var insetBottomPx = 0
   @Volatile private var statusBarHidden = false
+
+  // Native bottom nav (RVX pivot bar) overlaying the WebView
+  // bottom in the decor view, above the gesture inset. Hidden
+  // until JS first reports state via setNativeNav, so it never
+  // covers boot or watch; JS owns visibility (watch / overlay /
+  // hide-nav settings), native additionally force-hides it in
+  // player fullscreen and PiP. Geometry mirrors the web nav it
+  // replaces (mobile.css v11): 52dp bar, 5 equal cells (72dp at
+  // 360dp wide), 24dp icon, 10sp label, 3dp gap, selected =
+  // fill icon, no pill. You shows the signed-in avatar
+  // (letter disc until the photo loads, person icon signed
+  // out); order/hide/glass/labels come from JS config.
+  private data class NativeNavTab(
+    val id: String, val label: String,
+    val outline: Int, val fill: Int, val glyph: String = "")
+  private val nativeNavTabs = listOf(
+    NativeNavTab("home", "Home",
+      R.drawable.nav_home_outline, R.drawable.nav_home_fill),
+    NativeNavTab("shorts", "Shorts",
+      R.drawable.nav_shorts_outline, R.drawable.nav_shorts_fill),
+    NativeNavTab("subs", "Subscriptions",
+      R.drawable.nav_subs_outline, R.drawable.nav_subs_fill),
+    NativeNavTab("notifications", "Notifications",
+      R.drawable.nav_bell_outline, R.drawable.nav_bell_fill),
+    NativeNavTab("you", "You",
+      R.drawable.nav_you_outline, R.drawable.nav_you_fill),
+    // Custom items have no RVX drawable in the shell; plain
+    // text glyphs (no emoji in UI, standing rule).
+    NativeNavTab("search", "Search", 0, 0, "⌕"),
+    NativeNavTab("create", "Create", 0, 0, "+"),
+    NativeNavTab("watchlater", "Watch later", 0, 0, "◷"))
+  // Nav customization + You avatar, reported by JS as JSON
+  // (nativeNavConfig in app.js mirrors paintNavVisibility).
+  @Volatile private var nativeNavConfigJson = ""
+  @Volatile private var nativeNavItems: List<String> =
+    listOf("home", "shorts", "subs", "notifications", "you")
+  @Volatile private var nativeNavLabels = true
+  @Volatile private var nativeNavNarrow = false
+  @Volatile private var nativeNavStyle = "Default"
+  @Volatile private var nativeNavGlass = false
+  @Volatile private var nativeNavGlassOpacity = 20
+  @Volatile private var nativeNavGlassRound = true
+  @Volatile private var nativeNavGlassEdge = true
+  @Volatile private var nativeNavGlassHeight = 100
+  @Volatile private var nativeNavGlassWidth = 100
+  @Volatile private var nativeNavGlassGap = 48
+  @Volatile private var nativeNavGlassBottom = 14
+  @Volatile private var nativeNavAvatarUrl = ""
+  @Volatile private var nativeNavAvatarLetter = ""
+  private var nativeNavAvatarBitmap: Bitmap? = null
+  private var nativeNavAvatarLoadedFor = ""
+  private val navImagePool = Executors.newSingleThreadExecutor()
+  private var nativeNavBar: LinearLayout? = null
+  private val nativeNavCells = mutableMapOf<String, LinearLayout>()
+  private val nativeNavIcons = mutableMapOf<String, ImageView>()
+  private val nativeNavGlyphs = mutableMapOf<String, TextView>()
+  private val nativeNavLabelViews = mutableMapOf<String, TextView>()
+  @Volatile private var nativeNavTab = "home"
+  @Volatile private var nativeNavVisible = false
+  @Volatile private var nativeNavDark = true
+  @Volatile private var playerFullscreen = false
+
+  // Native mini over Home: collapse in NativePlayerActivity
+  // hands the payload here (miniHandoff); this activity hosts
+  // a Media3 mini above the tab screens so Home/Subscriptions/
+  // You stay usable under it, RVX-style. Tap expands back to
+  // the native watch activity at the mini position.
+  private var nativeMiniBox: FrameLayout? = null
+  private var nativeMiniPlayer: ExoPlayer? = null
+  private var nativeMiniPayload: JSONObject? = null
+  private var nativeMiniPlayBtn: ImageView? = null
+  private var nativeMiniProgress: View? = null
+  private var nativeMiniTitle: TextView? = null
+  private var nativeMiniChannel: TextView? = null
+  private val nativeMiniSkippedOnce = mutableSetOf<String>()
+  private val nativeMiniTick = object : Runnable {
+    override fun run() {
+      val player = nativeMiniPlayer ?: return
+      val box = nativeMiniBox ?: return
+      if (box.visibility != View.VISIBLE) return
+      if (player.duration > 0) {
+        val lp = nativeMiniProgress?.layoutParams
+        if (lp != null) {
+          lp.width = (box.width * player.currentPosition /
+            player.duration).toInt()
+          nativeMiniProgress?.layoutParams = lp
+        }
+      }
+      nativeMiniSponsorSkip(player)
+      mainHandler.postDelayed(this, 500)
+    }
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     coldLaunch = savedInstanceState == null
@@ -98,7 +227,13 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    releaseNativeMini()
     signInBackHandler = null
+    nativeNavBar = null
+    nativeNavCells.clear()
+    nativeNavIcons.clear()
+    nativeNavLabelViews.clear()
+    nativeNavGlyphs.clear()
     try { unregisterReceiver(pipReceiver) } catch (_: Exception) {}
     if (webViewRef?.get() === mainWebView) webViewRef = null
     super.onDestroy()
@@ -112,12 +247,17 @@ class MainActivity : TauriActivity() {
     window.decorView.setBackgroundColor(Color.BLACK)
     super.onWebViewCreate(webView)
     webView.addJavascriptInterface(NativeBridge(), "VertexNativeNative")
+    installNativeNav()
     ViewCompat.setOnApplyWindowInsetsListener(webView) { _, insets ->
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
       val density = resources.displayMetrics.density.toDouble()
       insetTopPx = bars.top
+      insetBottomPx = bars.bottom
       insetTopDp = bars.top / density
       insetBottomDp = bars.bottom / density
+      // Native nav sits above the gesture/nav inset: its
+      // bottom padding is the real inset, bar painted through.
+      updateNativeNav()
       webView.evaluateJavascript(
         "window.__vertexInsets && window.__vertexInsets(" +
           insetTopDp + "," + insetBottomDp + ")", null)
@@ -342,6 +482,8 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setPlayerFullscreen(enabled: Boolean) {
       runOnUiThread {
+        playerFullscreen = enabled
+        updateNativeNav()
         val controller =
           WindowCompat.getInsetsController(window, window.decorView)
         if (enabled) {
@@ -363,6 +505,8 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setPlayerFullscreenMode(enabled: Boolean, mode: String) {
       runOnUiThread {
+        playerFullscreen = enabled
+        updateNativeNav()
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         if (enabled) {
           requestedOrientation = if (mode == "portrait")
@@ -524,18 +668,33 @@ class MainActivity : TauriActivity() {
      * installer for an APK the Rust side downloaded into
      * app-data/updates. Returns "ok" (installer opened),
      * "permission" (unknown-apps screen opened; JS keeps the
-     * downloaded path and offers Install again), "missing"
-     * (file gone / outside app storage) or "error:<msg>".
-     * Only files under filesDir/cacheDir are ever handed out.
+     * downloaded path and offers Install again),
+     * "missing-file" / "not-apk" / "outside-storage" or
+     * "error:<msg>".
+     *
+     * Root cause of the v1.3.23 "missing" report: Tauri's
+     * Android app_data_dir is dataDir/<identifier>, i.e.
+     * /data/user/0/<pkg>/net.youtube.desktop/updates — NOT
+     * under filesDir or cacheDir, so the old filesDir/cacheDir
+     * allowlist rejected every downloaded update, and the
+     * FileProvider roots (files-path/cache-path) cannot serve
+     * that folder either. Fix: accept any APK inside the
+     * app's private storage (dataDir and below), then copy it
+     * into cacheDir/update-install, which cache-path serves,
+     * and hand the installer that copy.
      */
     @JavascriptInterface
     fun installApk(path: String): String {
       return try {
         val file = File(path).canonicalFile
-        val roots = listOf(filesDir, cacheDir).map { it.canonicalFile }
-        if (!file.isFile || !file.name.endsWith(".apk") ||
-            roots.none { file.path.startsWith(it.path + File.separator) }) {
-          return "missing"
+        if (!file.isFile) return "missing-file"
+        if (!file.name.endsWith(".apk")) return "not-apk"
+        val roots = listOfNotNull(
+          dataDir, filesDir, cacheDir,
+          getExternalFilesDir(null), externalCacheDir
+        ).map { it.canonicalFile }
+        if (roots.none { file.path.startsWith(it.path + File.separator) }) {
+          return "outside-storage"
         }
         if (Build.VERSION.SDK_INT >= 26 &&
             !packageManager.canRequestPackageInstalls()) {
@@ -546,8 +705,27 @@ class MainActivity : TauriActivity() {
           startActivity(settings)
           return "permission"
         }
+        val installDir = File(cacheDir, "update-install")
+        if (!installDir.isDirectory && !installDir.mkdirs()) {
+          return "error:cannot create install folder"
+        }
+        val staged = File(installDir, file.name).canonicalFile
+        if (staged.path != file.path) {
+          // Drop stale staged copies so cache does not grow
+          // one APK per release.
+          installDir.listFiles()?.forEach {
+            if (it.isFile && it.name != file.name) it.delete()
+          }
+          file.inputStream().use { input ->
+            staged.outputStream().use { output -> input.copyTo(output) }
+          }
+          if (staged.length() != file.length()) {
+            staged.delete()
+            return "error:staged copy size mismatch"
+          }
+        }
         val uri = FileProvider.getUriForFile(
-          this@MainActivity, "$packageName.fileprovider", file)
+          this@MainActivity, "$packageName.fileprovider", staged)
         val intent = Intent(Intent.ACTION_VIEW)
         intent.setDataAndType(
           uri, "application/vnd.android.package-archive")
@@ -557,6 +735,106 @@ class MainActivity : TauriActivity() {
         "ok"
       } catch (e: Exception) {
         "error:" + (e.message ?: e.javaClass.simpleName)
+      }
+    }
+
+    /** Native Media3 player (RVX shell phase 1). */
+    @JavascriptInterface
+    fun openNativePlayer(json: String): Boolean {
+      runOnUiThread { hideNativeMini(release = true) }
+      return try {
+        val intent = Intent(this@MainActivity, NativePlayerActivity::class.java)
+        intent.putExtra(NativePlayerActivity.EXTRA_PAYLOAD, json)
+        runOnUiThread { startActivity(intent) }
+        true
+      } catch (_: Exception) { false }
+    }
+
+    @JavascriptInterface
+    fun nativePlayerState(): String = NativePlayerActivity.lastState
+
+    /** Native Shorts pager (phase 2). */
+    @JavascriptInterface
+    fun openNativeShorts(json: String): Boolean {
+      runOnUiThread { hideNativeMini(release = true) }
+      return try {
+        val intent = Intent(this@MainActivity, NativeShortsActivity::class.java)
+        intent.putExtra(NativeShortsActivity.EXTRA_PAYLOAD, json)
+        runOnUiThread { startActivity(intent) }
+        true
+      } catch (_: Exception) { false }
+    }
+
+    /** Native Vertex Settings list (phase 3); category pick
+     * returns via NativeSettingsActivity.lastPick polled on
+     * resume and pushed to JS. */
+    @JavascriptInterface
+    fun openNativeSettings(json: String): Boolean {
+      return try {
+        val o = JSONObject(json)
+        val intent = Intent(this@MainActivity, NativeSettingsActivity::class.java)
+        intent.putExtra(NativeSettingsActivity.EXTRA_CATEGORIES,
+          o.optJSONArray("categories")?.toString() ?: "[]")
+        if (o.has("dark")) intent.putExtra(
+          NativeSettingsActivity.EXTRA_DARK, o.optBoolean("dark", true))
+        intent.putExtra(NativeSettingsActivity.EXTRA_TITLE,
+          o.optString("title", "Vertex Settings"))
+        o.optString("accent").takeIf { it.isNotEmpty() }?.let {
+          intent.putExtra(NativeSettingsActivity.EXTRA_ACCENT, it) }
+        runOnUiThread { startActivity(intent) }
+        true
+      } catch (_: Exception) { false }
+    }
+
+    /**
+     * Native bottom nav state. tab is one of home / shorts /
+     * subs / notifications / you (the web nav's data-tab ids);
+     * an unknown tab clears the selection. visible is JS-owned
+     * (false on boot until ready, watch, overlays, hide-nav
+     * settings); dark picks white-on-#0f0f0f vs #0f0f0f-on-
+     * white, matching the CSS --bg/--text tokens. Tap goes
+     * back as window.__vertexNativeNav(tab). The Rust
+     * __vertexNative wrapper does not expose this yet, so JS
+     * calls VertexNativeNative.setNativeNav directly (or the
+     * wrapper gains a setNativeNav delegate in lib.rs).
+     */
+    @JavascriptInterface
+    fun setNativeNav(tab: String, visible: Boolean, dark: Boolean,
+                     configJson: String) {
+      nativeNavTab = tab
+      nativeNavVisible = visible
+      nativeNavDark = dark
+      val changed = configJson != nativeNavConfigJson
+      if (changed) {
+        nativeNavConfigJson = configJson
+        try {
+          val c = JSONObject(configJson)
+          val arr = c.optJSONArray("items") ?: JSONArray()
+          val ids = mutableListOf<String>()
+          for (i in 0 until arr.length()) {
+            val id = arr.optJSONObject(i)?.optString("id") ?: ""
+            if (nativeNavTabs.any { it.id == id } && id !in ids) ids.add(id)
+          }
+          if (ids.isNotEmpty()) nativeNavItems = ids
+          nativeNavLabels = c.optBoolean("labels", true)
+          nativeNavNarrow = c.optBoolean("narrow", false)
+          nativeNavStyle = c.optString("style", "Default")
+          nativeNavGlass = c.optBoolean("glass", false)
+          nativeNavGlassOpacity = c.optInt("glassOpacity", 20)
+          nativeNavGlassRound = c.optBoolean("glassRound", true)
+          nativeNavGlassEdge = c.optBoolean("glassEdge", true)
+          nativeNavGlassHeight = c.optInt("glassHeight", 100)
+          nativeNavGlassWidth = c.optInt("glassWidth", 100)
+          nativeNavGlassGap = c.optInt("glassGap", 48)
+          nativeNavGlassBottom = c.optInt("glassBottom", 14)
+          nativeNavAvatarUrl = c.optString("avatarUrl", "")
+          nativeNavAvatarLetter = c.optString("avatarLetter", "")
+        } catch (_: Exception) {}
+      }
+      runOnUiThread {
+        if (changed) rebuildNativeNavCells()
+        updateNativeNav()
+        loadNativeNavAvatar()
       }
     }
 
@@ -883,6 +1161,621 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private fun dp(value: Int): Int =
+    (value * resources.displayMetrics.density + 0.5f).toInt()
+
+  /**
+   * Build the native bottom nav once, as the decor view's
+   * bottom overlay (same layer the sign-in overlay uses; that
+   * overlay is added later, so it covers the nav while up).
+   * Icons are the exact RVX PNGs from the renderer assets
+   * (drawable-nodpi copies, black-on-transparent), tinted
+   * SRC_IN like the CSS mask + currentColor they replace.
+   */
+  private fun installNativeNav() {
+    if (nativeNavBar != null) {
+      updateNativeNav()
+      return
+    }
+    val bar = LinearLayout(this)
+    bar.orientation = LinearLayout.HORIZONTAL
+    bar.gravity = Gravity.CENTER
+    bar.visibility = View.GONE
+    nativeNavBar = bar
+    rebuildNativeNavCells()
+    val decor = window.decorView as ViewGroup
+    decor.addView(bar, FrameLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT,
+      ViewGroup.LayoutParams.WRAP_CONTENT,
+      Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+    updateNativeNav()
+  }
+
+  /** (Re)build nav cells from the JS-reported customization:
+   * saved order, hidden items removed, Search/Create/Watch
+   * later glyph items, You avatar slot. */
+  private fun rebuildNativeNavCells() {
+    val bar = nativeNavBar ?: return
+    bar.removeAllViews()
+    nativeNavCells.clear()
+    nativeNavIcons.clear()
+    nativeNavGlyphs.clear()
+    nativeNavLabelViews.clear()
+    for (id in nativeNavItems) {
+      val tab = nativeNavTabs.firstOrNull { it.id == id } ?: continue
+      val cell = LinearLayout(this)
+      cell.orientation = LinearLayout.VERTICAL
+      cell.gravity = Gravity.CENTER
+      cell.isClickable = true
+      cell.isFocusable = true
+      cell.contentDescription = tab.label
+      cell.background = RippleDrawable(
+        ColorStateList.valueOf(0x26808080), null, null)
+      val icon = ImageView(this)
+      icon.scaleType = ImageView.ScaleType.CENTER_CROP
+      icon.importantForAccessibility =
+        View.IMPORTANT_FOR_ACCESSIBILITY_NO
+      // You avatar is a circle; other icons are square masks.
+      if (tab.id == "you") {
+        icon.clipToOutline = true
+        icon.outlineProvider = object : ViewOutlineProvider() {
+          override fun getOutline(view: View, outline: Outline) {
+            outline.setOval(0, 0, view.width, view.height)
+          }
+        }
+      }
+      val glyph = TextView(this)
+      glyph.text = tab.glyph
+      glyph.textSize = 24f
+      glyph.gravity = Gravity.CENTER
+      glyph.includeFontPadding = false
+      glyph.importantForAccessibility =
+        View.IMPORTANT_FOR_ACCESSIBILITY_NO
+      glyph.visibility = if (tab.glyph.isEmpty()) View.GONE else View.VISIBLE
+      icon.visibility = if (tab.glyph.isEmpty()) View.VISIBLE else View.GONE
+      val label = TextView(this)
+      label.text = tab.label
+      label.textSize = 10f
+      label.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+      label.gravity = Gravity.CENTER
+      label.maxLines = 1
+      label.ellipsize = TextUtils.TruncateAt.END
+      label.includeFontPadding = false
+      label.importantForAccessibility =
+        View.IMPORTANT_FOR_ACCESSIBILITY_NO
+      cell.addView(icon, LinearLayout.LayoutParams(dp(24), dp(24)))
+      cell.addView(glyph, LinearLayout.LayoutParams(dp(24), dp(24)))
+      val labelParams = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT)
+      labelParams.topMargin = dp(3)
+      cell.addView(label, labelParams)
+      cell.setOnClickListener {
+        if (tab.id in listOf("home", "shorts", "subs",
+            "notifications", "you")) {
+          nativeNavTab = tab.id
+          updateNativeNav()
+        }
+        mainWebView?.evaluateJavascript(
+          "window.__vertexNativeNav && " +
+            "window.__vertexNativeNav('" + tab.id + "')", null)
+      }
+      nativeNavCells[tab.id] = cell
+      nativeNavIcons[tab.id] = icon
+      nativeNavGlyphs[tab.id] = glyph
+      nativeNavLabelViews[tab.id] = label
+      val cellHeight = if (nativeNavGlass)
+        dp(nativeNavGlassHeight.coerceIn(44, 160)) else dp(52)
+      val lp = if (nativeNavNarrow && !nativeNavGlass)
+        LinearLayout.LayoutParams(dp(56), cellHeight)
+      else LinearLayout.LayoutParams(0, cellHeight, 1f)
+      if (nativeNavGlass) {
+        val m = dp(min(nativeNavGlassGap, 16) / 2)
+        lp.leftMargin = m; lp.rightMargin = m
+      }
+      bar.addView(cell, lp)
+    }
+  }
+
+  private fun loadNativeNavAvatar() {
+    val url = nativeNavAvatarUrl
+    if (url.isEmpty() || url == nativeNavAvatarLoadedFor) return
+    nativeNavAvatarLoadedFor = url
+    navImagePool.execute {
+      try {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        conn.setRequestProperty("User-Agent",
+          "com.google.android.youtube/21.45.90 (Linux; U; Android 14) gzip")
+        val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
+        if (bmp != null && url == nativeNavAvatarUrl) {
+          nativeNavAvatarBitmap = bmp
+          runOnUiThread { updateNativeNav() }
+        }
+      } catch (_: Exception) {
+        // Letter disc / person icon stays; never a blank slot.
+        if (url == nativeNavAvatarLoadedFor) nativeNavAvatarLoadedFor = ""
+      }
+    }
+  }
+
+  /** UI thread only (bridge hops via runOnUiThread). */
+  private fun updateNativeNav() {
+    val bar = nativeNavBar ?: return
+    val show = nativeNavVisible && !playerFullscreen &&
+      !isInPictureInPictureMode
+    bar.visibility = if (show) View.VISIBLE else View.GONE
+    val fg = if (nativeNavDark) Color.WHITE
+      else Color.rgb(15, 15, 15)
+    val baseBg = if (nativeNavDark) Color.rgb(15, 15, 15) else Color.WHITE
+    // Glass capsule / style translucency, mirroring the web
+    // nav CSS variables paintNavVisibility sets.
+    val alpha = when {
+      nativeNavGlass ->
+        (nativeNavGlassOpacity.coerceIn(0, 100) * 255 / 100)
+      nativeNavStyle == "Transparent" -> 0
+      nativeNavStyle == "Translucent" -> 184
+      else -> 255
+    }
+    val bgColor = Color.argb(alpha, Color.red(baseBg),
+      Color.green(baseBg), Color.blue(baseBg))
+    if (nativeNavGlass) {
+      val h = dp(nativeNavGlassHeight.coerceIn(44, 160))
+      bar.background = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = if (nativeNavGlassRound) h / 2f else dp(16).toFloat()
+        setColor(bgColor)
+        if (nativeNavGlassEdge) setStroke(dp(1),
+          Color.argb(64, Color.red(fg), Color.green(fg), Color.blue(fg)))
+      }
+      val lp = bar.layoutParams as? FrameLayout.LayoutParams
+      if (lp != null) {
+        val screenW = resources.displayMetrics.widthPixels
+        lp.width = (screenW * nativeNavGlassWidth.coerceIn(50, 100) / 100)
+        lp.bottomMargin = insetBottomPx + dp(nativeNavGlassBottom)
+        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        bar.layoutParams = lp
+      }
+      bar.setPadding(dp(8), 0, dp(8), 0)
+    } else {
+      bar.background = null
+      bar.setBackgroundColor(bgColor)
+      val lp = bar.layoutParams as? FrameLayout.LayoutParams
+      if (lp != null) {
+        lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+        lp.bottomMargin = 0
+        bar.layoutParams = lp
+      }
+      // Bar height = 52dp cells + gesture inset padding.
+      bar.setPadding(0, 0, 0, insetBottomPx)
+    }
+    for (id in nativeNavItems) {
+      val tab = nativeNavTabs.firstOrNull { it.id == id } ?: continue
+      val selected = tab.id == nativeNavTab
+      nativeNavCells[tab.id]?.isSelected = selected
+      nativeNavGlyphs[tab.id]?.let { glyph ->
+        glyph.setTextColor(fg)
+        if (tab.id == "you") {
+          // Signed in but photo not loaded/failed: letter disc
+          // (web nav twin), never a blank or broken slot.
+          val letterMode = nativeNavAvatarBitmap == null &&
+            nativeNavAvatarLetter.isNotEmpty()
+          glyph.text = if (letterMode) nativeNavAvatarLetter else tab.glyph
+          glyph.textSize = if (letterMode) 13f else 24f
+          glyph.visibility = if (letterMode) View.VISIBLE else View.GONE
+          nativeNavIcons[tab.id]?.visibility =
+            if (letterMode) View.GONE else View.VISIBLE
+          if (letterMode) glyph.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (nativeNavDark) Color.rgb(40, 40, 40)
+              else Color.rgb(242, 242, 242))
+            if (selected) setStroke(dp(2), fg)
+          } else glyph.background = null
+        }
+      }
+      nativeNavLabelViews[tab.id]?.let { label ->
+        label.setTextColor(fg)
+        label.visibility = if (nativeNavLabels) View.VISIBLE else View.GONE
+      }
+      nativeNavIcons[tab.id]?.let { icon ->
+        if (tab.id == "you" && nativeNavAvatarBitmap != null &&
+            nativeNavAvatarUrl.isNotEmpty()) {
+          // Signed-in avatar replaces the person icon (RVX);
+          // selected gets a ring, no tint on the photo.
+          icon.setImageBitmap(nativeNavAvatarBitmap)
+          icon.clearColorFilter()
+          icon.background = if (selected) GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.TRANSPARENT)
+            setStroke(dp(2), fg)
+          } else null
+          icon.setPadding(if (selected) dp(2) else 0,
+            if (selected) dp(2) else 0,
+            if (selected) dp(2) else 0,
+            if (selected) dp(2) else 0)
+        } else if (tab.outline != 0) {
+          icon.setImageResource(if (selected) tab.fill else tab.outline)
+          icon.setColorFilter(fg,
+            android.graphics.PorterDuff.Mode.SRC_IN)
+          icon.background = null
+          icon.setPadding(0, 0, 0, 0)
+        }
+      }
+    }
+    // Keep the mini above the nav bar height it sits over.
+    layoutNativeMini()
+  }
+
+
+  /* ---------------- native mini over Home ---------------- */
+
+  private fun nativeMiniWidthPx(payload: JSONObject): Int {
+    val dip = payload.optJSONObject("mini")?.optInt("widthDip", 192) ?: 192
+    val screenDip = resources.displayMetrics.widthPixels /
+      resources.displayMetrics.density
+    return dp(dip.coerceIn(170, max(170, (screenDip - 24).toInt())))
+  }
+
+  private fun installNativeMini() {
+    if (nativeMiniBox != null) return
+    // RVX modern miniplayer: video only, no title/channel bar.
+    // Play + close overlay the video (bottom-right, like the
+    // web floating mini); progress sits on the bottom edge.
+    // Title/channel render only when the Hide title and
+    // channel setting is off (payload mini.hideTitle).
+    val box = FrameLayout(this).apply {
+      elevation = dp(8).toFloat()
+      visibility = View.GONE
+      setBackgroundColor(Color.BLACK)
+      setOnTouchListener { _, ev -> nativeMiniTouch(ev) }
+    }
+    val playerView = PlayerView(this).apply {
+      useController = false
+      isClickable = false
+      isFocusable = false
+      setBackgroundColor(Color.BLACK)
+      tag = "native-mini-player-view"
+      layoutParams = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+    box.addView(playerView)
+    val titles = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      tag = "native-mini-titles"
+      visibility = View.GONE
+      setPadding(dp(8), dp(14), dp(76), dp(6))
+      layoutParams = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+    }
+    nativeMiniTitle = TextView(this).apply {
+      textSize = 12f
+      typeface = Typeface.DEFAULT_BOLD
+      maxLines = 1
+      ellipsize = TextUtils.TruncateAt.END
+      setTextColor(Color.WHITE)
+      setShadowLayer(6f, 0f, 1f, Color.BLACK)
+    }
+    nativeMiniChannel = TextView(this).apply {
+      textSize = 11f
+      maxLines = 1
+      ellipsize = TextUtils.TruncateAt.END
+      setTextColor(Color.rgb(220, 220, 220))
+      setShadowLayer(6f, 0f, 1f, Color.BLACK)
+    }
+    titles.addView(nativeMiniTitle)
+    titles.addView(nativeMiniChannel)
+    box.addView(titles)
+    // RVX modern_miniplayer_controls_overlay: expand top-start,
+    // close top-end, play centre (48dp, 4dp padding).
+    box.addView(ImageView(this).apply {
+      setImageResource(R.drawable.player_mini_expand)
+      setColorFilter(Color.WHITE)
+      scaleType = ImageView.ScaleType.FIT_CENTER
+      setPadding(dp(8), dp(8), dp(8), dp(8))
+      isClickable = false
+      layoutParams = FrameLayout.LayoutParams(dp(36), dp(36),
+        Gravity.TOP or Gravity.START)
+    })
+    nativeMiniPlayBtn = ImageView(this).apply {
+      setImageResource(R.drawable.player_pause)
+      scaleType = ImageView.ScaleType.FIT_CENTER
+      setPadding(dp(4), dp(4), dp(4), dp(4))
+      layoutParams = FrameLayout.LayoutParams(dp(48), dp(48),
+        Gravity.CENTER)
+      setOnClickListener {
+        val player = nativeMiniPlayer ?: return@setOnClickListener
+        if (player.playbackState == Player.STATE_ENDED) {
+          player.seekTo(0); player.play()
+        } else if (player.isPlaying) player.pause() else player.play()
+        setImageResource(if (player.playWhenReady)
+          R.drawable.player_pause else R.drawable.player_mini_play)
+      }
+    }
+    box.addView(nativeMiniPlayBtn)
+    box.addView(ImageView(this).apply {
+      setImageResource(R.drawable.player_mini_close)
+      scaleType = ImageView.ScaleType.FIT_CENTER
+      setPadding(dp(8), dp(8), dp(8), dp(8))
+      tag = "native-mini-close"
+      layoutParams = FrameLayout.LayoutParams(dp(36), dp(36),
+        Gravity.TOP or Gravity.END)
+      setOnClickListener { closeNativeMini() }
+    })
+    val track = FrameLayout(this).apply {
+      layoutParams = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, dp(2), Gravity.BOTTOM)
+    }
+    nativeMiniProgress = View(this).apply {
+      setBackgroundColor(0xFFCC0000.toInt())
+      layoutParams = FrameLayout.LayoutParams(0,
+        ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+    track.addView(nativeMiniProgress)
+    box.addView(track)
+    nativeMiniBox = box
+    val decor = window.decorView as ViewGroup
+    decor.addView(box, FrameLayout.LayoutParams(
+      dp(192), dp(108), Gravity.BOTTOM or Gravity.END))
+  }
+
+  private fun layoutNativeMini() {
+    val box = nativeMiniBox ?: return
+    val payload = nativeMiniPayload ?: return
+    val width = nativeMiniWidthPx(payload)
+    val lp = box.layoutParams as? FrameLayout.LayoutParams ?: return
+    lp.width = width
+    lp.height = width * 9 / 16
+    lp.rightMargin = dp(12)
+    // Sit above the native nav (52dp + inset, or glass height
+    // + bottom spacing) so it never covers the tab bar.
+    val navH = if (!nativeNavVisible) 0
+      else if (nativeNavGlass)
+        dp(nativeNavGlassHeight.coerceIn(44, 160)) +
+          dp(nativeNavGlassBottom) + insetBottomPx
+      else dp(52) + insetBottomPx
+    lp.bottomMargin = navH + dp(12)
+    lp.gravity = Gravity.BOTTOM or Gravity.END
+    box.layoutParams = lp
+    // Name off by default (RVX modern mini / Shihab order).
+    val hideTitle = payload.optJSONObject("mini")
+      ?.optBoolean("hideTitle", true) ?: true
+    box.findViewWithTag<View>("native-mini-titles")?.visibility =
+      if (hideTitle) View.GONE else View.VISIBLE
+  }
+
+  private fun nativeMiniSource(stream: JSONObject): MediaSource {
+    val factory = DefaultHttpDataSource.Factory()
+      .setUserAgent(
+        "com.google.android.youtube/21.45.90 (Linux; U; Android 14) gzip")
+      .setAllowCrossProtocolRedirects(true)
+    val kind = stream.optString("kind")
+    val url = stream.optString("url")
+    val video: MediaSource = if (kind == "hls") {
+      HlsMediaSource.Factory(factory)
+        .createMediaSource(MediaItem.fromUri(url))
+    } else {
+      ProgressiveMediaSource.Factory(factory)
+        .createMediaSource(MediaItem.fromUri(url))
+    }
+    val audioUrl = stream.optString("audioUrl")
+    // dash_pair merged on one timeline: the no-audio fix,
+    // same as the native watch player.
+    return if (kind != "hls" && audioUrl.isNotEmpty() &&
+        audioUrl != url) {
+      MergingMediaSource(video,
+        ProgressiveMediaSource.Factory(factory)
+          .createMediaSource(MediaItem.fromUri(audioUrl)))
+    } else video
+  }
+
+  /** Consume a collapse handoff and show the mini over the
+   * current tab screen. UI thread only. */
+  private fun showNativeMini(handoffJson: String) {
+    val payload = try { JSONObject(handoffJson) }
+      catch (_: Exception) { return }
+    val streams = payload.optJSONArray("streams") ?: JSONArray()
+    if (streams.length() == 0) return
+    installNativeMini()
+    nativeMiniPayload = payload
+    nativeMiniSkippedOnce.clear()
+    nativeMiniTitle?.text = payload.optString("title")
+    nativeMiniChannel?.text = payload.optString("channel")
+    val startHeight = payload.optInt("startHeight", 0)
+    // Same rank as the native player: a silent dash_pair twin
+    // (no audioUrl) is last resort, never first pick.
+    fun rank(st: JSONObject): Int = when (st.optString("kind")) {
+      "dash_pair" ->
+        if (st.optString("audioUrl").isNotEmpty()) 1 else 3
+      "hls" -> 2
+      else -> 0
+    }
+    var stream = streams.optJSONObject(0)
+    var bestKey: Triple<Int, Int, Int>? = null
+    for (i in 0 until streams.length()) {
+      val st = streams.optJSONObject(i) ?: continue
+      val h = st.optInt("height", 0)
+      val diff = if (startHeight > 0) abs(h - startHeight) else -h
+      val r = rank(st)
+      val key = Triple(if (r == 3) 1 else 0, diff, r)
+      val cur = bestKey
+      if (cur == null || key.first < cur.first ||
+        (key.first == cur.first && (key.second < cur.second ||
+          (key.second == cur.second && key.third < cur.third)))) {
+        bestKey = key; stream = st
+      }
+    }
+    if (stream == null) return
+    val player = nativeMiniPlayer ?: ExoPlayer.Builder(this)
+      .setAudioAttributes(
+        AudioAttributes.Builder()
+          .setUsage(C.USAGE_MEDIA)
+          .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+          .build(), true)
+      .setWakeMode(C.WAKE_MODE_NETWORK)
+      .setLoadControl(DefaultLoadControl.Builder()
+        .setBufferDurationsMs(20_000, 60_000, 1_000, 2_000)
+        .build())
+      .build().also { p ->
+        nativeMiniPlayer = p
+        p.addListener(object : Player.Listener {
+          override fun onIsPlayingChanged(isPlaying: Boolean) {
+            nativeMiniPlayBtn?.setImageResource(if (isPlaying) R.drawable.player_pause else R.drawable.player_mini_play)
+          }
+          override fun onPlaybackStateChanged(state: Int) {
+            if (state == Player.STATE_ENDED) {
+              nativeMiniPlayBtn?.setImageResource(R.drawable.player_mini_play)
+            }
+          }
+        })
+      }
+    val pv = nativeMiniBox?.getChildAt(0) as? PlayerView
+    pv?.player = player
+    player.setMediaSource(nativeMiniSource(stream),
+      (payload.optDouble("startAt", 0.0) * 1000).toLong())
+    player.prepare()
+    player.setPlaybackSpeed(
+      payload.optDouble("speed", 1.0).toFloat().coerceIn(0.1f, 8f))
+    player.playWhenReady = payload.optBoolean("miniPlaying", true)
+    nativeMiniPlayBtn?.setImageResource(
+      if (player.playWhenReady) R.drawable.player_pause
+      else R.drawable.player_mini_play)
+    nativeMiniBox?.translationX = 0f
+    nativeMiniBox?.translationY = 0f
+    nativeMiniBox?.visibility = View.VISIBLE
+    layoutNativeMini()
+    mainHandler.removeCallbacks(nativeMiniTick)
+    mainHandler.post(nativeMiniTick)
+  }
+
+  private fun hideNativeMini(release: Boolean) {
+    mainHandler.removeCallbacks(nativeMiniTick)
+    nativeMiniBox?.visibility = View.GONE
+    if (release) releaseNativeMini()
+    else nativeMiniPlayer?.pause()
+  }
+
+  private fun releaseNativeMini() {
+    mainHandler.removeCallbacks(nativeMiniTick)
+    try { nativeMiniPlayer?.release() } catch (_: Exception) {}
+    nativeMiniPlayer = null
+    nativeMiniPayload = null
+    nativeMiniBox?.visibility = View.GONE
+  }
+
+  private fun closeNativeMini() {
+    val videoId = nativeMiniPayload?.optString("videoId") ?: ""
+    releaseNativeMini()
+    val state = JSONObject()
+      .put("videoId", videoId)
+      .put("mini", true)
+      .put("closed", true)
+      .put("miniOverHome", false)
+      .put("position", 0)
+      .put("playing", false)
+      .put("at", System.currentTimeMillis())
+      .toString()
+    mainWebView?.evaluateJavascript(
+      "window.__vertexNativePlayerState && " +
+        "window.__vertexNativePlayerState(" +
+        JSONObject.quote(state) + ")", null)
+  }
+
+  private fun expandNativeMini() {
+    val payload = nativeMiniPayload ?: return
+    val player = nativeMiniPlayer
+    val pos = if (player != null) player.currentPosition / 1000.0
+      else payload.optDouble("startAt", 0.0)
+    val playing = player?.playWhenReady ?: true
+    val reopen = JSONObject(payload.toString())
+      .put("startAt", pos)
+      .put("miniPlaying", playing)
+    releaseNativeMini()
+    mainWebView?.evaluateJavascript(
+      "window.__vertexNativeMiniExpand && " +
+        "window.__vertexNativeMiniExpand()", null)
+    try {
+      val intent = Intent(this, NativePlayerActivity::class.java)
+      intent.putExtra(NativePlayerActivity.EXTRA_PAYLOAD,
+        reopen.toString())
+      startActivity(intent)
+    } catch (_: Exception) {}
+  }
+
+  private fun nativeMiniSponsorSkip(player: ExoPlayer) {
+    if (!player.isPlaying) return
+    val segs = nativeMiniPayload?.optJSONArray("segments") ?: return
+    val pos = player.currentPosition / 1000.0
+    for (i in 0 until segs.length()) {
+      val seg = segs.optJSONObject(i) ?: continue
+      val action = seg.optString("action")
+      if (action != "Skip automatically" &&
+        action != "Skip automatically once") continue
+      val start = seg.optDouble("start", -1.0)
+      val end = seg.optDouble("end", -1.0)
+      if (start < 0 || end <= start) continue
+      val key = seg.optString("category") + ":" + start
+      if (pos >= start && pos < end - 0.3) {
+        if (action == "Skip automatically once" &&
+          key in nativeMiniSkippedOnce) continue
+        nativeMiniSkippedOnce.add(key)
+        player.seekTo((end * 1000).toLong())
+        return
+      }
+    }
+  }
+
+  private var nativeMiniDownX = 0f
+  private var nativeMiniDownY = 0f
+  private var nativeMiniStartTx = 0f
+  private var nativeMiniStartTy = 0f
+  private var nativeMiniMoved = false
+
+  private fun nativeMiniTouch(ev: MotionEvent): Boolean {
+    val box = nativeMiniBox ?: return false
+    when (ev.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        nativeMiniDownX = ev.rawX; nativeMiniDownY = ev.rawY
+        nativeMiniStartTx = box.translationX
+        nativeMiniStartTy = box.translationY
+        nativeMiniMoved = false
+      }
+      MotionEvent.ACTION_MOVE -> {
+        val dx = ev.rawX - nativeMiniDownX
+        val dy = ev.rawY - nativeMiniDownY
+        if (abs(dx) > dp(6) || abs(dy) > dp(6)) nativeMiniMoved = true
+        if (nativeMiniMoved) {
+          box.translationX = nativeMiniStartTx + dx
+          box.translationY = max(nativeMiniStartTy + dy,
+            -dp(240).toFloat())
+        }
+      }
+      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+        if (!nativeMiniMoved) {
+          if (ev.actionMasked == MotionEvent.ACTION_UP) expandNativeMini()
+        } else if (box.translationY > dp(120) ||
+          abs(box.translationX) > box.width * 0.6f) {
+          closeNativeMini()
+        } else {
+          val maxLeft = -(resources.displayMetrics.widthPixels -
+            box.width - dp(24)).toFloat()
+          val maxUp = -(resources.displayMetrics.heightPixels -
+            box.height - dp(48)).toFloat()
+          box.animate()
+            .translationX(box.translationX
+              .coerceIn(min(0f, maxLeft), 0f))
+            .translationY(box.translationY
+              .coerceIn(min(0f, maxUp), 0f))
+            .setDuration(180).start()
+        }
+        nativeMiniMoved = false
+      }
+    }
+    return true
+  }
+
   private fun pipSupported(): Boolean =
     Build.VERSION.SDK_INT >= 26 &&
       packageManager.hasSystemFeature(
@@ -940,6 +1833,7 @@ class MainActivity : TauriActivity() {
     newConfig: android.content.res.Configuration
   ) {
     super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+    updateNativeNav()
     mainWebView?.evaluateJavascript(
       "window.__vertexPipMode && window.__vertexPipMode($isInPictureInPictureMode)",
       null)
@@ -972,6 +1866,28 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     activityResumed = true
+    // Collapse handoff: host the mini over the tab screens.
+    val handoff = NativePlayerActivity.miniHandoff
+    if (handoff != null) {
+      NativePlayerActivity.miniHandoff = null
+      showNativeMini(handoff)
+    }
+    // Native player may have returned position/next pick.
+    val npState = NativePlayerActivity.lastState
+    if (npState != "{}") {
+      mainWebView?.evaluateJavascript(
+        "window.__vertexNativePlayerState && " +
+          "window.__vertexNativePlayerState(" +
+          org.json.JSONObject.quote(npState) + ")", null)
+    }
+    val nsPick = NativeSettingsActivity.lastResult
+    if (nsPick != "{}") {
+      NativeSettingsActivity.lastResult = "{}"
+      mainWebView?.evaluateJavascript(
+        "window.__vertexNativeSettingsPick && " +
+          "window.__vertexNativeSettingsPick(" +
+          org.json.JSONObject.quote(nsPick) + ")", null)
+    }
     if (webViewPausedForPipDismiss) {
       webViewPausedForPipDismiss = false
       mainWebView?.resumeTimers()

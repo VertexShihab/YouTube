@@ -1216,3 +1216,91 @@ body.nav-glass-round #nav{border-radius:28px}
 body.nav-glass-edge #nav{border:1px solid rgba(255,255,255,.22)}
 html[data-theme="light"] body.nav-glass #nav{background:rgba(245,245,245,var(--nav-glass-opacity,.6))}
 .set-new-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--settings-accent,#9be40b);margin-left:6px;vertical-align:2px}
+
+/* ===== v20 locked app shell (video6: whole page incl. bottom nav
+   dragged up/down, header under status row) =====
+   Root cause: the document itself was the scroller, so Android
+   WebView overscroll rubber-banded everything, fixed nav included,
+   and sticky bars rode the drag. Now html/body/#app are fixed
+   height and never scroll; only .screen.on / .overlay / sheet /
+   dialog / shorts-feed scroll, each with overscroll contained.
+   Topbar/chips stay sticky inside the screen scroller (pinned
+   below the status inset, opaque), nav/player stay fixed.
+   NOTE for app.js owner: window.scrollY/scrollTo no longer move
+   anything (nav-autohide listener, back-to-top, tab/watch
+   scrollTo(0,0)) — those need the active .screen's scrollTop. */
+html,body{height:100%;height:100dvh;overflow:hidden;overscroll-behavior:none}
+body{position:relative}
+#app{position:fixed;inset:0;height:100dvh;overflow:hidden;overscroll-behavior:none;
+  min-height:0;margin:0 auto}
+.cx-screen{min-height:0}
+.screen{height:100%;overflow:hidden}
+.screen.on{display:block;overflow-y:auto;overflow-x:hidden;
+  overscroll-behavior:none;-webkit-overflow-scrolling:touch;
+  touch-action:pan-y;scrollbar-width:none}
+@keyframes screenIn{from{opacity:.4}to{opacity:1}}
+/* screen scroller already starts below the status inset
+   (#app padding-top), so bars pin at its top edge, never under
+   the status icons; content scrolls beneath opaque bars. */
+.topbar{top:0;touch-action:none;-webkit-touch-callout:none}
+.chips,.cx-chips{top:54px}
+.cx-subs-chips{top:auto}
+#nav{touch-action:none;-webkit-touch-callout:none}
+body.nav-autohide #nav{transform:translate(-50%,calc(100% + var(--safe-bottom)))}
+body.nav-autohide.nav-show #nav{transform:translateX(-50%)}
+#player{touch-action:none;-webkit-touch-callout:none}
+/* inner scrollers: pan-y only, no pull-drag chain or glow */
+.overlay,.sheet,.dialog,.scroll{overscroll-behavior:none;
+  -webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none}
+.comments-list{overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+  touch-action:pan-y;scrollbar-width:none}
+/* shorts: feed is the only scroller, screen itself locked */
+#screen-shorts.on{overflow:hidden;
+  padding-bottom:calc(var(--nav-h) + var(--safe-bottom))!important}
+.shorts-feed{height:100%;overscroll-behavior:none;
+  -webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none}
+/* horizontal rows: sideways pan for the row, vertical pan still
+   chains to the screen scroller; no horizontal overscroll glow */
+.chips,.actions,.shorts-row,.h-row,.sub-channels,.cx-continue-row,
+.comment-carousel{overscroll-behavior-x:none;touch-action:pan-x pan-y;
+  -webkit-overflow-scrolling:touch;scrollbar-width:none}
+input[type=range]{touch-action:pan-x}
+img,video{max-width:100%}
+/* watch spacer already starts below the inset and matches the
+   fixed player's 16:9 box; the extra inset margin double-counted
+   the status row as a gap under the player */
+.watch-body{margin-top:0}
+
+/* ===== v21 native bottom nav (MainActivity overlay) =====
+   JS adds body.native-nav once the native bridge is present
+   (Android only; browser preview keeps the web nav) and owns
+   bar visibility through setNativeNav(tab, visible, dark).
+   The native bar overlays the WebView bottom in exactly the
+   strip the web nav occupied (52px + safe-bottom), so the
+   existing compensation must STAY, not be removed: .screen /
+   .screen.has-mini padding-bottom, #screen-shorts padding,
+   #player.mini bottom and #toast bottom already reserve that
+   strip and now clear the native bar instead of the web one.
+   Removing them would slide content and the miniplayer under
+   the native bar. --nav-h is untouched, so hide-nav /
+   shorts-hide-nav (--nav-h:0) still collapse the strip when
+   JS also reports the native bar hidden. */
+body.native-nav #nav{display:none!important}
+/* Surfaces anchored to the WebView bottom edge sat above the
+   web nav by z-index, but the native bar is outside the
+   WebView and paints over all of them: give their scrollable
+   content the same nav strip of clearance. Extra padding is
+   harmless while JS has the bar hidden (watch/overlay). */
+body.native-nav .sheet{padding-bottom:calc(16px + var(--nav-h) + var(--safe-bottom))}
+body.native-nav .overlay{padding-bottom:calc(var(--nav-h) + var(--safe-bottom) + 28px)}
+body.native-nav .dialog-wrap{padding-bottom:calc(24px + var(--nav-h) + var(--safe-bottom))}
+/* Glass miniplayer normally rests in the nav strip itself;
+   under the opaque native bar it would be covered, so it
+   stacks above the strip like the plain miniplayer. */
+body.native-nav #player.mini.mini-glass{bottom:calc(var(--nav-h) + var(--safe-bottom) + var(--mini-glass-bottom,0px))}
+
+/* Native mini over Home (MainActivity hosts it): hide the
+   WebView mini surface so the two never double. */
+body.native-mini #player.mini{display:none!important}
+
+body.nav-glass #player.mini{bottom:calc(var(--nav-glass-height,64px) + var(--nav-glass-bottom,0px) + var(--safe-bottom,0px) + 8px)}

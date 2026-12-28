@@ -546,7 +546,7 @@
       {"key": "revanced_miniplayer_rounded_corners", "label": "Enable rounded corners", "type": "toggle", "def": true, "desc": "Corners are rounded", "summaryOff": "Corners are square", "restart": true},
       {"key": "revanced_miniplayer_glass", "label": "Glass miniplayer", "type": "toggle", "def": true, "desc": "Shows the miniplayer as translucent glass with rounded corners, like the glass navigation bar. Requires the glass navigation bar", "restart": true},
       {"key": "revanced_miniplayer_glass_bottom_spacing", "label": "Glass miniplayer bottom spacing", "type": "range", "def": 2, "min": 0, "max": 96, "unit": "dp", "step": 1, "desc": "Sets the gap below the glass miniplayer", "restart": true},
-      {"key": "revanced_miniplayer_hide_title", "label": "Hide title and channel", "type": "toggle", "def": false, "desc": "", "restart": true},
+      {"key": "revanced_miniplayer_hide_title", "label": "Hide title and channel", "type": "toggle", "def": true, "desc": "", "restart": true},
       {"key": "revanced_miniplayer_width_dip", "label": "Initial size", "type": "range", "def": 192, "min": 170, "max": 1000, "unit": "dp", "step": 1, "desc": "Initial on screen size, in pixels", "restart": true},
     ]},
     {"id": "player-player-buttons", "title": "Player buttons", "icon": "play", "parent": "player", "hideInList": true, "items": [

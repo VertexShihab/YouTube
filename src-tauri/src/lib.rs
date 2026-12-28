@@ -230,7 +230,13 @@ async fn download_update(
     })
     .await
     .map_err(|e| e.to_string())?;
-    Ok(dest_str)
+    // Never hand JS a path that is not on disk: the Kotlin
+    // installer would only answer "missing-file" after the
+    // user already watched the download complete.
+    match std::fs::metadata(&dest) {
+        Ok(m) if m.is_file() && m.len() > 0 => Ok(dest_str),
+        _ => Err("the downloaded update file is missing".to_string()),
+    }
 }
 
 type AppHandleAlias = tauri::AppHandle;
@@ -329,7 +335,39 @@ const ANDROID_FLAG_SCRIPT: &str = r#"
           var b = n(); if (!b || !b.getInsetsTop) return null;
           return { top: b.getInsetsTop(), bottom: b.getInsetsBottom() };
         },
-        installApk: function (path) { var b = n(); return (b && b.installApk) ? String(b.installApk(String(path||''))) : 'missing'; },
+        openNativePlayer: function (payload) {
+          var b = n();
+          try { return !!(b && b.openNativePlayer &&
+            b.openNativePlayer(typeof payload === 'string'
+              ? payload : JSON.stringify(payload || {}))); }
+          catch (e) { return false; }
+        },
+        openNativeShorts: function (payload) {
+          var b = n();
+          try { return !!(b && b.openNativeShorts &&
+            b.openNativeShorts(typeof payload === 'string'
+              ? payload : JSON.stringify(payload || {}))); }
+          catch (e) { return false; }
+        },
+        openNativeSettings: function (payload) {
+          var b = n();
+          try { return !!(b && b.openNativeSettings &&
+            b.openNativeSettings(typeof payload === 'string'
+              ? payload : JSON.stringify(payload || {}))); }
+          catch (e) { return false; }
+        },
+        setNativeNav: function (tab, visible, dark, config) {
+          var b = n();
+          if (b && b.setNativeNav) b.setNativeNav(String(tab||''), !!visible, !!dark,
+            typeof config === 'string' ? config : JSON.stringify(config || {}));
+        },
+        nativePlayerState: function () {
+          var b = n();
+          try { return (b && b.nativePlayerState) ?
+            JSON.parse(b.nativePlayerState() || '{}') : null; }
+          catch (e) { return null; }
+        },
+        installApk: function (path) { var b = n(); return (b && b.installApk) ? String(b.installApk(String(path||''))) : 'bridge-missing'; },
         exit: function () { var b = n(); if (b && b.exitApp) b.exitApp(); }
       };
     })();

@@ -688,6 +688,11 @@ def main():
         '    </style>',
         '</resources>', '']
     write(os.path.join(RES, "values/branding_themes.xml"), "\n".join(themes))
+    # Android 12+ reads windowSplashScreen* from the v31
+    # resource set; emit the same branding themes there so the
+    # per-icon animated splash is not shadowed by the parent
+    # theme splash_icon on API 31+ (video 6 root cause).
+    write(os.path.join(RES, "values-v31/branding_themes.xml"), "\n".join(themes))
 
     # manifest aliases + Branding.kt
     aliases = []

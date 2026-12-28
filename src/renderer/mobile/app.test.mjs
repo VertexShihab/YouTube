@@ -37,7 +37,7 @@ function element() {
     querySelector: () => element(),
     querySelectorAll: () => [],
     insertAdjacentHTML() {}, appendChild() {}, remove() {},
-    focus() {}, click() {}, setAttribute() {},
+    focus() {}, click() {}, setAttribute() {}, scrollTo() {},
   };
 }
 
@@ -233,6 +233,30 @@ test("in-app update: only a confirmed newer APK opens the popup", () => {
   assert.equal(updateFilename({ download_url: "https://x/setup.exe", latest: "1.3.23" }), "YouTube_1.3.23_arm64.apk");
 });
 
+test("in-app update installer: Tauri app-data path is accepted and staged", () => {
+  // Regression (v1.3.23 phone report): download completed, then
+  // "could not be opened (missing)" and no install popup.
+  // Tauri Android app_data_dir is dataDir/<identifier>/updates,
+  // outside filesDir/cacheDir, so the Kotlin allowlist must
+  // include dataDir and stage the APK into cacheDir (the
+  // FileProvider cache-path root) before opening the installer.
+  const root = join(here, "..", "..", "..");
+  const kt = readFileSync(join(root,
+    "src-tauri/gen/android/app/src/main/java/net/youtube/desktop/MainActivity.kt"), "utf8");
+  assert.match(kt, /dataDir, filesDir, cacheDir/);
+  assert.match(kt, /File\(cacheDir, "update-install"\)/);
+  assert.match(kt, /"missing-file"/);
+  assert.doesNotMatch(kt, /return "missing"/);
+  const paths = readFileSync(join(root,
+    "src-tauri/gen/android/app/src/main/res/xml/file_paths.xml"), "utf8");
+  assert.match(paths, /<cache-path /);
+  // JS: rejected file clears the path before re-render, so the
+  // button reads "Update now", not "Install again".
+  const app = read("app.js");
+  const clearAt = app.indexOf('state.updatePath = "";\n      showUpdateDialog(state.update,\n        "The downloaded update could not be opened');
+  assert.ok(clearAt > 0, "updatePath cleared before dialog re-render");
+});
+
 test("profile photo: header, selected channel fallback, format preserved", () => {
   const { window } = loadShell({ storage: fakeStorage() });
   const { profilePhotoUrl, accountPhoto } = window.VX.mobileLogic;
@@ -394,4 +418,318 @@ test("schema: no dead setting keys left unaccounted", () => {
   }));
   assert.deepEqual(dead, []);
   assert.equal(window.VX.settingCounts.items, 562);
+});
+
+test("native player: JS hook + Kotlin Media3 shell wired", () => {
+  const app = read("app.js");
+  assert.match(app, /function openNativePlayer\(stream, resumeAt\)/);
+  assert.match(app, /if \(openNativePlayer\(stream, resumeAt\)\) return null;/);
+  assert.match(app, /__vertexNativePlayerState/);
+  const kt = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/NativePlayerActivity.kt",
+    import.meta.url), "utf8");
+  // dash_pair audio merged on one timeline (no-audio fix),
+  // tap never pauses, PiP + fullscreen + SponsorBlock present.
+  assert.match(kt, /MergingMediaSource/);
+  assert.match(kt, /Tap: chrome toggle only, never pause/);
+  assert.match(kt, /enterPictureInPictureMode/);
+  assert.match(kt, /SCREEN_ORIENTATION_SENSOR_LANDSCAPE/);
+  assert.match(kt, /sponsorSkip/);
+  const gradle = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/build.gradle.kts",
+    import.meta.url), "utf8");
+  assert.match(gradle, /media3-exoplayer/);
+  const manifest = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/AndroidManifest.xml",
+    import.meta.url), "utf8");
+  assert.match(manifest, /NativePlayerActivity/);
+  // Splash: per-icon branding themes in values-v31 too.
+  const v31 = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/res/values-v31/branding_themes.xml",
+    import.meta.url), "utf8");
+  assert.match(v31, /Theme\.Branding\.System\.RevancifyRed/);
+  assert.match(v31, /splash_anim_revancify_red/);
+});
+
+test("native phase2-3: shorts/settings/scroll/login wired", () => {
+  const app = read("app.js");
+  assert.match(app, /launchNativeShorts/);
+  assert.match(app, /openVertexSettings/);
+  assert.match(app, /__vertexNativeSettingsPick/);
+  assert.match(app, /activeScroller/);
+  assert.doesNotMatch(app, /window\.scrollY/);
+  assert.match(app, /renderYou\(acc\); \/\/ instant paint/);
+  assert.match(app, /openNativePlayer\(JSON\.stringify\(payload\)\)/);
+  const base = "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/";
+  const shorts = readFileSync(new URL(base + "NativeShortsActivity.kt", import.meta.url), "utf8");
+  assert.match(shorts, /MergingMediaSource/);
+  assert.match(shorts, /PagerSnapHelper/);
+  const settings = readFileSync(new URL(base + "NativeSettingsActivity.kt", import.meta.url), "utf8");
+  assert.match(settings, /EXTRA_CATEGORIES/);
+  const css = read("mobile.css");
+  assert.match(css, /overscroll-behavior:\s*none/);
+  const manifest = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/AndroidManifest.xml",
+    import.meta.url), "utf8");
+  assert.match(manifest, /NativeShortsActivity/);
+  assert.match(manifest, /NativeSettingsActivity/);
+});
+
+test("native watch body payload: real fields only, no fake counts", () => {
+  const { window } = loadShell({ storage: fakeStorage() });
+  const L = window.VX.mobileLogic;
+  const body = L.nativeWatchBody({
+    channelId: "UC1", channelName: "Chan", subscriberCount: "1.2M subscribers",
+    isSubscribed: true, isLiked: true, likeCount: 12345,
+    viewCount: 987654, publishedTime: "2 days ago",
+    description: "hello\nworld",
+    channelThumbnails: [{ url: "https://yt3/chan.jpg" }],
+  }, {
+    comments: [{ id: "c1", author: "@a", publishedTime: "1h", text: "nice",
+      likeCount: "42", authorThumbnails: [{ url: "https://yt3/a.jpg" }] }],
+    commentsTitle: "Comments 7", commentsState: "loaded",
+    related: [{ id: "v2", title: "Next", channelName: "Chan2",
+      viewCount: 1000, publishedTime: "1 day ago", durationSecs: 61 }],
+    dislikeCountText: "3",
+    get: (k) => k === "hideDownloadButton",
+  });
+  assert.equal(body.subscribed, true);
+  assert.equal(body.liked, true);
+  assert.equal(body.likeCountText, "12.3K");
+  assert.equal(body.dislikeCountText, "3");
+  assert.equal(body.metaText, "987.7K views · 2 days ago");
+  assert.equal(body.channelAvatar, "https://yt3/chan.jpg");
+  assert.equal(body.commentsState, "loaded");
+  assert.deepEqual({ ...body.comments[0] }, { id: "c1", author: "@a",
+    publishedTime: "1h", text: "nice", likeCountText: "42",
+    avatarUrl: "https://yt3/a.jpg" });
+  assert.equal(body.related[0].durationText, "1:01");
+  assert.equal(body.related[0].metaText, "1K views · 1 day ago");
+  assert.equal(body.showActions.download, false);
+  assert.equal(body.showActions.like, true);
+  // Missing data stays empty, never invented.
+  const bare = L.nativeWatchBody({}, { get: () => undefined });
+  assert.equal(bare.likeCountText, "");
+  assert.equal(bare.commentsState, "off");
+  assert.deepEqual([...bare.comments], []);
+  assert.equal(bare.description, "");
+});
+
+test("native settings payload: child pages flattened with items", () => {
+  const { window } = loadShell({ storage: fakeStorage() });
+  const L = window.VX.mobileLogic;
+  const cats = L.nativeSettingsCategories(window.VX.categories,
+    (k) => window.VX.settings.get(k));
+  assert.equal(cats.length, 29);
+  const top = cats.filter((c) => !c.hideInList);
+  const child = cats.filter((c) => c.hideInList);
+  assert.equal(top.length, 12);
+  assert.equal(child.length, 17);
+  assert.ok(child.every((c) => c.parent));
+  const mini = cats.find((c) => c.id === "player-miniplayer");
+  assert.equal(mini.parent, "player");
+  assert.ok(mini.items.length > 0);
+  const all = cats.flatMap((c) => c.items);
+  for (const i of all) {
+    assert.deepEqual(Object.keys(i).sort(),
+      ["action", "enabled", "key", "label", "max", "min", "optionValues",
+       "options", "restart", "step", "sub", "type", "unit", "value"].sort());
+  }
+  const range = all.find((i) => i.key === "doubleBackExitMs");
+  assert.deepEqual([range.type, range.min, range.max, range.unit],
+    ["range", 500, 5000, " ms"]);
+  const select = all.find((i) => i.key === "homepage");
+  assert.equal(select.type, "select");
+  assert.ok(select.options.includes("Default"));
+  assert.equal(select.value, "Default");
+  const page = all.find((i) => i.key === "page:player-miniplayer");
+  assert.equal(page.action, "page:player-miniplayer");
+  const note = all.find((i) => i.type === "note");
+  assert.ok(note, "note rows keep type note");
+  // enabledBy: child toggle disabled while its parent is off.
+  const gated = all.find((i) => i.key === "revanced_dearrow_casual_mode");
+  assert.equal(gated.enabled,
+    !!window.VX.settings.get("revanced_dearrow_titles"));
+});
+
+test("native settings pick: changes validated, actions + old category", () => {
+  const { window } = loadShell({ storage: fakeStorage() });
+  const L = window.VX.mobileLogic;
+  const itemFor = (key) => {
+    let found = null;
+    window.VX.categories.forEach((c) => c.items.forEach((i) => {
+      if (i.key === key) found = i;
+    }));
+    return found;
+  };
+  const set = {}, changed = [], actions = [], opened = [];
+  const hooks = { itemFor, set: (k, v) => { set[k] = v; },
+    onChanged: (k) => changed.push(k),
+    action: (k) => actions.push(k),
+    openCategory: (id) => opened.push(id) };
+  const out = L.applyNativeSettingsPick({
+    changes: { hideShortsButton: 1, doubleBackExitMs: 99999,
+      homepage: "Bogus page", nope_key: true, themeSettings: true },
+    actions: ["exportSettings", { key: "page:player-captions" }],
+    categoryId: "feed",
+  }, hooks);
+  assert.equal(set.hideShortsButton, true);
+  assert.equal(set.doubleBackExitMs, 5000); // clamped to schema max
+  assert.deepEqual([...out.skipped].sort(),
+    ["homepage", "nope_key", "themeSettings"].sort());
+  assert.deepEqual(changed.sort(),
+    ["doubleBackExitMs", "hideShortsButton"].sort());
+  assert.deepEqual(actions, ["exportSettings"]);
+  assert.deepEqual(opened, ["player-captions", "feed"]);
+  // Old contract alone still works.
+  const old = L.applyNativeSettingsPick({ categoryId: "ads" }, hooks);
+  assert.equal(old.categoryId, "ads");
+  assert.deepEqual([...old.applied], []);
+});
+
+test("native nav + action keys: visible unless watch, one-shot dedupe", () => {
+  const { window } = loadShell({ storage: fakeStorage() });
+  const L = window.VX.mobileLogic;
+  assert.deepEqual({ ...L.nativeNavState("subs", "none", true) },
+    { tab: "subs", visible: true, dark: true });
+  assert.equal(L.nativeNavState("home", "watch", false).visible, false);
+  assert.equal(L.nativeNavState("home", "mini", false).visible, true);
+  const a = { kind: "like", at: 123 };
+  assert.equal(L.nativeActionKey(a, "v1"), "v1:like:123");
+  assert.notEqual(L.nativeActionKey(a, "v1"),
+    L.nativeActionKey({ kind: "like", at: 124 }, "v1"));
+  assert.equal(L.nativeActionKey(null, "v1"), "");
+});
+
+test("native contracts wired in JS: nav bridge, settings pick applies", () => {
+  const shell = loadShell({ storage: fakeStorage() });
+  const { window, document } = shell;
+  const calls = [];
+  window.__vertexNative = { setNativeNav: (tab, visible, dark, cfg) =>
+    calls.push([tab, visible, dark, cfg]) };
+  assert.equal(window.__vertexNativeNav("bogus"), false);
+  assert.equal(window.__vertexNativeNav("home"), true);
+  const last = calls[calls.length - 1];
+  assert.deepEqual(last.slice(0, 3), ["home", true, true]);
+  assert.deepEqual(JSON.parse(last[3]).items.map((i) => i.id),
+    ["home", "shorts", "subs", "notifications", "you"]);
+  assert.equal(document.body.classList.contains("native-nav"), true);
+  // Settings return applies through S.set + onSettingChanged.
+  window.__vertexNativeSettingsPick(JSON.stringify(
+    { changes: { doubleBackExitMs: 99999 } }));
+  assert.equal(window.VX.settings.get("doubleBackExitMs"), 5000);
+});
+
+test("native watch body + miniplayer wired in Kotlin and JS payload", () => {
+  const app = read("app.js");
+  assert.match(app, /commentsState: commentsState/);
+  assert.match(app, /mini: \{ enabled:/);
+  assert.match(app, /runNativeWatchAction/);
+  assert.match(app, /st\.mini && st\.closed/);
+  assert.match(app, /__vertexNativeNav/);
+  assert.match(app, /setNativeNav\(st\.tab, st\.visible, st\.dark, cfg\)/);
+  assert.match(app, /nativeSettingsCategories\(VX\.categories/);
+  const kt = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/NativePlayerActivity.kt",
+    import.meta.url), "utf8");
+  assert.match(kt, /buildWatchBody/);
+  assert.match(kt, /Loading comments…/);
+  assert.match(kt, /Comments are turned off or unavailable/);
+  assert.match(kt, /recordAction\("subscribe"/);
+  assert.match(kt, /fun enterMini\(\)/);
+  assert.match(kt, /fun miniTouch/);
+  assert.match(kt, /put\("mini", miniMode\)/);
+  assert.match(kt, /put\("action", pendingAction/);
+});
+
+test("nav customization + You avatar + mini over Home wired", () => {
+  const { window } = loadShell({ storage: fakeStorage() });
+  const L = window.VX.mobileLogic;
+  const vals = {
+    revanced_navigation_bar_order: "you home shorts subs notifications search create watchlater",
+    revanced_switch_create_with_notifications_button: false,
+    revanced_show_search_button: true,
+    revanced_show_watch_later_button: true,
+    hideShortsButton: true,
+    navLabels: false,
+    revanced_navigation_bar_glass: true,
+    revanced_navigation_bar_glass_opacity: 35,
+    revanced_navigation_bar_style: "Translucent",
+  };
+  const cfg = L.nativeNavConfig((k) => vals[k], {
+    signedIn: true, name: "VertexShihab",
+    photo: "https://yt3.ggpht.com/abc=s176-c-k-c0x00ffffff-no-rj",
+    channels: [{ name: "VertexShihab", selected: true, photo: "" }],
+  });
+  // Order kept, Shorts hidden, Create back (swap off),
+  // Notifications gone with swap off, custom items present.
+  assert.deepEqual([...cfg.items].map((i) => i.id),
+    ["you", "home", "subs", "search", "create", "watchlater"]);
+  assert.equal(cfg.labels, false);
+  assert.equal(cfg.glass, true);
+  assert.equal(cfg.glassOpacity, 35);
+  assert.equal(cfg.avatarLetter, "V");
+  assert.match(cfg.avatarUrl, /ggpht\.com\/abc/);
+  assert.doesNotMatch(cfg.avatarUrl, /-rj/);
+  const signedOut = L.nativeNavConfig((k) => vals[k], null);
+  assert.equal(signedOut.avatarUrl, "");
+  assert.equal(signedOut.avatarLetter, "");
+  assert.equal(L.nativeNavState("home", "none", true,
+    { hideBar: true }).visible, false);
+  assert.equal(L.nativeNavState("home", "none", true,
+    { autoHidden: true }).visible, false);
+  const app = read("app.js");
+  assert.match(app, /miniOverHome/);
+  assert.match(app, /__vertexNativeMiniExpand/);
+  assert.match(app, /body\.classList\.toggle\("native-mini"/);
+  const main = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/MainActivity.kt",
+    import.meta.url), "utf8");
+  assert.match(main, /fun showNativeMini/);
+  assert.match(main, /fun expandNativeMini/);
+  assert.match(main, /fun rebuildNativeNavCells/);
+  assert.match(main, /loadNativeNavAvatar/);
+  assert.match(main, /miniHandoff/);
+  const player = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/NativePlayerActivity.kt",
+    import.meta.url), "utf8");
+  assert.match(player, /miniHandoff = handoff\.toString\(\)/);
+  assert.match(player, /put\("miniOverHome"/);
+});
+
+test("RVX player: exact icons, mini/PiP no name, prev/next track", () => {
+  const app = read("app.js");
+  const settings = read("settings.js");
+  const html = readFileSync(new URL("../mobile.html", import.meta.url), "utf8");
+  const main = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/MainActivity.kt",
+    import.meta.url), "utf8");
+  const player = readFileSync(new URL(
+    "../../../src-tauri/gen/android/app/src/main/java/net/youtube/desktop/NativePlayerActivity.kt",
+    import.meta.url), "utf8");
+  // Name off by default + one-time migration + payload + web class.
+  assert.match(settings, /revanced_miniplayer_hide_title[^}]*"def": true/);
+  assert.match(app, /miniHideTitle/);
+  assert.match(app, /hideTitle: S\.get\("revanced_miniplayer_hide_title"\) !== false/);
+  assert.match(app, /mini-hide-title/);
+  assert.match(html, /#player\.mini\.mini-hide-title #mini-copy\{display:none!important\}/);
+  // Native mini reads hideTitle; video-only overlay, no bar.
+  assert.match(main, /optBoolean\("hideTitle", true\)/);
+  assert.match(main, /native-mini-titles/);
+  assert.match(player, /optBoolean\("hideTitle", true\)/);
+  // RVX APK icons, no glyph controls.
+  for (const icon of ["player_collapse", "player_pip", "player_settings",
+    "player_prev", "player_play", "player_pause", "player_next",
+    "player_fullscreen", "player_fullscreen_exit",
+    "player_mini_play", "player_mini_close", "player_mini_expand"]) {
+    assert.match(player + main, new RegExp("R\\.drawable\\." + icon), icon);
+  }
+  assert.doesNotMatch(player, /textBtn\("[⌄▣⚙⏮❚⏭⛶]/);
+  // Prev/next = track change; PiP video-only transition.
+  assert.match(app, /prevVideoId:/);
+  assert.match(app, /nextVideoId: state\.queue\.length/);
+  assert.match(player, /RVX prev = previous video/);
+  assert.match(player, /RVX next = queue/);
+  assert.match(player, /setSourceRectHint/);
+  assert.match(player, /seekAccumSec/);
 });

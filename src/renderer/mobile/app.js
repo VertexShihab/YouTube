@@ -79,6 +79,14 @@
       if (!settings.get("disableSystemSplash")) { settings.set("disableSystemSplash", true); changed = true; }
       done.splashDefaultsOn = true;
     }
+    // Miniplayer/PiP name off (Shihab order, RVX modern
+    // miniplayer shows video only): stored false from the old
+    // default survives, so migrate once; the toggle can be
+    // turned back off afterwards and sticks.
+    if (!done.miniHideTitle) {
+      if (!settings.get("revanced_miniplayer_hide_title")) { settings.set("revanced_miniplayer_hide_title", true); changed = true; }
+      done.miniHideTitle = true;
+    }
     try { storage.setItem(KEY, JSON.stringify(done)); } catch (e) {}
     return changed;
   }
@@ -385,6 +393,229 @@
     var under = sorted.filter(function (o) { return (o.bitrate || 0) <= target * 1000; });
     return (under[0] || sorted[sorted.length - 1]).itag || null;
   }
+  /* Native shell contracts (watch body / nav / settings):
+     pure builders so node tests cover the payload shapes the
+     Kotlin activities consume. Native side never invents data:
+     every field below comes from real watch/settings state. */
+  function nativeWatchBody(d, opts) {
+    d = d || {}; opts = opts || {};
+    var get = opts.get || function () { return undefined; };
+    var likeCount = d.likeCount != null && isFinite(Number(d.likeCount))
+      ? fmtViews({ viewCount: d.likeCount }).replace(" views", "") : "";
+    var avatar = "";
+    var thumbs = d.channelThumbnails || d.authorThumbnails;
+    if (Array.isArray(thumbs) && thumbs[0] && thumbs[0].url) avatar = thumbs[0].url;
+    else if (d.channelAvatar) avatar = d.channelAvatar;
+    return {
+      channelId: d.channelId || "",
+      channelAvatar: avatar,
+      subscriberCount: d.subscriberCount || "",
+      subscribed: !!d.isSubscribed,
+      liked: !!d.isLiked,
+      disliked: !!d.isDisliked,
+      likeCountText: likeCount,
+      dislikeCountText: opts.dislikeCountText || "",
+      metaText: [fmtViews(d), d.publishedTime].filter(Boolean).join(" · "),
+      viewCountText: fmtViews(d),
+      publishedTime: d.publishedTime || "",
+      description: cleanDescription(d.description || ""),
+      commentsTitle: opts.commentsTitle || "Comments",
+      // loaded | empty | loading | off — native shows an honest
+      // empty/loading line instead of fake comments.
+      commentsState: opts.commentsState || "off",
+      comments: (opts.comments || []).slice(0, 50).map(function (c) {
+        var av = "";
+        var list = c.authorThumbnails || c.channelThumbnails;
+        if (Array.isArray(list) && list[0] && list[0].url) av = list[0].url;
+        else if (c.channelAvatar) av = c.channelAvatar;
+        return { id: c.id || "", author: c.author || "",
+          publishedTime: c.publishedTime || "", text: c.text || "",
+          likeCountText: c.likeCount == null ? "" : String(c.likeCount),
+          avatarUrl: av };
+      }),
+      related: (opts.related || []).slice(0, 20).map(function (v) {
+        return { id: v.id || "", title: v.title || "",
+          channel: v.channelName || v.channel || "",
+          metaText: [fmtViews(v), v.publishedTime].filter(Boolean).join(" · "),
+          durationText: Number(v.durationSecs) > 0 ? fmtDur(v.durationSecs) : "",
+          thumbUrl: thumbUrl(v, 480) };
+      }),
+      showActions: {
+        like: !get("hideLikeButton") && !get("revanced_hide_like_dislike_button"),
+        dislike: !get("hideDislikeButton") && !get("revanced_hide_like_dislike_button"),
+        share: !get("hideShareButton"),
+        save: !get("hideSaveButton"),
+        download: !get("hideDownloadButton"),
+        subscribe: !get("revanced_hide_subscribe_button")
+      }
+    };
+  }
+  function nativeSettingItem(item, get) {
+    var v = item.key ? get(item.key) : null;
+    var sub = "";
+    if (item.type === "select") sub = v == null ? "" : String(v);
+    else if (item.type === "iconpicker") sub = VX.iconPreset(v).label;
+    else if (item.type === "toggle" && (item.summaryOn || item.summaryOff))
+      sub = (v ? item.summaryOn : item.summaryOff) || item.desc || "";
+    else sub = item.desc || "";
+    var enabled = true;
+    if (item.enabledBy) enabled = !!get(item.enabledBy);
+    if (item.key === "customDarkColor") enabled = get("darkTheme") === "Custom";
+    if (item.key === "customLightColor") enabled = get("lightTheme") === "Custom";
+    if (item.key === "foregroundColor") enabled = !!get("changeForegroundColor");
+    var options = null, optionValues = null;
+    if (item.type === "iconpicker") {
+      options = VX.iconPresets.map(function (p) { return p.label; });
+      optionValues = VX.iconPresets.map(function (p) { return p.id; });
+    } else if (Array.isArray(item.options)) {
+      options = item.options.slice();
+      if (Array.isArray(item.optionValues)) optionValues = item.optionValues.slice();
+    }
+    return {
+      key: item.key || "", label: item.label || "", sub: sub,
+      type: item.apkType === "note" ? "note" : (item.type || "action"),
+      value: v === undefined ? null : v,
+      options: options, optionValues: optionValues,
+      min: item.min == null ? null : Number(item.min),
+      max: item.max == null ? null : Number(item.max),
+      step: item.step == null ? null : Number(item.step),
+      unit: item.unit || "",
+      enabled: enabled,
+      // Action rows return their key in the pick's actions[];
+      // "page:<categoryId>" opens that child category.
+      action: item.type === "action" ? (item.key || "") : null,
+      restart: !!item.restart
+    };
+  }
+  // All categories, child pages flattened with parent id +
+  // hideInList so the native list shows top-level only and
+  // child pages render from the same payload (no second fetch).
+  function nativeSettingsCategories(categories, get) {
+    return (categories || []).map(function (c) {
+      var items = (c.items || []).filter(function (item) {
+        // Same conditional rows the WebView category page hides.
+        if (item.key === "themeMode" && c.id === "theme") return false;
+        if (item.key === "customAppName" && get("appName") !== "Custom") return false;
+        if (item.key === "customVertexSettingsName" &&
+            get("vertexSettingsName") !== "Custom") return false;
+        return true;
+      }).map(function (item) { return nativeSettingItem(item, get); });
+      return { id: c.id, title: c.title,
+        subtitle: items.length + " settings",
+        icon: String(c.title || "?").charAt(0),
+        parent: c.parent || null, hideInList: !!c.hideInList,
+        items: items };
+    });
+  }
+  // Native settings return contract: old {categoryId} still
+  // opens that category; new {changes:{key:value},
+  // actions:[key|{key}]} applies values (validated against the
+  // schema) and runs action rows. Both may arrive together:
+  // changes/actions first, then the category open.
+  function applyNativeSettingsPick(pick, hooks) {
+    var out = { applied: [], actions: [], categoryId: null, skipped: [] };
+    if (!pick || typeof pick !== "object") return out;
+    var changes = pick.changes && typeof pick.changes === "object"
+      ? pick.changes : {};
+    Object.keys(changes).forEach(function (key) {
+      var item = hooks.itemFor ? hooks.itemFor(key) : null;
+      if (!item || !item.key || item.type === "action" ||
+          item.type === "head") { out.skipped.push(key); return; }
+      var v = changes[key];
+      if (item.type === "toggle") v = !!v;
+      else if (item.type === "range") {
+        v = Number(v);
+        if (!isFinite(v)) { out.skipped.push(key); return; }
+        if (item.min != null) v = Math.max(Number(item.min), v);
+        if (item.max != null) v = Math.min(Number(item.max), v);
+      } else if (item.type === "select") {
+        if (Array.isArray(item.options) && item.options.indexOf(v) < 0) {
+          out.skipped.push(key); return;
+        }
+      } else if (item.type === "iconpicker") v = VX.iconPreset(v).id;
+      else v = v == null ? "" : String(v);
+      hooks.set(key, v);
+      out.applied.push(key);
+      if (hooks.onChanged) hooks.onChanged(key);
+    });
+    (Array.isArray(pick.actions) ? pick.actions : []).forEach(function (a) {
+      var key = typeof a === "string" ? a
+        : (a && (a.key || a.action)) || "";
+      if (!key) return;
+      out.actions.push(key);
+      if (key.indexOf("page:") === 0) {
+        if (hooks.openCategory) hooks.openCategory(key.slice(5));
+      } else if (hooks.action) hooks.action(key);
+    });
+    if (pick.categoryId) {
+      out.categoryId = pick.categoryId;
+      if (hooks.openCategory) hooks.openCategory(pick.categoryId);
+    }
+    return out;
+  }
+  function nativeNavState(tab, playerMode, dark, opts) {
+    opts = opts || {};
+    return { tab: tab || "home",
+      visible: playerMode !== "watch" && !opts.hideBar && !opts.autoHidden,
+      dark: !!dark };
+  }
+  // Native bottom-nav customization (RVX Navigation bar page):
+  // the exact visible items in saved order plus glass/label/
+  // style options and the signed-in You avatar. Mirrors
+  // paintNavVisibility so native and web bars never disagree.
+  function nativeNavConfig(get, account) {
+    get = get || function (k) { return S.get(k); };
+    var hide = { home: "revanced_hide_navigation_home_button",
+      shorts: "hideShortsButton",
+      subs: "revanced_hide_navigation_subscriptions_button",
+      notifications: "revanced_hide_navigation_notifications_button",
+      you: "revanced_hide_navigation_library_button" };
+    var swapped = !!get("revanced_switch_create_with_notifications_button");
+    var labels = { home: "Home", shorts: "Shorts", subs: "Subscriptions",
+      notifications: "Notifications", you: "You", search: "Search",
+      create: "Create", watchlater: "Watch later" };
+    var items = navOrderList(get("revanced_navigation_bar_order"))
+      .filter(function (id) {
+        if (id === "search") return !!get("revanced_show_search_button");
+        if (id === "create") return !get("hideCreateButton") && !swapped;
+        if (id === "watchlater")
+          return !!get("revanced_show_watch_later_button");
+        if (id === "notifications")
+          return swapped && !get(hide.notifications);
+        return !get(hide[id]);
+      })
+      .map(function (id) { return { id: id, label: labels[id] }; });
+    if (!items.length) items = [{ id: "home", label: "Home" }];
+    var acc = account || null;
+    var signedIn = !!(acc && hasIdentity(acc));
+    return {
+      items: items,
+      labels: get("navLabels") !== false &&
+        get("revanced_disable_icon_only_navigation_buttons") !== false,
+      narrow: !!get("revanced_enable_narrow_navigation_buttons"),
+      style: String(get("revanced_navigation_bar_style") || "Default"),
+      glass: !!get("revanced_navigation_bar_glass"),
+      glassOpacity: Math.min(100, Math.max(0,
+        Number(get("revanced_navigation_bar_glass_opacity")) || 0)),
+      glassRound: !!get("revanced_navigation_bar_glass_round"),
+      glassEdge: !!get("revanced_navigation_bar_glass_edge"),
+      glassHeight: Number(get("revanced_navigation_bar_glass_height")) || 100,
+      glassWidth: Number(get("revanced_navigation_bar_glass_width")) || 100,
+      glassGap: Number(get("revanced_navigation_bar_glass_button_spacing")) || 48,
+      glassBottom: Number(get("revanced_navigation_bar_glass_bottom_spacing")) || 0,
+      avatarUrl: signedIn ? accountPhoto(acc) : "",
+      avatarLetter: signedIn
+        ? String(acc.name || acc.handle || "Y").replace(/^@/, "")
+            .charAt(0).toUpperCase() : ""
+    };
+  }
+  // MainActivity re-pushes lastState on every resume and never
+  // clears it, so a native watch action carries a one-shot key
+  // (videoId + kind + tap time) and JS runs each key once.
+  function nativeActionKey(action, videoId) {
+    if (!action || !action.kind) return "";
+    return (videoId || "") + ":" + action.kind + ":" + (action.at || "");
+  }
   VX.mobileLogic = {
     isPreview: isPreview,
     profilePhotoUrl: profilePhotoUrl,
@@ -410,7 +641,13 @@
     carouselHidden: carouselHidden,
     navOrderList: navOrderList,
     clampDownloadHeight: clampDownloadHeight,
-    pickAudioItag: pickAudioItag
+    pickAudioItag: pickAudioItag,
+    nativeWatchBody: nativeWatchBody,
+    nativeSettingsCategories: nativeSettingsCategories,
+    applyNativeSettingsPick: applyNativeSettingsPick,
+    nativeNavState: nativeNavState,
+    nativeNavConfig: nativeNavConfig,
+    nativeActionKey: nativeActionKey
   };
 
   /* ---------------- helpers ---------------- */
@@ -557,6 +794,7 @@
     document.body.classList.toggle("use-app-theme", !!S.get("useAppThemeColor")); document.body.classList.toggle("settings-cream", !S.get("useAppThemeColor"));
     renderLogo();
     applyStatusBar(light);
+    reportNativeNav();
   }
   /* Status bar (RVX Navigation bar page): Hide status bar OFF,
      Fix status bar covering the top bars ON, translucency
@@ -682,6 +920,13 @@
   };
   var TABS = ["home", "shorts", "subs", "notifications", "you"];
 
+  function activeScroller() {
+    return document.querySelector(".screen.on") || document.scrollingElement;
+  }
+  function scrollTop0(smooth) {
+    var el = activeScroller();
+    if (el) el.scrollTo({ top: 0, behavior: smooth ? "smooth" : "auto" });
+  }
   function showTab(tab) {
     
     state.tab = tab;
@@ -692,7 +937,7 @@
     document.querySelectorAll(".nav-btn").forEach(function (b) {
       b.classList.toggle("on", b.dataset.tab === tab);
     });
-    window.scrollTo(0, 0);
+    scrollTop0(false);
     if (tab === "shorts") loadShorts();
     else if (activeShortEl) {
       var sv = activeShortEl.querySelector("video");
@@ -701,6 +946,7 @@
     if (tab === "subs") loadSubs();
     if (tab === "you") loadYou();
     paintShortsVisibility(); refreshFeedPlayback();
+    reportNativeNav();
   }
   function openOverlay(name) {
     state.overlay = name;
@@ -712,6 +958,44 @@
     if (name) $("#overlay-" + name).scrollTop = 0;
   }
   function closeOverlay() { openOverlay(null); }
+
+  /* Native bottom-nav contract (sibling MainActivity renders
+     the bar; CSS hides the web nav under body.native-nav):
+       JS -> native: __vertexNative.setNativeNav(tab, visible,
+         dark) on tab change, theme change, watch open/close.
+         visible=false only in watch mode; overlays keep it.
+       native -> JS: window.__vertexNativeNav(tab) runs the
+         same path as a web nav tap (close overlay, minimize
+         watch, show tab). Returns false for an unknown tab. */
+  function reportNativeNav() {
+    if (!state) return;
+    var n = window.__vertexNative;
+    var has = !!(n && n.setNativeNav);
+    document.body.classList.toggle("native-nav", has);
+    if (!has) return;
+    var st = nativeNavState(state.tab, state.playerMode,
+      document.documentElement.dataset.theme !== "light", {
+        hideBar: !!S.get("revanced_hide_navigation_bar"),
+        autoHidden: document.body.classList.contains("nav-autohide") &&
+          !document.body.classList.contains("nav-show")
+      });
+    var cfg = JSON.stringify(nativeNavConfig(null, state.account));
+    try { n.setNativeNav(st.tab, st.visible, st.dark, cfg); } catch (e) {}
+  }
+  window.__vertexNativeNav = function (tab) {
+    if (tab === "search") {
+      openOverlay("search");
+      setTimeout(function () { $("#search-input").focus(); }, 60);
+      return true;
+    }
+    if (tab === "watchlater") { openLibrary("watchLater"); return true; }
+    if (tab === "create") { toast("Creating needs the native shell"); return true; }
+    if (TABS.indexOf(tab) < 0) return false;
+    closeOverlay();
+    if (state.playerMode === "watch") minimizePlayer();
+    showTab(tab);
+    return true;
+  };
 
   /* ---------------- cards ---------------- */
   function cardHtml(v, surface) {
@@ -1112,13 +1396,46 @@
       });
     });
   }
+  function launchNativeShorts(items) {
+    var n = window.__vertexNative;
+    if (preview || !n || !n.openNativeShorts || !items.length) return false;
+    var slice = items.slice(0, 12);
+    Promise.all(slice.map(function (v) {
+      var cached = shortsStreamCache[v.id];
+      var p = cached || (shortsStreamCache[v.id] =
+        api.watch(v.id, shortsQualityCap(), false));
+      return p.then(function (res) {
+        var stream = pickStreamAtHeight(res.streams || [], shortsQualityCap());
+        if (!stream || !stream.url) return null;
+        return { id: v.id, title: v.title || "",
+          channel: v.channelHandle || v.channelName || "",
+          videoUrl: stream.url, audioUrl: stream.audioUrl || "",
+          poster: thumbUrl(v, 480) };
+      }).catch(function () { return null; });
+    })).then(function (list) {
+      list = list.filter(Boolean);
+      if (!list.length) return;
+      try { n.openNativeShorts(JSON.stringify(
+        { shorts: list, startIndex: 0, muted: false })); } catch (e) {}
+    });
+    return true;
+  }
   function loadShorts() {
-    if (shortsLoaded) return; shortsLoaded = true;
+    if (shortsLoaded) {
+      if (state.shortsItems) launchNativeShorts(state.shortsItems);
+      return;
+    }
+    shortsLoaded = true;
     var el = $("#shorts-feed");
     el.innerHTML = '<div class="spinner-row"><div class="spin"></div></div>';
     var p = preview ? VX.mock.shorts() : api.shortsFeed(null, null);
     p.then(function (page) {
       var items = filterAds(page.items || page.videos || []);
+      state.shortsItems = items;
+      if (launchNativeShorts(items)) {
+        el.innerHTML = emptyHtml("Shorts", "Playing in the native player.");
+        return;
+      }
       el.innerHTML = items.map(function (v) {
         var rail = [["like", "Like"], ["dislike", "Dislike"], ["comment", "Comments"], ["share", "Share"], ["save", "Save"]];
         if (S.get("revanced_enable_shorts_custom_actions_toolbar")) {
@@ -1354,6 +1671,7 @@
     else if (navAva && signedIn) navAva.innerHTML = '<span class="avatar nav-avatar-letter">' +
       esc(String(acc.name || "Y").charAt(0).toUpperCase()) + "</span>";
     else if (navAva) navAva.innerHTML = '<span class="nav-ic nav-ic-you"></span>';
+    reportNativeNav();
   }
   function loadYou() {
     if (!state.account) {
@@ -2047,6 +2365,13 @@
     } catch (e) { /* older WebView */ }
   }
   function playPause(force) {
+    // Native player owns this watch: play reopens it at the
+    // returned position instead of playing an empty <video>.
+    if (state.watch && state.watch.native && force !== false) {
+      openNativePlayer(state.watch.currentStream,
+        state.watch.nativePosition || 0);
+      return;
+    }
     var play = typeof force === "boolean" ? force : videoEl.paused;
     if (play) {
       videoEl.play().catch(function () {});
@@ -2111,6 +2436,7 @@
     });
     if (mode === "watch") showControls();
     paintPlayerSettings();
+    reportNativeNav();
   }
   function closePlayer() {
     attachGen++; captionGen++; captionKey = null; clearCaptionTrack(); clearSecondaryTrack(); hideEndscreen(); clearMiniResume();
@@ -2120,6 +2446,179 @@
     setPlayerMode("none");
     native("backgroundPlayback", { playing: false }, "vertex-background");
   }
+
+  /* Native Media3 player (RVX shell phase 1): watch playback
+     leaves the WebView — merged dash_pair audio, real PiP /
+     fullscreen rotation, gestures that never scroll the page.
+     Shorts stay on the WebView player this phase. Returns
+     true when the native activity took the video. */
+  function openNativePlayer(stream, resumeAt) {
+    var n = window.__vertexNative;
+    if (preview || !n || !n.openNativePlayer || !state.watch) return false;
+    if (state.watch.isShort) return false;
+    var d = state.watch.details || {};
+    var commentsState = state.comments.length ? "loaded"
+      : state.watch.commentsPage ? "empty"
+      : state.watch.commentsContinuation ? "loading" : "off";
+    var payload = Object.assign({
+      videoId: state.watch.id,
+      title: d.title || "",
+      channel: d.channelName || "",
+      streams: playableStreams(state.watch.streams).map(function (st) {
+        return { kind: st.kind || "", url: st.url || "",
+          audioUrl: st.audioUrl || "", height: Number(st.height) || 0,
+          label: streamLabel(st) };
+      }),
+      startHeight: stream ? Number(stream.height) || 0 : 0,
+      startAt: resumeAt || 0,
+      speed: defaultRateForWatch(),
+      captionsOn: !!state.watch.captionsOn,
+      captionIndex: state.watch.captionIndex,
+      subtitles: (state.watch.subtitles || []).map(function (sub) {
+        return { label: sub.name || sub.label || sub.languageCode || "",
+          lang: sub.languageCode || sub.lang || "", url: sub.url || "" };
+      }),
+      segments: (state.watch.segments || []).map(function (seg) {
+        return { start: Number(seg.start) || 0, end: Number(seg.end) || 0,
+          category: seg.category || "",
+          action: sbActionFor(seg.category, function (k) { return S.get(k); }) };
+      }),
+      dark: document.documentElement.dataset.theme !== "light",
+      mini: { enabled: !!S.get("minimizedPlayback") &&
+          (S.get("revanced_miniplayer_type") || "Default") !== "Disabled",
+        type: S.get("revanced_miniplayer_type") || "Default",
+        widthDip: Number(S.get("revanced_miniplayer_width_dip")) || 192,
+        hideTitle: S.get("revanced_miniplayer_hide_title") !== false },
+      prevVideoId: (S.get("queueUnlock") && state.playHistory.length > 1)
+        ? state.playHistory[state.playHistory.length - 2] : "",
+      nextVideoId: state.queue.length ? state.queue[0]
+        : ((nextRelated() || {}).id || "")
+    }, nativeWatchBody(d, {
+      comments: state.comments, commentsTitle: state.commentsTitle,
+      commentsState: commentsState, related: state.watch.related,
+      dislikeCountText: state.watch.dislikeCountText || "",
+      get: function (k) { return S.get(k); }
+    }));
+    if (!payload.streams.length) return false;
+    var ok = false;
+    try { ok = !!n.openNativePlayer(JSON.stringify(payload)); } catch (e) { ok = false; }
+    if (ok) {
+      state.watch.native = true;
+      playerEl.classList.remove("buffering");
+    }
+    return ok;
+  }
+  /* Native watch actions return in lastState.action:
+     {kind: like|dislike|subscribe|save|share|download|comment|
+      channel, on: resulting toggle state, commentId, at}.
+     MainActivity re-pushes lastState on every resume without
+     clearing it, so each action key runs exactly once here.
+     Handlers reuse the WebView watch actions (bridgeAction /
+     startDownload / comments panel) so native and web agree. */
+  var lastNativeActionKey = "";
+  function runNativeWatchAction(action) {
+    var watch = state.watch, d = (watch && watch.details) || {};
+    var id = watch.id;
+    if (action.kind === "like" || action.kind === "dislike") {
+      var like = action.kind === "like";
+      var on = typeof action.on === "boolean" ? action.on
+        : !(like ? d.isLiked : d.isDisliked);
+      var kind = on ? (like ? "like" : "dislike") : "removeLike";
+      bridgeAction({ kind: kind, videoId: id }, null,
+        like ? "Sign in to like videos" : "Sign in to dislike videos")
+        .then(function (ok) {
+          if (!ok || !state.watch || state.watch.id !== id) return;
+          if (like) { d.isLiked = on; if (on) d.isDisliked = false; }
+          else { d.isDisliked = on; if (on) d.isLiked = false; }
+          var lb = $("#w-like"), db = $("#w-dislike");
+          if (lb) lb.classList.toggle("on", !!d.isLiked);
+          if (db) db.classList.toggle("on", !!d.isDisliked);
+        });
+    } else if (action.kind === "subscribe") {
+      var subOn = typeof action.on === "boolean" ? action.on : !d.isSubscribed;
+      bridgeAction({ kind: subOn ? "subscribe" : "unsubscribe",
+          channelId: d.channelId },
+        subOn ? "Subscribed to " + (d.channelName || "channel")
+          : "Unsubscribed", "Sign in to subscribe")
+        .then(function (ok) {
+          if (!ok) return;
+          d.isSubscribed = subOn; subsLoaded = false;
+          var sb = $("#w-subscribe");
+          if (sb) { sb.classList.toggle("on", subOn);
+            sb.textContent = subOn ? "Subscribed" : "Subscribe"; }
+        });
+    } else if (action.kind === "save") {
+      bridgeAction({ kind: "addToWatchLater", videoId: id },
+        "Saved to Watch later", "Sign in to save videos");
+    } else if (action.kind === "share") {
+      var url = watchUrl(id);
+      if (navigator.share && S.get("systemShareSheet"))
+        navigator.share({ title: d.title, url: url }).catch(function () {});
+      else copyText(url, "Link copied");
+    } else if (action.kind === "download") {
+      // May open the quality sheet in the WebView; it is there
+      // when the user returns from the native player.
+      startDownload(id, d);
+    } else if (action.kind === "comment") {
+      openCommentsPanel("");
+    } else if (action.kind === "channel") {
+      openChannel(d.channelId);
+    }
+  }
+  window.__vertexNativePlayerState = function (json) {
+    var st = null;
+    try { st = typeof json === "string" ? JSON.parse(json) : json; }
+    catch (e) { return; }
+    if (!st || !state.watch || st.videoId !== state.watch.id) {
+      if (st && st.nextVideoId) openWatch(st.nextVideoId);
+      return;
+    }
+    state.watch.nativePosition = Number(st.position) || 0;
+    var key = nativeActionKey(st.action, st.videoId);
+    if (key && key !== lastNativeActionKey) {
+      lastNativeActionKey = key;
+      runNativeWatchAction(st.action);
+    }
+    if (st.nextVideoId) { openWatch(st.nextVideoId); return; }
+    if (st.mini && st.closed) {
+      document.body.classList.remove("native-mini");
+      closePlayer(); reportNativeNav(); return;
+    }
+    if (st.mini) {
+      // Mini over Home: MainActivity hosts the native mini
+      // above the tab screens; the WebView mini surface must
+      // not double it, so body.native-mini hides it (CSS).
+      document.body.classList.toggle("native-mini", !!st.miniOverHome);
+      // Native miniplayer collapsed in its activity; mirror it
+      // here so the WebView mini surface agrees on return. The
+      // native player still owns playback: mini play reopens it
+      // at nativePosition (playPause native branch).
+      $("#mini-title").textContent = state.watch.details.title || "";
+      $("#mini-channel").textContent =
+        state.watch.details.channelName || "";
+      setPlayerMode("mini"); paintMini();
+      $("#mini-play").innerHTML = icon(st.playing ? "pause" : "play", 26);
+      saveMiniResume();
+    } else if (state.playerMode === "mini") {
+      document.body.classList.remove("native-mini");
+      setPlayerMode("watch");
+    }
+    if (Number(st.duration) > 0) {
+      $("#p-time").textContent =
+        fmtDur(Math.floor(Number(st.position) || 0)) + " / " +
+        fmtDur(Math.floor(Number(st.duration)));
+    }
+    reportNativeNav();
+  };
+  // Native mini (over Home) tap-to-expand: MainActivity
+  // releases its mini player and reopens the native watch
+  // activity; JS just returns to watch mode state.
+  window.__vertexNativeMiniExpand = function () {
+    document.body.classList.remove("native-mini");
+    if (state.watch) setPlayerMode("watch");
+    reportNativeNav();
+    return true;
+  };
 
   /* ---------------- watch ---------------- */
   function openWatch(id, seed) {
@@ -2131,7 +2630,7 @@
     attachGen++; captionGen++; captionKey = null; clearCaptionTrack(); clearSecondaryTrack(); hideEndscreen();
     state.watch = null; state.loopA = state.loopB = null; state.repeat = false;
     setPlayerMode("watch");
-    window.scrollTo(0, 0);
+    scrollTop0(false);
     $("#watch-body").innerHTML = skeleton(1) +
       '<div class="spinner-row"><div class="spin"></div></div>';
     playerEl.classList.add("buffering");
@@ -2186,6 +2685,7 @@
         state.pendingComments = false;
         setTimeout(function () { openCommentsPanel(""); }, 600);
       }
+      if (openNativePlayer(stream, resumeAt)) return null;
       return attachStream(stream, { resumeAt: resumeAt, wasPlaying: !seed || seed.wasPlaying !== false, watch: state.watch })
         .then(function (ok) {
           playerEl.classList.remove("buffering");
@@ -2272,6 +2772,8 @@
         el.textContent = Math.round(n / (likes + n) * 100) + "%";
       else if (isFinite(n) && n > 0)
         el.textContent = fmtViews({ viewCount: n }).replace(" views", "");
+      if (state.watch && el.textContent)
+        state.watch.dislikeCountText = el.textContent;
       var lc = $("#w-like-count");
       if (lc && S.get("ryd_estimated_like") && state.watch.details.likeCount == null &&
           isFinite(likes) && likes > 0)
@@ -2632,7 +3134,7 @@
     }
     var conv = window.__TAURI__ && window.__TAURI__.core.convertFileSrc;
     if (!conv || !d.path) { openWatch(d.id); return; }
-    closeOverlay(); setPlayerMode("watch"); window.scrollTo(0, 0);
+    closeOverlay(); setPlayerMode("watch"); scrollTop0(false);
     state.watch = { id: d.id, details: { title: d.title || d.id, channelName: d.channel || "",
         durationSecs: d.durationSecs || 0 }, related: [], streams: [], subtitles: d.subtitlePath ? [{
         url: conv(d.subtitlePath), languageCode: d.subtitleLang || "en",
@@ -2958,7 +3460,8 @@
   }
   function installDownloadedUpdate() {
     var n = window.__vertexNative;
-    var result = n && n.installApk ? n.installApk(state.updatePath) : "missing";
+    var result = !state.updatePath ? "missing-file"
+      : n && n.installApk ? n.installApk(state.updatePath) : "bridge-missing";
     if (result === "ok") {
       $("#dialog-wrap").classList.remove("on");
       toast("Opening installer\u2026");
@@ -2967,10 +3470,13 @@
         "Allow installs from YouTube on the screen that just opened, " +
         "then come back and tap Install again. The update is already downloaded.");
     } else {
+      // Clear the path BEFORE re-rendering so the button says
+      // "Update now" (re-download), not "Install again" for a
+      // file the installer just rejected (v1.3.23 screenshot).
+      state.updatePath = "";
       showUpdateDialog(state.update,
         "The downloaded update could not be opened (" + result +
         "). Tap Update now to download it again.");
-      state.updatePath = "";
     }
   }
   function startUpdateDownload() {
@@ -3038,6 +3544,44 @@
       }).join("") +
       "";
   }
+  function openVertexSettings() {
+    var n = window.__vertexNative;
+    if (!preview && n && n.openNativeSettings && VX.categories) {
+      // Full payload: every category with its items (child
+      // pages flattened, parent + hideInList set) so the
+      // native activity renders category pages itself and
+      // returns {changes, actions} — see applyNativeSettingsPick.
+      var cats = nativeSettingsCategories(VX.categories,
+        function (k) { return S.get(k); });
+      try {
+        if (n.openNativeSettings(JSON.stringify({ categories: cats,
+            dark: document.documentElement.dataset.theme !== "light",
+            title: resolvedSettingsName() }))) return;
+      } catch (e) {}
+    }
+    renderVertexHome(); openOverlay("vertex");
+  }
+  window.__vertexNativeSettingsPick = function (json) {
+    var pick = null;
+    try { pick = typeof json === "string" ? JSON.parse(json) : json; } catch (e) {}
+    if (!pick) return;
+    applyNativeSettingsPick(pick, {
+      itemFor: function (key) {
+        var found = null;
+        VX.categories.forEach(function (c) {
+          c.items.forEach(function (i) { if (i.key === key) found = i; });
+        });
+        return found;
+      },
+      set: function (k, v) { S.set(k, v); },
+      onChanged: onSettingChanged,
+      action: settingAction,
+      openCategory: function (id) {
+        if (id === "backup") { renderVertexHome(); openOverlay("vertex"); return; }
+        renderCategory(id);
+      }
+    });
+  };
   function renderVertexHome() {
     $("#vertex-title").textContent = resolvedSettingsName();
     var catIcon = { general: "general", ads: "ads", dearrow: "alt_thumbnails", feed: "feed",
@@ -3515,16 +4059,24 @@
     document.body.classList.toggle("nav-glass-edge",
       glassNav && !!S.get("revanced_navigation_bar_glass_edge"));
     var navStyle = nav.style;
+    // Same vars on :root so the miniplayer can sit above a
+    // glass nav taller than the 52px bar.
+    var rootStyle = document.documentElement.style;
     navStyle.setProperty("--nav-glass-opacity",
       String(Math.min(100, Math.max(0, Number(S.get("revanced_navigation_bar_glass_opacity")) || 0)) / 100));
+    rootStyle.setProperty("--nav-glass-opacity", String(Math.min(100, Math.max(0, Number(S.get("revanced_navigation_bar_glass_opacity")) || 0)) / 100));
     navStyle.setProperty("--nav-glass-height",
       (Number(S.get("revanced_navigation_bar_glass_height")) || 64) + "px");
+    rootStyle.setProperty("--nav-glass-height", (Number(S.get("revanced_navigation_bar_glass_height")) || 64) + "px");
     navStyle.setProperty("--nav-glass-width",
       (Number(S.get("revanced_navigation_bar_glass_width")) || 100) + "%");
+    rootStyle.setProperty("--nav-glass-width", (Number(S.get("revanced_navigation_bar_glass_width")) || 100) + "%");
     navStyle.setProperty("--nav-glass-gap",
       (Number(S.get("revanced_navigation_bar_glass_button_spacing")) || 0) + "px");
+    rootStyle.setProperty("--nav-glass-gap", (Number(S.get("revanced_navigation_bar_glass_button_spacing")) || 0) + "px");
     navStyle.setProperty("--nav-glass-bottom",
       (Number(S.get("revanced_navigation_bar_glass_bottom_spacing")) || 0) + "px");
+    rootStyle.setProperty("--nav-glass-bottom", (Number(S.get("revanced_navigation_bar_glass_bottom_spacing")) || 0) + "px");
     var wlBtn = $("#nav-watch-later");
     if (!wlBtn) {
       wlBtn = document.createElement("button");
@@ -3545,6 +4097,7 @@
       .filter(function (b) { return b.style.display !== "none"; });
     if (visible.length && !visible.some(function (b) { return b.dataset.tab === state.tab; }) &&
         state.playerMode !== "watch") showTab(visible[0].dataset.tab);
+    reportNativeNav();
   }
 
   /* ---------------- player gestures / controls ---------------- */
@@ -4025,7 +4578,9 @@
     playerEl.style.setProperty("--mini-glass-bottom",
       glass ? (Number(S.get("revanced_miniplayer_glass_bottom_spacing")) || 0) + "px" : "0px");
     var miniCopy = $("#mini-copy");
-    if (miniCopy) miniCopy.style.display = S.get("revanced_miniplayer_hide_title") ? "none" : "";
+    var hideMiniTitle = S.get("revanced_miniplayer_hide_title") !== false;
+    playerEl.classList.toggle("mini-hide-title", hideMiniTitle);
+    if (miniCopy) miniCopy.style.display = hideMiniTitle ? "none" : "";
     if (state.miniPos && type === "Default") {
       playerEl.style.left = state.miniPos.x + "px";
       playerEl.style.top = state.miniPos.y + "px";
@@ -4522,13 +5077,21 @@
       var next = visible[idx + (dx < 0 ? 1 : -1)];
       if (next) showTab(next);
     }, { passive: true });
-    window.addEventListener("scroll", function () {
-      var y = window.scrollY || 0;
+    document.addEventListener("scroll", function (e) {
+      var sc = e.target && e.target.classList &&
+        e.target.classList.contains("screen") ? e.target : null;
+      if (!sc || !sc.classList.contains("on")) return;
+      var y = sc.scrollTop || 0;
       var autoHide = !S.get("revanced_disable_auto_hide_navigation_bar") &&
         !S.get("revanced_hide_navigation_bar") && state.tab !== "shorts";
+      var wasAutoHidden = document.body.classList.contains("nav-autohide") &&
+        !document.body.classList.contains("nav-show");
       document.body.classList.toggle("nav-autohide", autoHide && y > 140 && y > lastScrollY + 8);
       document.body.classList.toggle("nav-show", !autoHide || y < lastScrollY);
       lastScrollY = y;
+      var isAutoHidden = document.body.classList.contains("nav-autohide") &&
+        !document.body.classList.contains("nav-show");
+      if (isAutoHidden !== wasAutoHidden) reportNativeNav();
     }, { passive: true });
     document.addEventListener("visibilitychange", function () {
       if (state.tab !== "shorts" || !activeShortEl) return;
@@ -4926,8 +5489,9 @@
     if (state.overlay) { closeOverlay(); return true; }
     if (state.playerFullscreen) { setFullscreen(false); return true; }
     if (state.playerMode === "watch") { minimizePlayer(); return true; }
-    if (!S.get("revanced_back_button_always_exits_feed") && window.scrollY > 300) {
-      window.scrollTo({ top: 0, behavior: "smooth" }); return true;
+    if (!S.get("revanced_back_button_always_exits_feed") &&
+        activeScroller() && activeScroller().scrollTop > 300) {
+      scrollTop0(true); return true;
     }
     if (state.tab !== "home") { showTab("home"); return true; }
     // Root: double-back to exit, English toast (standing rule).
@@ -4978,6 +5542,9 @@
       var verify = api.account ? api.account({ force: true }) : Promise.resolve(null);
       return verify.then(function (acc) {
         if (hasIdentity(acc)) {
+          acc.signedIn = true; state.account = acc;
+          try { localStorage.setItem("vertex.account-cache.v1", JSON.stringify(acc)); } catch (e) {}
+          renderYou(acc); // instant paint; loadYou refreshes behind
           recordDiag("signed in", "Signed in as " + (acc.name || acc.handle || acc.email || "your account") + ".", facts);
           toast("Signed in");
         } else {
@@ -5259,7 +5826,7 @@
             toast("Signed out"); subsLoaded = false; state.library = null; loadYou(); loadHome();
           }).catch(function () { toast("Sign-out failed"); });
         }
-        if (a === "vertex") { renderVertexHome(); openOverlay("vertex"); }
+        if (a === "vertex") { openVertexSettings(); }
         if (a === "downloads") loadDownloads();
         if (a === "history") openLibrary("history");
         if (a === "about") checkForUpdate(true);
@@ -5449,6 +6016,7 @@
     showSplash();
     applyBranding();
     paintNavVisibility();
+    reportNativeNav();
     wirePlayer();
     wireGlobal();
     wireTopGlobal();
@@ -5483,7 +6051,7 @@
     var tab = params.get("tab");
     if (tab === "watch") openWatch(params.get("v") || "preview0");
     else if (tab === "settings") { renderSettingsHome(); openOverlay("settings"); }
-    else if (tab === "vertex") { renderVertexHome(); openOverlay("vertex"); }
+    else if (tab === "vertex") { openVertexSettings(); }
     else if (tab === "theme") { renderVertexHome(); renderCategory("theme"); }
     else if (tab && TABS.indexOf(tab) >= 0) showTab(tab);
     else applyStartPage();
