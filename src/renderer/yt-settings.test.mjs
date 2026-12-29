@@ -109,10 +109,8 @@ test("formatBytes clamps negatives and promotes near-unit values", () => {
   assert.equal(settings.formatBytes(1023 * 1024), "1023 KB");
 });
 
-test("playback: ambient defaults off, non-standard quality stays selectable", () => {
+test("playback: non-standard quality stays selectable", () => {
   const def = settings.renderPlaybackSection(0, true, {});
-  assert.ok(def.includes('id="yt-setting-ambient" />'));
-  assert.ok(!def.includes('id="yt-setting-ambient" checked'));
   const custom = settings.renderPlaybackSection(900, true, {});
   assert.ok(custom.includes('<option value="900" selected>900p</option>'));
   assert.ok(custom.includes('aria-label="Preferred quality"'));

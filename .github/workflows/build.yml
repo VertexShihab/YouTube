@@ -67,8 +67,24 @@ jobs:
           make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
           name: YouTube ${{ github.ref_name }}
           body: |
+            ## YouTube for Windows ${{ github.ref_name }}
+
+            A desktop YouTube client for Windows, built with Rust and Tauri v2. It has its own interface and player, with home, search, watch, Shorts, subscriptions, library, channels, playlists, comments and downloads.
+
+            Google sign-in is available for your own feed, subscriptions, history and library. Browsing and search also work while signed out. The player supports quality selection up to 4K where the video provides it, subtitles and auto-captions, playback speed, queue, mini player and picture-in-picture. SponsorBlock segment skipping is included, and DeArrow titles and thumbnails can be turned on in Settings.
+
             ## What's new
-            - Windows release.
+
+            - Removed the ambient glow behind the player, along with its player and Settings controls.
+            - Cleaned up the repository README and added current app screenshots.
+
+            ## Install
+
+            Download the `YouTube_<version>_x64-setup.exe` file below for the normal Windows installer, or the `.msi` file if you prefer an MSI package. Windows may show a SmartScreen warning because the installer is not code-signed.
+
+            Screenshots and build instructions are in the [README](https://github.com/VertexShihab/YouTube#readme).
+
+            This is an unofficial client. It is not affiliated with YouTube or Google.
 
           files: |
             target/release/bundle/nsis/*.exe

@@ -18,7 +18,7 @@
 // THEME_ANALYSIS_R6.md). So there is a blurred-poster backdrop layer
 // behind the whole app (setBackdrop), following the current hero / detail /
 // playing anime, and the flat wash below is now fed by the poster's REAL
-// dominant colour: `samplePoster` asks the Rust `poster_palette` command
+// dominant colour: `samplePosterMeta` asks the Rust `poster_palette` command
 // first (Rust fetches the bytes, so CORS cannot taint it), falling back to
 // the canvas path and then to the per-title palette.
 //
@@ -262,11 +262,6 @@ export function samplePosterMeta(url, anime) {
       setTimeout(() => finish(null), 4000); // never block navigation on a slow poster
     });
   });
-}
-
-// Hex-only form, kept for the player's ambient halo.
-export function samplePoster(url, anime) {
-  return samplePosterMeta(url, anime).then((p) => p.accent);
 }
 
 // Rust palette results, per poster URL — a hero that rotates back to a slide

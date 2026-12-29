@@ -1,31 +1,6 @@
 /* Round 22 — player features (auto-next countdown, subtitle delay,
-   ambient mode, media keys). Loaded last so it can layer over the
-   established sheets without editing them. */
-
-/* ------------------------- ambient glow (item 10) -------------------------
-   The layer sits above the picture (the video element's own black
-   background paints the letterbox bars, so a glow behind it would never
-   show) and below every control. The centre stays transparent; the
-   sampled frame colour washes in from the edges and over the bars.
-   `screen` blending means it can only lighten — dark scenes gain a halo,
-   bright scenes are barely touched. The colour itself arrives as
-   --ambient-rgb on the layer itself (player.js), so a new sample only
-   invalidates this element's style, not the whole player subtree. */
-.p-ambient {
-  position: absolute; inset: 0; z-index: 1; pointer-events: none;
-  opacity: 0; transition: opacity 700ms var(--ease);
-  mix-blend-mode: screen;
-  background:
-    radial-gradient(ellipse 90% 90% at center,
-      transparent 52%,
-      rgb(var(--ambient-rgb, 0 0 0) / 0.55) 88%,
-      rgb(var(--ambient-rgb, 0 0 0) / 0.85) 100%);
-  box-shadow: inset 0 0 140px 30px rgb(var(--ambient-rgb, 0 0 0) / 0.45);
-}
-#player-root.ambient-on .p-ambient { opacity: 1; }
-/* The mini card is 360x202 of picture; a halo inside it is just a wash,
-   and sampling pauses there anyway (player.js). */
-#player-root.mini .p-ambient { display: none; }
+   media keys). Loaded last so it can layer over the established
+   sheets without editing them. */
 
 /* ---------------------- auto-next countdown (item 3) ----------------------
    Bottom-right, above the control bar — the same corner the Skip button
@@ -122,22 +97,20 @@
 .pm-volnorm { margin-top: 8px; }
 .pm-volnorm .pm-field { margin-bottom: 2px; }
 .pm-volnorm .pm-field-label,
-.pm-ambient-row .pm-field-label { flex: 1 1 auto; }
+.pm-toggle-row .pm-field-label { flex: 1 1 auto; }
 .pm-volnorm .pm-field .pm-chips,
-.pm-ambient-row .pm-chips { flex: 0 0 128px; }
+.pm-toggle-row .pm-chips { flex: 0 0 128px; }
 .pm-helper { font-size: 11px; font-weight: 500; color: var(--muted); line-height: 1.35; }
-.pm-ambient-row { margin-top: 8px; }
+.pm-toggle-row { margin-top: 8px; }
 
-/* Reduce motion: no entrance, no draining bar, no glow fade. The
+/* Reduce motion: no entrance, no draining bar. The
    countdown number itself still ticks — that is information, not motion. */
 @media (prefers-reduced-motion: reduce) {
   .p-next-card { animation: none; }
   .p-next-bar i.run { animation: none; }
-  .p-ambient { transition: none; }
 }
 body.reduce-motion .p-next-card { animation: none; }
 body.reduce-motion .p-next-bar i.run { animation: none; }
-body.reduce-motion .p-ambient { transition: none; }
 
 /* ------------------- Round 26: settings sheet size -------------------
    The sheet was a fixed 356px wide with 808px of content at every window
@@ -254,9 +227,9 @@ body.reduce-motion .p-ambient { transition: none; }
 .pm-field-delay .pm-chip.pm-delay-value { flex: 1.45 1 0; white-space: nowrap; }
 .pm-field-delay .pm-field-label { flex-basis: clamp(76px, calc(var(--pm-u) * 12.6), 90px); }
 .pm-volnorm { margin-top: calc(var(--pm-u) * 1); }
-.pm-ambient-row { margin-top: calc(var(--pm-u) * 1); }
+.pm-toggle-row { margin-top: calc(var(--pm-u) * 1); }
 .pm-volnorm .pm-field .pm-chips,
-.pm-ambient-row .pm-chips { flex-basis: clamp(102px, calc(var(--pm-u) * 17), 124px); }
+.pm-toggle-row .pm-chips { flex-basis: clamp(102px, calc(var(--pm-u) * 17), 124px); }
 .pm-helper { font-size: clamp(10px, calc(var(--pm-u) * 1.62), 11px); }
 
 /* ------------------- Round 39: slim settings sheet -------------------
@@ -264,8 +237,8 @@ body.reduce-motion .p-ambient { transition: none; }
    and white selected pills): Speed spans the sheet with its label
    above, Audio and Quality share a row, Subtitles carries its language
    select beside the Off/On toggle, and Subtitle style collapses like
-   Keyboard shortcuts. Aspect, volume normalization, ambient glow and
-   thumbnail preview left the sheet (button/A key; app Settings). */
+   Keyboard shortcuts. Aspect, volume normalization and thumbnail
+   preview left the sheet (button/A key; app Settings). */
 /* Variant A (MovieBox c052ce2, 2026-12-20): Speed/Quality/Audio/Server
    are one-line dropdown boxes like the subtitle language box. The
    option list overlays the sheet (absolute, scroll-capped) — opening

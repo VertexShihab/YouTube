@@ -540,7 +540,7 @@ export const RESETTABLE_KEYS = [
 export function resetSettings(store = storage()) {
   try {
     const prefs = JSON.parse(store?.getItem("youtube.player.prefs") || "{}");
-    delete prefs.ambient; delete prefs.seekPreview;
+    delete prefs.seekPreview;
     delete prefs.speed; delete prefs.aspect;
     delete prefs.subStyle; delete prefs.subPos; delete prefs.audioPref; delete prefs.autoPip;
     delete prefs.playbackDiagnostics;

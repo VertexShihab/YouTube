@@ -1,50 +1,64 @@
-# YouTube — Windows (Tauri v2 / Rust)
+# YouTube for Windows
 
-A native YouTube desktop app for Windows, built with Rust + Tauri v2.
-It keeps the Liquid Glass shell (custom titlebar, glass sidebar, light/dark
-themes, accent colors) and plays full YouTube:
-Home, Search, Watch (video + audio), Comments, Subscriptions, Library,
-Channels, Playlists and Downloads — with ads filtered out and
-SponsorBlock skipping.
+A desktop YouTube client for Windows, built with Rust and Tauri v2. It has its own interface and player. The YouTube website is not loaded inside the app, except for Google's sign-in page when you choose to sign in.
 
-## Features
+![Home, dark theme](docs/screenshots/home-dark.jpg)
 
-- **Home feed** with chips and shelves, **Search** with suggestions,
-  **Watch page** with player, quality selector, speed, description,
-  related videos and comments.
-- **Subscriptions**, **Library** (history, playlists, liked, watch later,
-  your videos), **Channel** pages, **Playlist** pages, **Shorts**,
-  **Downloads** (offline video).
-- **Google sign-in** through an embedded WebView2 window
-  ("Sign in with Google"), giving your feed, subscriptions, likes and
-  history. Browsing and search work signed out too.
-- **No ads**: every InnerTube response is ad-stripped before the UI sees
-  it (the equivalent of the ReVanced hide-ads patches), and SponsorBlock
-  segments are skipped automatically during playback.
-- **Native backend**: Rust + Tauri calls YouTube's InnerTube API directly
-  (`youtubei/v1/{player,browse,search,next}`). No YouTube website is
-  loaded in a webview; only Google's sign-in page opens in a WebView2
-  window to capture the session cookies.
+## Download
+
+Get the latest Windows installer from [Releases](https://github.com/VertexShihab/YouTube/releases/latest).
+
+- `YouTube_<version>_x64-setup.exe` is the normal installer for most people.
+- `YouTube_<version>_x64_en-US.msi` is there if you prefer an MSI package.
+
+Windows may show a SmartScreen warning because the installer is not code-signed. Check that the file came from this repository before you run it.
+
+## What it does
+
+- Home feed with topic chips, featured videos and continue watching
+- Search with suggestions and filters
+- Watch page with comments, description, chapters and up next
+- Shorts, subscriptions, channels and playlists
+- Library with history, watch later, liked videos and your videos
+- Google sign-in for your own feed, subscriptions, history and library
+- Quality selection up to 4K where the video provides it, with VP9 and H.264 streams
+- Subtitles and auto-captions, with style and delay controls
+- Playback speed, queue, mini player and picture-in-picture
+- Downloads for offline playback, with a folder you can change
+- SponsorBlock segment skipping and optional DeArrow titles and thumbnails
+- Ad items removed from feed and watch responses before the interface sees them
+- Dark and light themes, theme presets and accent colours from the current video
+- Keyboard shortcuts, incognito mode and settings backup
+
+Browsing and search also work while signed out.
+
+## Screenshots
+
+| Home, light | Watch, dark |
+| --- | --- |
+| ![Home, light theme](docs/screenshots/home-light.jpg) | ![Watch page, dark theme](docs/screenshots/watch-dark.jpg) |
+
+| Watch, light | Shorts |
+| --- | --- |
+| ![Watch page, light theme](docs/screenshots/watch-light.jpg) | ![Shorts](docs/screenshots/shorts-dark.jpg) |
+
+| Subscriptions | Library |
+| --- | --- |
+| ![Subscriptions](docs/screenshots/subscriptions-dark.jpg) | ![Library, light theme](docs/screenshots/library-light.jpg) |
+
+![Settings](docs/screenshots/settings-dark.jpg)
 
 ## How it works
 
-- Backend crate: `youtube-core/` with `src/youtube/` holding the
-  InnerTube client (`clients.rs`, `innertube.rs`), session signing
-  (`session.rs`, `SAPISIDHASH`), the QuickJS EJS player solver (`jsc.rs`
-  + `assets/ejs/`), stream resolution (`player.rs`), loopback media proxy
-  (`proxy.rs`), pages (`home.rs`, `search.rs`, `watch.rs`, `comments.rs`,
-  `subscriptions.rs`, `library.rs`, `channel.rs`, `actions.rs`), the ad
-  sanitizer (`sanitize.rs`), SponsorBlock (`sponsorblock.rs`), downloads
-  (`downloads.rs`), the sign-in window (`login.rs`) and the probe report
-  (`probe_report.rs`).
-- Tauri commands: `src-tauri/src/yt_commands.rs` (registered in `main.rs`).
-- Renderer: `src/renderer/yt-app.js` (router), `yt-bridge.js`
-  (`window.youtube.*`), `yt-home.js`, `yt-search.js`, `yt-watch.js`,
-  `yt-player.js`, `yt-comments.js`, `yt-library.js`, `yt-channel.js`,
-  `yt-settings.js`, `yt-state.js`, `yt.css`; the shell styles are the
-  original `styles*.css` / `theme.js` / `accent.js` / `fonts.js`.
+The Rust backend in `youtube-core/` talks to YouTube's InnerTube API for home, search, watch, subscriptions, library, channels, comments and playback data. It resolves the stream, serves media through a local proxy on your own computer, and removes ad items from responses before they reach the interface.
 
-## Build
+Sign-in opens Google's own page in a WebView2 window. The session cookies from that sign-in are kept on your computer and used for your account pages. SponsorBlock and DeArrow lookups send the video ID to `sponsor.ajay.app` when those features are on.
+
+The interface is in `src/renderer/`. The Tauri shell and Windows commands are in `src-tauri/`.
+
+## Build from source
+
+You need Rust, the Tauri CLI and the Windows build tools Tauri asks for.
 
 ```sh
 cargo test --workspace
@@ -54,29 +68,25 @@ cargo tauri build
 Renderer tests run with Node:
 
 ```sh
-node --test src/renderer/yt-bridge.test.mjs src/renderer/yt-state.test.mjs \
-  src/renderer/yt-home.test.mjs src/renderer/yt-player.test.mjs \
-  src/renderer/yt-watch.test.mjs src/renderer/yt-library.test.mjs
+node --test src/renderer/*.test.mjs
 ```
 
-Windows installers are built by GitHub Actions (`.github/workflows/build.yml`)
-on pushes to `main`/`master` and on `v*` tags.
+Release installers are built by GitHub Actions when a `v*` tag is pushed. The workflow publishes the NSIS and MSI files straight to the GitHub Release. It does not keep Actions artifacts.
 
-Before any release, run `bash scripts/verify-version.sh [vX.Y.Z]` — it fails
-unless `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and `Cargo.lock`
-all carry the same version (and the tag, when given).
+Before a release, check that every version file agrees:
+
+```sh
+bash scripts/verify-version.sh v1.3.24
+```
 
 ## Credits
 
-- **ytm-rs / Aeri** by grapedjuice (GPL-3.0): the QuickJS EJS player solver
-  (`youtube-core/src/jsc.rs` + `assets/ejs/`) and the `SAPISIDHASH` session
-  pattern come from it. Its GPL-3.0 `LICENSE` is at the repository root.
-- **Liquid Glass shell**: the glass sidebar, topbar and theme system the UI
-  is built on.
-- **SponsorBlock** (`sponsor.ajay.app`) for the skip-segment data.
-- **hls.js** (Apache-2.0) for HLS playback in the renderer
-  (`src/renderer/vendor/hls.min.js`).
+- [Aeri](https://github.com/grapedjuice/aeri) by grapedjuice, for the player solver and session signing pattern used in `youtube-core/`
+- [SponsorBlock](https://sponsor.ajay.app/) for segment and DeArrow data
+- [hls.js](https://github.com/video-dev/hls.js) for HLS playback
 
 ## License
 
-GPL-3.0 (because of the ytm-rs GPL-3.0 code ported into `youtube-core`).
+GPL-3.0. See [LICENSE](LICENSE).
+
+This is an unofficial client. It is not affiliated with YouTube or Google.

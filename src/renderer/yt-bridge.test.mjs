@@ -99,7 +99,7 @@ test("action, login, proxy, download, probe commands", async () => {
   await youtube.suggest("ban");
   assert.deepEqual(calls[0], { cmd: "yt_action", args: { action: { kind: "like", videoId: "v1" } } });
   assert.deepEqual(calls[2], { cmd: "yt_login_cookie", args: { cookie: "SID=a; SAPISID=k" } });
-  assert.deepEqual(calls[9].args, { videoId: "v1", maxHeight: 720, audioOnly: false, subtitleLang: null, audioItag: null, audioTrackId: null });
+  assert.deepEqual(calls[9].args, { videoId: "v1", maxHeight: 720, audioOnly: false, subtitleLang: null, audioItag: null, audioTrackId: null, subtitleLangs: null, subtitleFormat: null, saveThumbnail: null, videoCodec: null, allowedCodecs: null, markWatched: false });
   assert.deepEqual(calls[14].args, { query: "ban" });
 });
 
@@ -112,9 +112,9 @@ test("download pause/resume and start options reach the yt commands", async () =
   await youtube.downloadCancel("v1");
   assert.deepEqual(calls[0], {
     cmd: "yt_download_start",
-    args: { videoId: "v1", maxHeight: 1080, audioOnly: true, subtitleLang: "bn", audioItag: 251, audioTrackId: "hi.5" },
+    args: { videoId: "v1", maxHeight: 1080, audioOnly: true, subtitleLang: "bn", audioItag: 251, audioTrackId: "hi.5", subtitleLangs: null, subtitleFormat: null, saveThumbnail: null, videoCodec: null, allowedCodecs: null, markWatched: false },
   });
-  assert.deepEqual(calls[1].args, { videoId: "v2", maxHeight: null, audioOnly: false, subtitleLang: "", audioItag: null, audioTrackId: null });
+  assert.deepEqual(calls[1].args, { videoId: "v2", maxHeight: null, audioOnly: false, subtitleLang: "", audioItag: null, audioTrackId: null, subtitleLangs: null, subtitleFormat: null, saveThumbnail: null, videoCodec: null, allowedCodecs: null, markWatched: false });
   assert.deepEqual(calls[2], { cmd: "yt_download_pause", args: { id: "v1" } });
   assert.deepEqual(calls[3], { cmd: "yt_download_resume", args: { id: "v1" } });
   assert.deepEqual(calls[4], { cmd: "yt_download_cancel", args: { id: "v1" } });

@@ -96,7 +96,6 @@ export const SETTINGS_INDEX = [
   { page: "general", label: "Proxy", hint: "http socks5 host port network" },
   { page: "playback", label: "DeArrow", hint: "clickbait titles thumbnails sponsorblock" },
   { page: "playback", label: "Autoplay next video", hint: "auto next countdown" },
-  { page: "playback", label: "Ambient glow", hint: "glow behind player" },
   { page: "playback", label: "Thumbnail preview", hint: "seekbar frame preview" },
   { page: "playback", label: "Picture-in-picture on minimize", hint: "auto pip minimise mini player window" },
   { page: "playback", label: "Playback diagnostics", hint: "resolution codec bitrate dropped frames truth line player menu" },
@@ -211,7 +210,7 @@ export function renderAccountSection(status, account) {
 
 /** The playback section: default quality, SponsorBlock, and the
  *  player toggles that also live in the player settings popup
- *  (autoplay-next, ambient glow, thumbnail preview). */
+ *  (autoplay-next, thumbnail preview). */
 export function renderPlaybackSection(maxHeight, sponsorBlock, extra = {}) {
   const pref = normalizeQualityPref(maxHeight);
   // A stored cap outside the list (hand-edited / imported backup)
@@ -250,13 +249,6 @@ export function renderPlaybackSection(maxHeight, sponsorBlock, extra = {}) {
         "Autoplay next video",
         "When a video ends, the next one in Up next starts after a short countdown you can cancel.",
         extra.autoplayNext !== false
-      ) +
-      `<div class="stg-divider"></div>` +
-      toggleRow(
-        "yt-setting-ambient",
-        "Ambient glow",
-        "A soft colour glow behind the player that follows the video. Off by default.",
-        extra.ambient === true
       ) +
       `<div class="stg-divider"></div>` +
       toggleRow(
@@ -840,7 +832,6 @@ async function openSettingsInner(deps, startPage) {
         try { autoplayNext = !["off", "0"].includes(localStorage.getItem("yt.autoplay-next")); } catch { /* ignore */ }
         return renderPlaybackSection(state.maxHeight ?? 0, state.sponsorBlock !== false, {
           autoplayNext,
-          ambient: playerPrefs.ambient === true,
           seekPreview: playerPrefs.seekPreview,
           autoPip: playerPrefs.autoPip,
           playbackDiagnostics: playerPrefs.playbackDiagnostics === true,
@@ -1140,7 +1131,7 @@ async function openSettingsInner(deps, startPage) {
       setKeepScreenOnEnabled(localStorage, e.target.checked);
       window.dispatchEvent(new CustomEvent(MEDIA_PREFS_EVENT));
     });
-    for (const [id, key] of [["#yt-setting-ambient", "ambient"], ["#yt-setting-preview", "seekPreview"], ["#yt-setting-auto-pip", "autoPip"], ["#yt-setting-playback-diagnostics", "playbackDiagnostics"]]) {
+    for (const [id, key] of [["#yt-setting-preview", "seekPreview"], ["#yt-setting-auto-pip", "autoPip"], ["#yt-setting-playback-diagnostics", "playbackDiagnostics"]]) {
       column.querySelector(id)?.addEventListener("change", (e) => {
         try {
           const prefs = JSON.parse(localStorage.getItem("youtube.player.prefs") || "{}");

@@ -384,7 +384,6 @@ function build() {
     aspect: ASPECTS.some((a) => a[0] === prefs().aspect) ? prefs().aspect : "fit",
     cinema: prefs().cinema === true,
     speed: normalizeSpeed(prefs().speed),
-    ambient: prefs().ambient === true,
     seekPreview: prefs().seekPreview !== false,
     autoPip: prefs().autoPip !== false,
     playbackDiagnostics: playbackDiagnosticsEnabled(prefs()),
@@ -396,7 +395,7 @@ function build() {
     countdown: null, scrubbing: false, hasPlayed: false,
     _forcedEnded: false, _endedHandled: false,
     _idle: null, _lastWake: 0, _overChrome: false, _toastTimer: null,
-    _spinnerTimer: null, _ambientTimer: null, _ambientRgb: null, _ambientTainted: false,
+    _spinnerTimer: null,
     _previewVideo: null, _previewAt: 0,
   };
   P = p;
@@ -460,9 +459,7 @@ function build() {
   p.topActions.append(p.incognitoPill, p.aspectBtn, $("p-subs"), $("p-settings"));
   root.querySelector(".player-sub").append(p.topActions);
 
-  // Ambient layer + loading stage + next card + mini bar/up-next.
-  p.ambientEl = el("div", { class: "p-ambient", "aria-hidden": "true" });
-  video.after(p.ambientEl);
+  // Loading stage + next card + mini bar/up-next.
   p.spinner = $("p-spinner");
   p._spinnerHome = p.spinner.nextElementSibling;
   p.loadPoster = el("div", { class: "p-load-poster", "aria-hidden": "true" });
@@ -477,7 +474,7 @@ function build() {
   p.loadBackBtn = el("button", { id: "p-load-back", class: "p-back p-load-back", type: "button", title: "Back (Esc)", "aria-label": "Back", html: icon("chevronLeft", 18) });
   p.loadEl = el("div", { class: "p-loading", hidden: true }, p.loadPoster, p.loadBackBtn,
     el("div", { class: "p-load-card" }, p.loadArt, p.loadStatus));
-  p.ambientEl.after(p.loadEl);
+  video.after(p.loadEl);
 
   p.nextTitleEl = el("div", { class: "p-next-title" });
   p.nextCountEl = el("div", { class: "p-next-count", "aria-live": "polite" });
@@ -564,7 +561,6 @@ function build() {
     p._cueResizeObs.observe(shell);
   }
   paintAspect();
-  root.classList.toggle("ambient-on", p.ambient);
 
   // Volume / mute persisted (AniFam prefs shape, YouTube key).
   const saved = prefs();
@@ -581,12 +577,9 @@ function build() {
   wireWindowMinimize();
   window.addEventListener("yt:player-prefs", () => {
     const pr = prefs();
-    p.ambient = pr.ambient === true;
     p.seekPreview = pr.seekPreview !== false;
     p.autoPip = pr.autoPip !== false;
     p.playbackDiagnostics = playbackDiagnosticsEnabled(pr);
-    p.root.classList.toggle("ambient-on", p.ambient);
-    ambientSync();
     if (!p.seekPreview) stopPreview();
     // Settings -> Player (features 3 + 10): default speed / aspect /
     // subtitle style apply to the video on screen at once, not only
@@ -645,11 +638,11 @@ function wireChrome() {
     savePrefs({ volume: v.volume, muted: v.muted });
   });
 
-  v.addEventListener("play", () => { claimAudio("watch"); if (p.countdown) dismissCountdown(); if ((v.currentTime || 0) < (v.duration || Infinity) - 2) { p._forcedEnded = false; p._endedHandled = false; } paintPlay(); wake(); ambientSync(); });
+  v.addEventListener("play", () => { claimAudio("watch"); if (p.countdown) dismissCountdown(); if ((v.currentTime || 0) < (v.duration || Infinity) - 2) { p._forcedEnded = false; p._endedHandled = false; } paintPlay(); wake(); });
   window.addEventListener(AUDIO_OWNER_EVENT, (e) => {
     if (e.detail?.owner && e.detail.owner !== "watch") pauseSessionAudio();
   });
-  v.addEventListener("pause", () => { paintPlay(); wake(true); ambientSync(); });
+  v.addEventListener("pause", () => { paintPlay(); wake(true); });
   v.addEventListener("waiting", () => { if (!checkPlaybackEnd(true)) spinnerArm(); });
   v.addEventListener("playing", () => { p.hasPlayed = true; p.playbackFailed = false; spinnerHide(); shellSwitching(false); });
   v.addEventListener("canplay", () => { p.hasPlayed = true; spinnerHide(); shellSwitching(false); clearSwitchPoster(); });
@@ -751,7 +744,6 @@ function wireChrome() {
     }
     if (!document.fullscreenElement) { p._wasFullscreen = false; p._leavingFullscreen = false; }
   });
-  document.addEventListener("visibilitychange", () => ambientSync());
 }
 
 function onKey(e) {
@@ -1355,49 +1347,6 @@ function selectCaption(index) {
   applyCaptions();
 }
 
-/* ------------------------------ ambient ------------------------------ */
-
-function ambientSync() {
-  const run = P.ambient && P.session && !P.mini && !P.pipOut && !document.hidden && !P.video.paused;
-  if (run && !P._ambientTimer) {
-    sampleAmbient();
-    P._ambientTimer = setInterval(sampleAmbient, 1000);
-  } else if (!run && P._ambientTimer) {
-    clearInterval(P._ambientTimer);
-    P._ambientTimer = null;
-  }
-}
-function sampleAmbient() {
-  try {
-    if (!P._ambientCanvas) {
-      P._ambientCanvas = document.createElement("canvas");
-      P._ambientCanvas.width = 16;
-      P._ambientCanvas.height = 9;
-    }
-    const ctx = P._ambientCanvas.getContext("2d", { willReadFrequently: true });
-    ctx.drawImage(P.video, 0, 0, 16, 9);
-    const data = ctx.getImageData(0, 0, 16, 9).data; // throws when tainted
-    let r = 0, g = 0, b = 0, n = 0;
-    for (let i = 0; i < data.length; i += 16) { r += data[i]; g += data[i + 1]; b += data[i + 2]; n++; }
-    const target = [r / n, g / n, b / n];
-    P._ambientRgb = P._ambientRgb ? P._ambientRgb.map((x, i) => x + (target[i] - x) * 0.4) : target;
-    const [pr, pg, pb] = P._ambientRgb.map((x) => Math.round(x));
-    P.ambientEl.style.setProperty("--ambient-rgb", `${pr} ${pg} ${pb}`);
-  } catch {
-    // Cross-origin stream taints the canvas: fall back to the
-    // thumbnail's average through the Rust palette sampler.
-    if (P._ambientTainted) return;
-    P._ambientTainted = true;
-    const thumb = P.session?.thumb;
-    if (thumb && window.desktop?.posterPalette) {
-      window.desktop.posterPalette(thumb).then((pal) => {
-        const c = pal?.dominant || pal?.[0];
-        if (c) P.ambientEl.style.setProperty("--ambient-rgb", `${c.r} ${c.g} ${c.b}`);
-      }).catch(() => {});
-    }
-  }
-}
-
 /* ------------------------------ settings sheet ------------------------------ */
 
 function openMenu() {
@@ -1613,13 +1562,7 @@ function paintMenu() {
   const sbNote = state.sponsorBlock && !cats.length
     ? el("div", { class: "pm-empty pm-subs-note" }, "No sponsor segments on this video") : null;
 
-  const ambientRow = el("div", { class: "pm-ambient-row" },
-    el("div", { class: "pm-field" },
-      el("span", { class: "pm-field-label" }, "Ambient glow"),
-      el("div", { class: "pm-chips" },
-        chip("Off", !P.ambient, () => setAmbient(false)),
-        chip("On", P.ambient, () => setAmbient(true)))));
-  const previewRow = el("div", { class: "pm-ambient-row" },
+  const previewRow = el("div", { class: "pm-toggle-row" },
     el("div", { class: "pm-field" },
       el("span", { class: "pm-field-label" }, "Thumbnail preview"),
       el("div", { class: "pm-chips" },
@@ -1630,7 +1573,7 @@ function paintMenu() {
   // Keyboard shortcuts. The SponsorBlock Off/On row stays in the
   // play group; only the collapsible Skip box moves down.
   const groups = [
-    group("play", null, speedField, qualityField, qualityNote, subsRow, langSelect, subsNote, sbRow, sbNote, ambientRow, previewRow),
+    group("play", null, speedField, qualityField, qualityNote, subsRow, langSelect, subsNote, sbRow, sbNote, previewRow),
     subsOn && subs.length ? subStyleGroup() : null,
     sbCats ? group("skip", null, sbCats) : null,
     group("keys", null, keysToggle(), P.keysOpen ? keysGuide() : null),
@@ -1647,13 +1590,6 @@ function setSponsor(on) {
   setSponsorBlock(on);
   P.engine?.setSponsorBlock(on, P.session?.sponsorSegments);
   P.session?.onSponsorChange?.(on);
-  paintMenu();
-}
-function setAmbient(on) {
-  P.ambient = on;
-  savePrefs({ ambient: on });
-  P.root.classList.toggle("ambient-on", on);
-  ambientSync();
   paintMenu();
 }
 function subStyleGroup() {
@@ -1978,7 +1914,6 @@ export function enterMini() {
   p.miniTitleEl.textContent = p.session.details?.title || "";
   applyMiniPos();
   paintPlay();
-  ambientSync();
   syncSurface();
   p.session.onMiniChange?.(true);
 }
@@ -2012,7 +1947,6 @@ function leaveMiniToSlot(slot) {
   p.root.hidden = false;
   syncSurface();
   wake();
-  ambientSync();
 }
 /** Move the live player into a watch slot right now (mini expand /
  *  back): the page paints with the video already in place instead
@@ -2254,7 +2188,6 @@ async function openPip(autoFrom) {
   p.video.pause();
   p.engine?.audioEl?.pause?.();
   closeMenu();
-  ambientSync();
   p.session.onMiniChange?.(true);
   return true;
 }
@@ -2295,7 +2228,6 @@ export async function handoffSessionToPip(session, opts = {}) {
   syncSurface();
   p.video.pause();
   closeMenu();
-  ambientSync();
   paintTitles();
   session.onMiniChange?.(true);
   return true;
@@ -2627,7 +2559,6 @@ export async function openSession(session, slot, opts = {}) {
   paintMarks();
   syncSurface();
   wake();
-  ambientSync();
   return session;
 }
 function enterMiniKeep() {
@@ -2680,7 +2611,6 @@ export function closeSession() {
   $("p-marks").replaceChildren();
   document.body.append(p.root);
   p.root.hidden = true;
-  ambientSync();
   // Features 2/19: overlay cleared, media keys unbound, wake lock
   // and native keep-awake released (yt-media.js).
   mediaController().clear();
