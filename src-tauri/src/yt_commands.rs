@@ -581,7 +581,7 @@ pub async fn yt_login_device_code(state: State<'_, YtState>) -> Result<serde_jso
 /// Android sign-in, step 2: poll Google until the user approves the code
 /// (or cancels / it expires), then save the OAuth session.
 #[tauri::command]
-pub async fn yt_login_device_poll(state: State<'_, YtState>) -> Result<YtStatus, String> {
+pub async fn yt_login_device_poll(app: AppHandle, state: State<'_, YtState>) -> Result<YtStatus, String> {
     let (device_code, interval) = state
         .pending_device
         .lock()
@@ -603,7 +603,7 @@ pub async fn yt_login_device_poll(state: State<'_, YtState>) -> Result<YtStatus,
         match youtube_core::youtube::login::poll_device_token(&state.http, &device_code).await {
             Ok(Some(tokens)) => {
                 let session = Session::new_oauth(tokens.refresh_token, tokens.access_token, tokens.expires_in_secs);
-                break save_oauth_session(&state, session).await;
+                break save_oauth_session(&app, &state, session).await;
             }
             Ok(None) => tokio::time::sleep(Duration::from_secs(interval.max(1))).await,
             Err(e) => break Err(format!("login_failed: {e}")),
@@ -620,7 +620,7 @@ pub async fn yt_login_device_poll(state: State<'_, YtState>) -> Result<YtStatus,
 
 /// Saves a device-code OAuth session after checking YouTube answers
 /// account calls for it (same definitive-signed-out rule as cookies).
-async fn save_oauth_session(state: &YtState, session: Session) -> Result<YtStatus, String> {
+async fn save_oauth_session(app: &AppHandle, state: &YtState, session: Session) -> Result<YtStatus, String> {
     match youtube_core::youtube::account::account(&state.client, Some(&session)).await {
         Ok(info)
             if info.name.is_none()
@@ -724,10 +724,16 @@ async fn save_login_cookie(app: &AppHandle, state: &YtState, cookie: String) -> 
             if session.has_cookie("LOGIN_INFO") { "present" } else { "missing" }
         ));
     }
+    let cookie_saved = session.cookie().to_owned();
     state.set_session(Some(session));
     if Session::load(&state.session_dir).is_none() {
         return Err("login_failed: signed in but the session could not be saved on this device".to_owned());
     }
+    // Mirror into Android SharedPreferences: the file alone did
+    // not survive restart on the test phone (beta.4/beta.5).
+    #[cfg(target_os = "android")]
+    crate::signin::mirror_save(app, &cookie_saved);
+    let _ = app;
     Ok(status_of(state))
 }
 
