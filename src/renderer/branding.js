@@ -223,6 +223,11 @@ export function applyBranding() {
     document.querySelectorAll(".p-tb-mark").forEach((el) => {
       el.src = markSrc;
     });
+    // Android top bar: the big logo + name the user picked, always
+    // the theme logo (not the square app-icon art).
+    document.querySelectorAll(".android-brand .mark").forEach((el) => {
+      el.src = themeLogo;
+    });
     document.querySelectorAll(".brand-wordmark, .p-tb-wordmark").forEach((el) => {
       if (headerSrc) {
         el.src = headerSrc;

@@ -428,9 +428,14 @@ async fn run_login_mobile(app: &AppHandle, cancel: Arc<AtomicBool>) -> (Outcome,
                 "if(!document.getElementById('yt-safe-area')){var s=document.createElement('style');s.id='yt-safe-area';s.textContent='body{padding-top:max(env(safe-area-inset-top,0px),28px)!important;box-sizing:border-box}';document.documentElement.appendChild(s)}",
             );
         }
-        let on_youtube = current
-            .as_ref()
-            .is_some_and(|u| u.host_str() == Some("www.youtube.com"));
+        // Mobile UA: www.youtube.com redirects to m.youtube.com, so
+        // accepting only www left the WebView on the official web
+        // interface forever and the session was never captured
+        // (beta.7 phone test). Any youtube.com host counts.
+        let on_youtube = current.as_ref().is_some_and(|u| {
+            u.host_str()
+                .is_some_and(|h| h == "youtube.com" || h.ends_with(".youtube.com"))
+        });
         if !on_youtube {
             continue;
         }
@@ -443,6 +448,7 @@ async fn run_login_mobile(app: &AppHandle, cancel: Arc<AtomicBool>) -> (Outcome,
         let mut pairs: Vec<(String, String)> = Vec::new();
         for url in [
             home.clone(),
+            tauri::Url::parse("https://m.youtube.com/").unwrap(),
             tauri::Url::parse("https://www.google.com/").unwrap(),
             tauri::Url::parse("https://accounts.google.com/").unwrap(),
         ] {

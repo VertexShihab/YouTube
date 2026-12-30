@@ -216,3 +216,11 @@ test("Android UI CSS layer is scoped to html.android and has the app shell", () 
   assert.match(indexHtml, /id="android-nav"/);
   assert.match(indexHtml, /class="android-brand"/);
 });
+
+test("beta.8: nav hide selectors need the rvx class on Android too", () => {
+  const css = readFileSync(new URL("./styles-rvx.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /, html\.android #android-nav/);
+  assert.match(css, /html\.android\.rvx-hide-nav-shorts #android-nav/);
+  const android = readFileSync(new URL("./styles-android.css", import.meta.url), "utf8");
+  assert.match(android, /html\.android \*::-webkit-scrollbar/);
+});

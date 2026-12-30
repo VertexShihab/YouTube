@@ -215,7 +215,7 @@ export function thumbImg(video, thumb, { portrait = false, eager = false, priori
     `<img src="${escapeHtml(src)}"` +
     (srcset ? ` srcset="${srcset}" sizes="${sizes}"` : "") +
     (fallbacks.length ? ` data-thumb-fallback="${escapeHtml(fallbacks.join("|"))}"` : "") +
-    ` alt="" loading="${eager || priority ? "eager" : "lazy"}"` +
+    ` alt="" loading="${eager || priority || (typeof document !== "undefined" && document.documentElement.classList.contains("android")) ? "eager" : "lazy"}"` +
     (priority ? ` fetchpriority="high"` : "") +
     ` decoding="async" referrerpolicy="no-referrer" />`
   );
@@ -946,8 +946,15 @@ export function defaultChipIndex(chips) {
 /** Chip row; chips carry backend continuation tokens. */
 export function renderChips(chips, activeIndex = defaultChipIndex(chips)) {
   if (getRvx().hideChips) return "";
-  const list = Array.isArray(chips) ? chips : [];
-  if (!list.length) return "";
+  let list = Array.isArray(chips) ? chips : [];
+  if (!list.length) {
+    // Signed-out home often returns no chip row at all (beta.7:
+    // Music shelf first, no chips). Show the standard row so the
+    // mobile home still reads like YouTube; empty params reload
+    // the plain feed.
+    list = ["All", "Music", "Gaming", "News", "Sports", "Live", "Podcasts"]
+      .map((label) => ({ label, params: "" }));
+  }
   return (
     `<div class="yt-chips-wrap">` +
     `<div class="yt-chips" role="tablist" aria-label="Feed filters">` +

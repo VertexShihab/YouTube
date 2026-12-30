@@ -37,8 +37,8 @@ html.android:not([data-route="watch"]):not([data-route="shorts"]) #view {
 /* Top app bar: brand on the left, search + account on the right. The
    window's status bar area is padded with the top safe-area inset. */
 html.android #topbar {
-  height: calc(56px + env(safe-area-inset-top, 0px));
-  padding: calc(env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) 0 calc(14px + env(safe-area-inset-left, 0px));
+  height: calc(56px + max(env(safe-area-inset-top, 0px), 28px));
+  padding: calc(max(env(safe-area-inset-top, 0px), 28px)) calc(8px + env(safe-area-inset-right, 0px)) 0 calc(14px + env(safe-area-inset-left, 0px));
   background: var(--bg);
   border-bottom: 0;
   gap: 2px;
@@ -59,7 +59,7 @@ html.android .android-brand {
   text-decoration: none;
   -webkit-tap-highlight-color: transparent;
 }
-html.android .android-brand .mark { display: block; width: 26px; height: 26px; object-fit: contain; }
+html.android .android-brand .mark { display: block; width: 32px; height: 23px; object-fit: contain; }
 html.android .android-brand .brand-word {
   font-size: 19px;
   font-weight: 800;
@@ -727,18 +727,18 @@ html.android .stg {
   backdrop-filter: none;
   box-shadow: none;
   grid-template:
-    "head" calc(56px + env(safe-area-inset-top, 0px))
+    "head" calc(56px + max(env(safe-area-inset-top, 0px), 28px))
     "nav" minmax(0, 1fr)
     / minmax(0, 1fr);
 }
 html.android .stg-mobile-page .stg {
   grid-template:
-    "head" calc(56px + env(safe-area-inset-top, 0px))
+    "head" calc(56px + max(env(safe-area-inset-top, 0px), 28px))
     "body" minmax(0, 1fr)
     / minmax(0, 1fr);
 }
 html.android .stg-head {
-  padding: calc(env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) 0 calc(8px + env(safe-area-inset-left, 0px));
+  padding: calc(max(env(safe-area-inset-top, 0px), 28px)) calc(8px + env(safe-area-inset-right, 0px)) 0 calc(8px + env(safe-area-inset-left, 0px));
   gap: 4px;
   border-bottom: 0;
   font-size: 19px;
@@ -879,3 +879,7 @@ html.android .stg-card { border-radius: 18px; background: var(--raised, var(--ca
 html.android .stg-row { min-height: 56px; }
 html.android .stg-sw input:checked + .track { background: var(--rvx-accent); border-color: var(--rvx-accent); }
 html.android[data-theme="dark"] .stg-sw input:checked + .track::after { background: #142100; }
+
+/* Mobile: no visible scrollbars anywhere (beta.7 phone test). */
+html.android * { scrollbar-width: none !important; }
+html.android *::-webkit-scrollbar { width: 0 !important; height: 0 !important; display: none !important; }

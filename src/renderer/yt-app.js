@@ -306,7 +306,7 @@ function openAccountMenu(anchor) {
       { header: { name: "You're not signed in", sub: "Sign in for your feed, subscriptions and history" } },
       { label: "Sign in with Google", icon: "user", onClick: () => doSignIn() },
       { label: isIncognito() ? "Turn off incognito" : "Turn on incognito", icon: "shield", hint: isIncognito() ? "On" : "", onClick: () => toggleIncognito() },
-      { label: "Settings", icon: "gear", hint: "Ctrl+,", onClick: () => openSettingsSheet() },
+      { label: "Settings", icon: "gear", hint: document.documentElement.classList.contains("android") ? "" : "Ctrl+,", onClick: () => openSettingsSheet() },
     ], { width: 300 });
     return;
   }
@@ -324,7 +324,7 @@ function openAccountMenu(anchor) {
     { label: "History", icon: "clock", onClick: () => { location.hash = "#/history"; } },
     { label: "Downloads", icon: "download", onClick: () => { location.hash = "#/downloads"; } },
     { label: isIncognito() ? "Turn off incognito" : "Turn on incognito", icon: "shield", hint: isIncognito() ? "On" : "", onClick: () => toggleIncognito() },
-    { label: "Settings", icon: "gear", hint: "Ctrl+,", onClick: () => openSettingsSheet() },
+    { label: "Settings", icon: "gear", hint: document.documentElement.classList.contains("android") ? "" : "Ctrl+,", onClick: () => openSettingsSheet() },
   ];
   const channels = Array.isArray(info.channels) ? info.channels : [];
   if (channels.length > 1) {
