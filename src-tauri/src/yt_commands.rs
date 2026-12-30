@@ -26,6 +26,7 @@ use tauri_plugin_opener::OpenerExt;
 use youtube_core::youtube::clients::{VISIONOS, WEB};
 use youtube_core::youtube::innertube::InnertubeClient;
 use youtube_core::youtube::jsc::{Script, Solver};
+#[cfg(desktop)]
 use youtube_core::youtube::login::{Outcome, FLAG as LOGIN_FLAG};
 use youtube_core::youtube::models::{
     AccountInfo, ChannelPage, Comment, CommentsPage, DearrowBranding, HomePage,

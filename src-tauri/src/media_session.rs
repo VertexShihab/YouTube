@@ -31,13 +31,18 @@
 //! success before SMTC exists would clear the page session and
 //! leave nobody owning the keys.
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+#[cfg(target_os = "windows")]
+use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Renderer -> native session snapshot (yt-media.js nativePayload).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+// Fields are read only by the Windows SMTC thread; off Windows the
+// payload is accepted and dropped, so they look dead there.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub struct MediaPayload {
     pub title: String,
     pub artist: String,
@@ -56,6 +61,7 @@ pub struct MediaPayload {
 /// Native -> renderer media-key event (`media:key`).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg(target_os = "windows")]
 struct MediaKeyEvent {
     action: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,6 +71,8 @@ struct MediaKeyEvent {
 }
 
 #[derive(Clone)]
+// The Update payload is consumed only by the Windows SMTC thread.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 enum Msg {
     Update(Option<MediaPayload>),
     KeepAwake(bool),
@@ -75,10 +83,12 @@ enum Msg {
 /// `Duration::from_secs_f64` panics on non-finite or overflowing
 /// input — one such payload used to kill the media thread, which
 /// also stranded keep-awake in whatever state it was in.
+#[cfg(any(target_os = "windows", test))]
 const MAX_SECS: f64 = 30.0 * 24.0 * 3600.0;
 
 /// A finite, non-negative, bounded seconds value from whatever
 /// the renderer sent (NaN and negatives become 0).
+#[cfg(any(target_os = "windows", test))]
 fn safe_secs(secs: f64) -> f64 {
     if secs.is_finite() {
         secs.clamp(0.0, MAX_SECS)
@@ -89,6 +99,7 @@ fn safe_secs(secs: f64) -> f64 {
 
 /// Position clamped into the duration when the duration is known
 /// (SMTC rejects a position past the end); unbounded otherwise.
+#[cfg(any(target_os = "windows", test))]
 fn safe_position(position_secs: f64, duration_secs: f64) -> f64 {
     let position = safe_secs(position_secs);
     let duration = safe_secs(duration_secs);

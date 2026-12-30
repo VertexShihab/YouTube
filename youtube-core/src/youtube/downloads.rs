@@ -980,9 +980,6 @@ pub fn vtt_to_srt(vtt: &str) -> String {
     }
     out
 }
-async fn download_subtitle(http: &reqwest::Client, dir: &Path, id: &str, sub: &SubtitleChoice) {
-    download_subtitle_format(http, dir, id, sub, "vtt", true).await;
-}
 async fn download_subtitle_format(http: &reqwest::Client, dir: &Path, id: &str, sub: &SubtitleChoice, format: &str, primary: bool) {
     if sub.url.is_empty() { return; }
     let ext = if format == "srt" { "srt" } else { "vtt" };

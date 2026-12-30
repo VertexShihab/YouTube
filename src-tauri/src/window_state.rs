@@ -26,13 +26,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, Window};
+use tauri::{AppHandle, Window};
+#[cfg(desktop)]
+use tauri::Manager;
 
 /// File inside the app data directory.
 const FILE: &str = "window-state.json";
 
 /// The config window's minimum size (`tauri.conf.json` minWidth/minHeight).
+#[cfg(any(desktop, test))]
 const MIN_WIDTH: f64 = 940.0;
+#[cfg(any(desktop, test))]
 const MIN_HEIGHT: f64 = 620.0;
 
 /// How long geometry must settle before it is written.
@@ -57,6 +61,7 @@ impl Default for WindowState {
 }
 
 impl WindowState {
+    #[cfg(any(desktop, test))]
     fn is_sane(&self) -> bool {
         [self.x, self.y, self.width, self.height].iter().all(|v| v.is_finite()) && self.width > 0.0 && self.height > 0.0
     }
@@ -64,6 +69,7 @@ impl WindowState {
 
 /// One monitor's work area, in logical units.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg(any(desktop, test))]
 pub struct MonitorRect {
     pub x: f64,
     pub y: f64,
@@ -73,6 +79,7 @@ pub struct MonitorRect {
 
 /// Clamps `state` so the window is usable on `monitors` (work areas, first
 /// = primary). Pure, so the geometry rules are unit-tested without a GUI.
+#[cfg(any(desktop, test))]
 pub fn clamp_to_monitors(state: WindowState, monitors: &[MonitorRect]) -> WindowState {
     let mut out = state;
     // Launch is always windowed, whatever an older build saved.
@@ -147,6 +154,7 @@ impl Geometry {
         }
     }
 
+    #[cfg(desktop)]
     fn of_webview(window: &tauri::WebviewWindow) -> Self {
         Self {
             fullscreen: window.is_fullscreen().unwrap_or(false),

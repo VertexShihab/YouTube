@@ -71,6 +71,20 @@ if (!gradle.includes('signingConfigs')) {
 `);
   changed++;
 }
+// 2b. Java 17 compile options: the generated template still targets
+// Java 8, which javac 21 warns is obsolete on every build. The app
+// module only; Tauri's own library module keeps its template value.
+const java8 = [
+  [/JavaVersion\.VERSION_1_8/g, 'JavaVersion.VERSION_17'],
+  [/jvmTarget\s*=\s*"1\.8"/g, 'jvmTarget = "17"'],
+  [/jvmTarget\s*=\s*JvmTarget\.JVM_1_8/g, 'jvmTarget = JvmTarget.JVM_17'],
+];
+for (const [re, to] of java8) {
+  if (re.test(gradle)) {
+    gradle = gradle.replace(re, to);
+    changed++;
+  }
+}
 fs.writeFileSync(gradlePath, gradle);
 console.log('android-postinit: patched app/build.gradle.kts (' + changed + ' changes)');
 

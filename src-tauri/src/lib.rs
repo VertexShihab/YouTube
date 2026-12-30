@@ -645,6 +645,7 @@ fn settle_auth(app: &AppHandle, result: AuthOutcome) {
 
 /// Restore (if minimized) and focus the main window — Electron
 /// `main.js:163-186` does this only when a second-instance callback hit.
+#[cfg(desktop)]
 fn focus_main_window(app: &AppHandle) {
     show_main_window(app);
 }
@@ -1438,7 +1439,9 @@ struct PipState {
 }
 
 const PIP_LABEL: &str = "pip";
+#[cfg(desktop)]
 const PIP_WIDTH: f64 = 480.0;
+#[cfg(desktop)]
 const PIP_HEIGHT: f64 = 270.0;
 /// Extra height the Up next panel adds under the video. The settings
 /// panel (Speed + Quality only) asks for its own shorter strip.
