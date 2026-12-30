@@ -1008,6 +1008,7 @@ export function createFeedRhythm() {
     // seen, then planFeedBlocks dedupes against rhythm seen —
     // one shared set would filter the whole page back out.
     seen: new Set(),
+    titledSeen: new Set(), // titled shelf titles already emitted
   };
 }
 
@@ -1147,7 +1148,17 @@ export function planFeedBlocks(shelves, rhythm, { flush = false } = {}) {
       (v) => v?.id && !(rvx.hideLive && v.isLive) && !r.seen.has(seenKey(v.id)) && r.seen.add(seenKey(v.id))
     );
     if (!videos.length) continue;
-    const title = String(s.title || "").trim();
+    let title = String(s.title || "").trim();
+    // Continuation pages repeat titled shelves (News, Sports,
+    // News again in the beta.2 phone video): a title already
+    // emitted this session loses its header and its videos join
+    // the loose pool instead of painting the same section again.
+    if (title && !/^shorts$/i.test(title)) {
+      r.titledSeen = r.titledSeen || new Set();
+      const key = title.toLowerCase();
+      if (r.titledSeen.has(key)) title = "";
+      else r.titledSeen.add(key);
+    }
     if (isShortsShelf(s) || /^shorts$/i.test(title)) {
       r.shorts.push(...videos);
     } else if (title) {
@@ -2703,7 +2714,9 @@ export async function mountHome(root, deps = {}) {
     }
     applyDeArrow(feedEl());
     const slides = heroSlides(page);
-    if (slides.length) renderCleanups.push(wireHero(root, slides, deps));
+    // Android hides the hero; wiring it still downloaded hero thumbs
+    // on the phone's slow link and delayed the feed paint.
+    if (slides.length && !isAndroid()) renderCleanups.push(wireHero(root, slides, deps));
     renderCleanups.push(wireHoverPreview(root, { api, onSave: deps.onSave }));
     renderCleanups.push(wireChipsScroll(root));
     const sentinel = root.querySelector("#yt-home-sentinel");

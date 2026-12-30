@@ -121,8 +121,13 @@ jobs:
 
             ## What's new
 
-            - Fixed Google sign-in on Android. Google blocks sign-in inside an embedded WebView, so the app now shows a short code: open youtube.com/activate in your browser, enter the code, pick your account and tap Allow. The app signs in by itself after that.
-            - Added a cookie sign-in fallback on the same screen.
+            - Sign-in sheet now opens first and shows the real error with a Retry button if Google cannot be reached, instead of a bare "Sign-in failed" toast. The code request also retries once on a dropped connection.
+            - Fixed the double YouTube logo in the top bar.
+            - Install dialog now shows the same app icon as the launcher.
+            - Light mode background is plain white now, no pink tint.
+            - Home no longer repeats the same section (News, Sports, News again) while scrolling.
+            - Home paints faster on Android: the hidden hero no longer downloads thumbnails in the background.
+            - Toasts now sit above the bottom navigation instead of covering it.
 
             Download the APK below and sideload it by allowing installs from your file manager or browser when prompted.
 

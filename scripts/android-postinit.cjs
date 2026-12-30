@@ -168,6 +168,14 @@ if (fs.existsSync(brandSrc) && fs.existsSync(resDir)) {
           aliases +
           '\n    </application>'
       );
+      // Application-level icon too: the install dialog and app
+      // info read android:icon from <application>, not the
+      // launcher alias, so they showed the stock teal/yellow
+      // icon while the launcher showed Revancify Red.
+      if (defaultIcon) {
+        manifest = manifest.replace(/android:icon="@mipmap\/ic_launcher"/g, `android:icon="@mipmap/branding_${defaultIcon}"`);
+        manifest = manifest.replace(/android:roundIcon="@mipmap\/ic_launcher_round"/g, `android:roundIcon="@mipmap/branding_${defaultIcon}"`);
+      }
       fs.writeFileSync(manifestPath, manifest);
       console.log('android-postinit: added ' + (brandIds.length + 1) + ' launcher aliases to AndroidManifest.xml');
     } else {

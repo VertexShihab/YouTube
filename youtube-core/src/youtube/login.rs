@@ -257,16 +257,45 @@ fn parse_token_poll(v: &serde_json::Value) -> Result<Option<OAuthTokens>, String
 }
 
 async fn post_form(http: &reqwest::Client, url: &str, form: &[(&str, &str)]) -> Result<serde_json::Value, String> {
-    let resp = http.post(url).form(form).send().await.map_err(|e| e.without_url().to_string())?;
-    let text = resp.text().await.map_err(|e| e.without_url().to_string())?;
-    serde_json::from_str(&text).map_err(|_| "Google returned an unreadable sign-in answer".to_owned())
+    // One retry on a transport failure: phone networks drop the
+    // first connection often enough that a single attempt read as
+    // an instant "Sign-in failed" (beta.2 phone test). The error
+    // keeps Google's status/description so the sheet can show the
+    // real reason instead of a bare failure toast.
+    let mut last_err = String::new();
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+        }
+        let resp = match http.post(url).form(form).send().await {
+            Ok(r) => r,
+            Err(e) => { last_err = e.without_url().to_string(); continue; }
+        };
+        let status = resp.status();
+        let text = match resp.text().await {
+            Ok(t) => t,
+            Err(e) => { last_err = e.without_url().to_string(); continue; }
+        };
+        let v: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|_| format!("Google returned an unreadable sign-in answer (HTTP {})", status.as_u16()))?;
+        if !status.is_success() && v.get("error").is_none() {
+            return Err(format!("Google sign-in request failed (HTTP {})", status.as_u16()));
+        }
+        return Ok(v);
+    }
+    Err(format!("could not reach Google sign-in: {last_err}"))
 }
 
 /// Start a device-code sign-in: ask Google for the code to show.
 pub async fn request_device_code(http: &reqwest::Client) -> Result<DeviceCode, String> {
     let v = post_form(http, DEVICE_CODE_URL, &[("client_id", TV_CLIENT_ID), ("scope", TV_SCOPE)]).await?;
     if let Some(err) = v.get("error").and_then(|x| x.as_str()) {
-        return Err(format!("could not start Google sign-in ({err})"));
+        let desc = v.get("error_description").and_then(|x| x.as_str()).unwrap_or("");
+        return Err(if desc.is_empty() {
+            format!("could not start Google sign-in ({err})")
+        } else {
+            format!("could not start Google sign-in ({err}: {desc})")
+        });
     }
     parse_device_code(&v)
 }

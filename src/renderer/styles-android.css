@@ -801,3 +801,31 @@ html.android .stg-column {
 html.android .stg-page-head { display: none; }
 html.android .stg-section + .stg-section { margin-top: 22px; }
 html.android .stg-card { padding: 4px 14px; border-radius: 14px; }
+
+/* beta.3 phone-test fixes */
+/* Double brand: when the RVX header wordmark image is on, the
+   mark + text word must hide on Android too (only .side-brand
+   had this rule, so the app bar showed YouTube twice). */
+html.android[data-brand-header="1"] .android-brand .mark,
+html.android[data-brand-header="1"] .android-brand .brand-word { display: none !important; }
+/* Light mode neutral white, no pink/cream tint wash on Android. */
+html.android[data-theme="light"] {
+  --bg: #ffffff;
+  --bg-2: #f2f2f2;
+  --card: #ffffff;
+  --raised: #f2f2f2;
+}
+html.android[data-theme="light"][data-tinted="1"] {
+  --bg: #ffffff;
+  --bg-2: #f2f2f2;
+  --card: #ffffff;
+  --raised: #f2f2f2;
+}
+html.android[data-theme="light"] #view { background: var(--bg); }
+/* Toast above the bottom navigation, never covering it. */
+html.android .toast {
+  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  max-width: calc(100vw - 32px);
+  text-align: center;
+  z-index: 210;
+}

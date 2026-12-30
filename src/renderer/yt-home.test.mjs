@@ -597,6 +597,20 @@ test("rhythm: 3 rows videos, 1 row Shorts, 4 rows, 1 row, across pages", () => {
   assert.deepEqual(blockShape(end), []); // nothing held back
 });
 
+test("rhythm: repeated titled shelf loses its header on later pages", () => {
+  const rhythm = home.createFeedRhythm();
+  const page1 = home.planFeedBlocks([
+    { title: "News", videos: mkVideos("n", 4) },
+    { title: "Sports", videos: mkVideos("p", 4) },
+  ], rhythm);
+  assert.deepEqual(page1.map((b) => b.title), ["News", "Sports"]);
+  const page2 = home.planFeedBlocks([
+    { title: "News", videos: mkVideos("m", 12) },
+  ], rhythm, { flush: true });
+  assert.ok(page2.every((b) => b.title !== "News"));
+  assert.equal(page2.flatMap((b) => b.videos).length, 12);
+});
+
 test("rhythm: partial blocks buffer instead of leaving gap rows; flush emits all", () => {
   const rhythm = home.createFeedRhythm();
   const first = home.planFeedBlocks([
