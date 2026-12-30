@@ -2,9 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self' tauri: asset:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost https://*.ytimg.com https://img.youtube.com https://*.ggpht.com https://*.googleusercontent.com https://dearrow-thumb.ajay.app; media-src 'self' blob: asset: http://asset.localhost http://127.0.0.1:* https://*.googlevideo.com; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost http://127.0.0.1:* blob: https://www.youtube.com https://*.googlevideo.com https://github.com https://api.github.com https://release-assets.githubusercontent.com https://sponsor.ajay.app; font-src 'self' data:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      content="default-src 'self' tauri: asset:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost https://*.ytimg.com https://img.youtube.com https://*.ggpht.com https://*.googleusercontent.com https://dearrow-thumb.ajay.app; media-src 'self' blob: asset: http://asset.localhost https://asset.localhost http://127.0.0.1:* https://*.googlevideo.com; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost https://asset.localhost http://127.0.0.1:* blob: https://www.youtube.com https://*.googlevideo.com https://github.com https://api.github.com https://release-assets.githubusercontent.com https://sponsor.ajay.app; font-src 'self' data:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
     />
     <title>YouTube</title>
     <script src="boot.js"></script>
@@ -17,6 +18,10 @@
     <link rel="modulepreload" href="theme.js" />
     <link rel="modulepreload" href="accent.js" />
     <link rel="modulepreload" href="themes.js" />
+    <link rel="modulepreload" href="branding.js" />
+    <link rel="modulepreload" href="splash.js" />
+    <link rel="modulepreload" href="rvx-prefs.js" />
+    <link rel="modulepreload" href="yt-platform.js" />
     <link rel="preconnect" href="https://i.ytimg.com" />
     <link rel="preconnect" href="https://yt3.ggpht.com" />
     <link rel="preconnect" href="https://www.youtube.com" />
@@ -33,6 +38,9 @@
     <link rel="stylesheet" href="styles-watch.css" />
     <link rel="stylesheet" href="yt.css" />
     <link rel="stylesheet" href="styles-shorts-subs.css" />
+    <link rel="stylesheet" href="styles-branding.css" />
+    <link rel="stylesheet" href="styles-rvx.css" />
+    <link rel="stylesheet" href="styles-android.css" />
     <style>
       /* Boot-splash-only rules: the continue row is reserved only
          when boot.js knows it will exist (data-boot-continue), the
@@ -64,6 +72,9 @@
     <script type="module" src="fonts.js"></script>
     <script type="module" src="accent.js"></script>
     <script type="module" src="themes.js"></script>
+    <script type="module" src="branding.js"></script>
+    <script type="module" src="splash.js"></script>
+    <script type="module" src="rvx-prefs.js"></script>
   </head>
   <body>
     <div id="app">
@@ -78,38 +89,43 @@
              State persists (youtube.sidebar-state, restored pre-paint
              in theme.js); the toggle is wired in yt-app.js. -->
         <div class="side-brand" data-nav="#/" data-tauri-drag-region="deep" title="YouTube — Home">
-          <img class="mark" src="logo-dark.png" alt="YouTube" /><span class="brand-word">YouTube</span>
+          <img class="mark" src="logo-dark.png" alt="YouTube" /><span class="brand-word">YouTube</span><img class="brand-wordmark" alt="" hidden />
         </div>
         <nav id="nav" aria-label="Sections">
-          <a href="#/" data-nav="#/" data-icon="home" title="Home (Ctrl+1)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5" /><path d="M6 10.5V20h12v-9.5" /><path d="M10 20v-5.5h4V20" /></svg></span><span class="nav-label">Home</span></a>
-          <a href="#/shorts" data-nav="#/shorts" data-icon="bolt" title="Shorts (Ctrl+2)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3 5.5 13.5H11l-.5 7.5L18.5 10H13z" /></svg></span><span class="nav-label">Shorts</span></a>
-          <a href="#/subscriptions" data-nav="#/subscriptions" data-icon="users" title="Subscriptions (Ctrl+3)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2" /><path d="M3 20a6 6 0 0 1 12 0" /><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6M17.6 14.4A5.6 5.6 0 0 1 21 19.6" /></svg></span><span class="nav-label">Subscriptions</span></a>
-          <a href="#/library" data-nav="#/library" data-icon="bookmark" title="Library (Ctrl+4)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 3.8h11.6v17l-5.8-3.9-5.8 3.9z" /></svg></span><span class="nav-label">Library</span></a>
-          <a href="#/history" data-nav="#/history" data-icon="clock" title="History (Ctrl+5)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.2" /><path d="M12 7.4V12l3.1 1.9" /></svg></span><span class="nav-label">History</span></a>
-          <a href="#/downloads" data-nav="#/downloads" data-icon="download" title="Downloads (Ctrl+6)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11.5M7.2 10.6 12 15.4l4.8-4.8M4 20h16" /></svg></span><span class="nav-label">Downloads</span></a>
-          <a href="#/profile" data-nav="#/profile" data-icon="user" title="Profile (Ctrl+7)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.4" /><path d="M5 20a7 7 0 0 1 14 0" /></svg></span><span class="nav-label">Profile</span></a>
+          <a href="#/" data-nav="#/" data-icon="home" title="Home (Ctrl+1)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="m11.485,2.143 l-8,4.8 -2,1.2a1,1 0,0 0,1.03 1.714L3,9.567V20a2,2 0,0 0,2 2h5v-8h4v8h5a2,2 0,0 0,2 -2V9.567l0.485,0.29a1,1 0,0 0,1.03 -1.714l-2,-1.2 -8,-4.8a1,1 0,0 0,-1.03 0Z" fill="currentColor"/></svg></span><span class="nav-label">Home</span></a>
+          <a href="#/shorts" data-nav="#/shorts" data-icon="bolt" title="Shorts (Ctrl+2)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M13.636,1.004 L3.039,12.483C2.153,13.443 2.835,15 4.142,15h5.61l-1.527,6.878c-0.277,1.246 1.273,2.057 2.139,1.12l10.596,-11.48c0.887,-0.961 0.205,-2.518 -1.102,-2.518h-5.612l1.529,-6.878c0.277,-1.246 -1.272,-2.056 -2.14,-1.118Z" fill="currentColor"/></svg></span><span class="nav-label">Shorts</span></a>
+          <a href="#/subscriptions" data-nav="#/subscriptions" data-icon="users" title="Subscriptions (Ctrl+3)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M18,3a4,4 0,0 0,-3.25 1.668,6 6,0 0,1 1.6,1.202A2,2 0,1 1,18 9l-0.084,-0.002c0.112,0.662 0.112,1.339 0.001,2.001A4,4 0,1 0,18 3ZM6,3.001a4,4 0,1 0,0.083 8,6 6,0 0,1 0,-2.001 2,2 0,1 1,1.566 -3.13A6,6 0,0 1,9.25 4.668,4 4,0 0,0 6,3.001ZM12,6.001a4,4 0,1 0,0 8,4 4,0 0,0 0,-8ZM12,8.001a2,2 0,1 1,0 4,2 2,0 0,1 0,-4ZM6.344,12.011A6,6 0,0 0,0 18a1,1 0,1 0,2 0,3.998 3.998,0 0,1 5.53,-3.694l0.057,0.024 0.155,-0.1a6,6 0,0 1,-1.398 -2.219ZM18,12c-0.115,0 -0.23,0.003 -0.345,0.01a5.999,5.999 0,0 1,-1.398 2.22l0.155,0.1A3.998,3.998 0,0 1,22 18a1,1 0,0 0,2 0,6 6,0 0,0 -6,-6ZM12,15.001a6,6 0,0 0,-6 6,1 1,0 1,0 2,0 4,4 0,0 1,8 0.001,1 1,0 0,0 2,0 6,6 0,0 0,-6 -6.001Z" fill="currentColor"/></svg></span><span class="nav-label">Subscriptions</span></a>
+          <a href="#/library" data-nav="#/library" data-icon="bookmark" title="Library (Ctrl+4)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M19,2H5a2,2 0,0 0,-2 2v16.887c0,1.266 1.382,2.048 2.469,1.399L12,18.366l6.531,3.919c1.087,0.652 2.469,-0.131 2.469,-1.397V4a2,2 0,0 0,-2 -2ZM5,20.233V4h14v16.233l-6.485,-3.89 -0.515,-0.309 -0.515,0.309L5,20.233Z" fill="currentColor"/></svg></span><span class="nav-label">Library</span></a>
+          <a href="#/history" data-nav="#/history" data-icon="clock" title="History (Ctrl+5)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12,1C5.925,1 1,5.925 1,12s4.925,11 11,11 11,-4.925 11,-11S18.075,1 12,1ZM12,3a9,9 0,1 1,0 18.001A9,9 0,0 1,12 3ZM12,6a1,1 0,0 0,-1 1v5.565l0.485,0.292 3.33,2a1,1 0,0 0,1.03 -1.714L13,11.435L13,7a1,1 0,0 0,-1 -1Z" fill="currentColor"/></svg></span><span class="nav-label">History</span></a>
+          <a href="#/downloads" data-nav="#/downloads" data-icon="download" title="Downloads (Ctrl+6)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M20.739,9h-2.74V3.5a1.5,1.5 0,0 0,-1.5 -1.5h-9A1.5,1.5 0,0 0,6 3.5V9H3.264c-1.282,0 -1.974,1.503 -1.14,2.476l8.739,10.195a1.5,1.5 0,0 0,2.277 0l8.74,-10.195c0.834,-0.973 0.142,-2.476 -1.14,-2.476Z" fill="currentColor"/></svg></span><span class="nav-label">Downloads</span></a>
+          <a href="#/profile" data-nav="#/profile" data-icon="user" title="Profile (Ctrl+7)"><span class="nav-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12,2a5,5 0,1 0,0 10,5 5,0 0,0 0,-10ZM12,13a8,8 0,0 0,-8 8,1 1,0 0,0 1,1h14l0.102,-0.005A1,1 0,0 0,20 21a8,8 0,0 0,-8 -8Z" fill="currentColor"/></svg></span><span class="nav-label">Profile</span></a>
         </nav>
         <div class="side-foot">
           <button id="sidebar-toggle" class="side-settings side-collapse" type="button" title="Collapse sidebar (Ctrl+B)" aria-label="Collapse sidebar" aria-expanded="true">
-            <span class="nav-ico" id="sidebar-toggle-ico"><span class="boot-ico-collapse"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 5.5-7 6.5 7 6.5" /></svg></span><span class="boot-ico-expand"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 5.5 7 6.5-7 6.5" /></svg></span></span><span class="nav-label">Collapse</span>
+            <span class="nav-ico" id="sidebar-toggle-ico"><span class="boot-ico-collapse"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M13.793,5.293 L7.086,12l6.707,6.707a1,1 0,1 0,1.414 -1.414L9.914,12l5.293,-5.293a1,1 0,1 0,-1.414 -1.414Z" fill="currentColor"/></svg></span><span class="boot-ico-expand"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M10,6l-1.4,1.4 4.599999,4.6 -4.599999,4.6 1.4,1.4 6,-6z" fill="currentColor"/></svg></span></span><span class="nav-label">Collapse</span>
           </button>
           <button id="settings-btn" class="side-settings" type="button" title="Settings (Ctrl+,)">
-            <span class="nav-ico" id="settings-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.5 14.6a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.55v.17a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.64 9.4a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1.03-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.55 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1.03z" /></svg></span><span class="nav-label">Settings</span>
+            <span class="nav-ico" id="settings-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12,9.5c1.38,0 2.5,1.12 2.5,2.5s-1.12,2.5 -2.5,2.5S9.5,13.38 9.5,12S10.62,9.5 12,9.5M12,8.5c-1.93,0 -3.5,1.57 -3.5,3.5s1.57,3.5 3.5,3.5s3.5,-1.57 3.5,-3.5S13.93,8.5 12,8.5L12,8.5zM13.22,3l0.55,2.2l0.13,0.51l0.5,0.18c0.61,0.23 1.19,0.56 1.72,0.98l0.4,0.32l0.5,-0.14l2.17,-0.62l1.22,2.11l-1.63,1.59l-0.37,0.36l0.08,0.51c0.05,0.32 0.08,0.64 0.08,0.98s-0.03,0.66 -0.08,0.98l-0.08,0.51l0.37,0.36l1.63,1.59l-1.22,2.11l-2.17,-0.62l-0.5,-0.14l-0.4,0.32c-0.53,0.43 -1.11,0.76 -1.72,0.98l-0.5,0.18l-0.13,0.51L13.22,21h-2.44l-0.55,-2.2l-0.13,-0.51l-0.5,-0.18C9,17.88 8.42,17.55 7.88,17.12l-0.4,-0.32l-0.5,0.14l-2.17,0.62L3.6,15.44l1.63,-1.59l0.37,-0.36l-0.08,-0.51C5.47,12.66 5.44,12.33 5.44,12s0.03,-0.66 0.08,-0.98l0.08,-0.51l-0.37,-0.36L3.6,8.56l1.22,-2.11l2.17,0.62l0.5,0.14l0.4,-0.32C8.42,6.45 9,6.12 9.61,5.9l0.5,-0.18l0.13,-0.51L10.78,3H13.22M14,2h-4L9.26,4.96c-0.73,0.27 -1.4,0.66 -2,1.14L4.34,5.27l-2,3.46l2.19,2.13C4.47,11.23 4.44,11.61 4.44,12s0.03,0.77 0.09,1.14l-2.19,2.13l2,3.46l2.92,-0.83c0.6,0.48 1.27,0.87 2,1.14L10,22h4l0.74,-2.96c0.73,-0.27 1.4,-0.66 2,-1.14l2.92,0.83l2,-3.46l-2.19,-2.13c0.06,-0.37 0.09,-0.75 0.09,-1.14s-0.03,-0.77 -0.09,-1.14l2.19,-2.13l-2,-3.46L16.74,6.1c-0.6,-0.48 -1.27,-0.87 -2,-1.14L14,2L14,2z" fill="currentColor"/></svg></span><span class="nav-label">Settings</span>
           </button>
         </div>
       </aside>
 
       <div id="main">
         <header id="topbar" data-tauri-drag-region="deep">
+          <!-- Android app bar brand (html.android only): logo + wordmark,
+               follows the RVX Theme settings name/header like .side-brand. -->
+          <a class="android-brand" href="#/" data-nav="#/" aria-label="Home">
+            <img class="mark p-tb-mark" src="logo-dark.png" alt="" /><span class="brand-word p-tb-word">YouTube</span><img class="brand-wordmark p-tb-wordmark" alt="" hidden />
+          </a>
           <div class="nav-arrows">
-            <button id="nav-back" class="icon-btn" type="button" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 5.5-7 6.5 7 6.5" /></svg></button>
-            <button id="nav-fwd" class="icon-btn" type="button" title="Forward" aria-label="Forward"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 5.5 7 6.5-7 6.5" /></svg></button>
-            <button id="nav-reload" class="icon-btn" type="button" title="Reload (Ctrl+R)" aria-label="Reload"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 3.5V8h-4.5" /></svg></button>
+            <button id="nav-back" class="icon-btn" type="button" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M13.793,5.293 L7.086,12l6.707,6.707a1,1 0,1 0,1.414 -1.414L9.914,12l5.293,-5.293a1,1 0,1 0,-1.414 -1.414Z" fill="currentColor"/></svg></button>
+            <button id="nav-fwd" class="icon-btn" type="button" title="Forward" aria-label="Forward"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M10,6l-1.4,1.4 4.599999,4.6 -4.599999,4.6 1.4,1.4 6,-6z" fill="currentColor"/></svg></button>
+            <button id="nav-reload" class="icon-btn" type="button" title="Reload (Ctrl+R)" aria-label="Reload"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M17.65,6.35C16.2,4.9 14.21,4.0 12.0,4.0c-4.42,0.0 -7.99,3.58 -7.99,8.0s3.57,8.0 7.99,8.0c3.73,0.0 6.84,-2.55 7.73,-6.0l-2.08,0.0c-0.82,2.33 -3.04,4.0 -5.65,4.0 -3.31,0.0 -6.0,-2.69 -6.0,-6.0s2.69,-6.0 6.0,-6.0c1.66,0.0 3.1,0.69 4.22,1.78L13.0,11.0l7.0,0.0L20.0,4.0l-2.35,2.35z" fill="currentColor"/></svg></button>
           </div>
           <form id="searchform" autocomplete="off">
-            <button id="search-toggle" class="icon-btn search-toggle" type="button" title="Search (Ctrl+K)" aria-label="Search"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.2" /><path d="m16 16 4.5 4.5" /></svg></button>
+            <button id="search-toggle" class="icon-btn search-toggle" type="button" title="Search (Ctrl+K)" aria-label="Search"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M11,2a9,9 0,1 0,5.641 16.01,0.966 0.966,0 0,0 0.152,0.197l3.5,3.5a1,1 0,1 0,1.414 -1.414l-3.5,-3.5a1,1 0,0 0,-0.197 -0.153A8.96,8.96 0,0 0,20 11a9,9 0,0 0,-9 -9ZM11,4a7,7 0,1 1,0 14,7 7,0 0,1 0,-14Z" fill="currentColor"/></svg></button>
             <input id="searchbox" type="search" placeholder="Search YouTube…" aria-label="Search YouTube" />
-            <button id="search-close" class="search-close" type="button" title="Close search (Esc)" aria-label="Close search"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
+            <button id="search-close" class="search-close" type="button" title="Close search (Esc)" aria-label="Close search"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z" fill="currentColor"/></svg></button>
             <!-- data-tauri-drag-region="false": the top bar is a "deep"
                  drag region and suggestion rows are plain divs, so without
                  this opt-out Tauri's drag script treats a mousedown on a
@@ -120,14 +136,14 @@
           <span class="topbar-flex" aria-hidden="true"></span>
           <span id="incognito-chip" class="net incognito-chip" hidden title="Incognito is on: history, searches and resume positions are not recorded">Incognito</span>
           <span id="net" class="net" hidden>Offline</span>
-          <button id="theme-btn" class="icon-btn" type="button" title="Switch theme" aria-label="Switch theme"><span class="boot-ico-sun"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5 5l1.7 1.7M17.3 17.3 19 19M19 5l-1.7 1.7M6.7 17.3 5 19" /></svg></span><span class="boot-ico-moon"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13.5A8 8 0 1 1 10.5 4 6.5 6.5 0 0 0 20 13.5z" /></svg></span></button>
+          <button id="theme-btn" class="icon-btn" type="button" title="Switch theme" aria-label="Switch theme"><span class="boot-ico-sun"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12,18C15.3137,18 18,15.3137 18,12C18,8.6863 15.3137,6 12,6C8.6863,6 6,8.6863 6,12C6,15.3137 8.6863,18 12,18ZM20.1317,4.5755L18.0104,6.6968L17.3033,5.9897L19.4246,3.8684L20.1317,4.5755ZM12.5,4V1H11.5V4H12.5ZM23,12.5H20V11.5H23V12.5ZM17.3033,18.0103L19.4246,20.1317L20.1317,19.4246L18.0104,17.3032L17.3033,18.0103ZM11.5,23V20H12.5V23H11.5ZM5.9896,17.3034L3.8683,19.4247L4.5754,20.1318L6.6967,18.0105L5.9896,17.3034ZM1,11.5H4V12.5H1V11.5ZM6.6967,5.9896L4.5754,3.8683L3.8683,4.5754L5.9896,6.6968L6.6967,5.9896Z" fill="currentColor" fill-rule="evenodd"/></svg></span><span class="boot-ico-moon"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M21.861,14.006a8,8 0,0 1,-10.87 -10.87c0.452,-0.816 -0.101,-1.976 -1,-1.721C5.379,2.724 2,6.965 2,11.998c0,6.075 4.925,11 11,11 5.032,0 9.275,-3.38 10.584,-7.992 0.255,-0.9 -0.905,-1.451 -1.723,-1ZM20.724,16.622A9,9 0,1 1,8.376 4.275,10 10,0 0,0 8,6.998c0,5.522 4.477,10 10,10 0.943,0 1.857,-0.131 2.724,-0.376Z" fill="currentColor"/></svg></span></button>
           <div class="top-right-cluster" role="group" aria-label="Account and window controls">
-            <button id="account" class="account" title="Account"><span class="ac-mini guest" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.4" /><path d="M5 20a7 7 0 0 1 14 0" /></svg></span></button>
+            <button id="account" class="account" title="Account"><span class="ac-mini guest" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12,2a5,5 0,1 0,0 10,5 5,0 0,0 0,-10ZM12,13a8,8 0,0 0,-8 8,1 1,0 0,0 1,1h14l0.102,-0.005A1,1 0,0 0,20 21a8,8 0,0 0,-8 -8Z" fill="currentColor"/></svg></span></button>
             <span class="cluster-sep" aria-hidden="true"></span>
             <div class="win-controls" role="group" aria-label="Window controls">
-              <button id="win-min" class="win-btn" type="button" title="Minimise" aria-label="Minimise"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><path d="M1 6h10" /></svg></button>
-              <button id="win-max" class="win-btn" type="button" title="Maximise" aria-label="Maximise"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2" /></svg></button>
-              <button id="win-close" class="win-btn close" type="button" title="Close" aria-label="Close"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><path d="M1 1l10 10M11 1L1 11" /></svg></button>
+              <button id="win-min" class="win-btn" type="button" title="Minimise" aria-label="Minimise"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><g transform="scale(1.3333333333333333)"><path d="M15,8.25H3a0.75,0.75 0,0 0,0 1.5h12a0.75,0.75 0,1 0,0 -1.5Z" fill="currentColor"/></g></svg></button>
+              <button id="win-max" class="win-btn" type="button" title="Maximise" aria-label="Maximise"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M18,6H6v12h12V6L18,6z" fill="currentColor"/></svg></button>
+              <button id="win-close" class="win-btn close" type="button" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z" fill="currentColor"/></svg></button>
             </div>
           </div>
         </header>
@@ -165,6 +181,16 @@
       </div>
     </div>
 
+    <!-- Android bottom navigation (html.android only): the RVX / YouTube
+         app tab bar — Home, Shorts, Subscriptions, You. Hidden on the
+         watch and Shorts routes (styles-android.css). -->
+    <nav id="android-nav" aria-label="Main navigation">
+      <a href="#/" data-nav="#/" data-icon="home"><span class="nav-ico"></span><span class="nav-label">Home</span></a>
+      <a href="#/shorts" data-nav="#/shorts" data-icon="bolt"><span class="nav-ico"></span><span class="nav-label">Shorts</span></a>
+      <a href="#/subscriptions" data-nav="#/subscriptions" data-icon="users"><span class="nav-ico"></span><span class="nav-label">Subscriptions</span></a>
+      <a href="#/profile" data-nav="#/profile" data-icon="user"><span class="nav-ico"></span><span class="nav-label">You</span></a>
+    </nav>
+
     <div id="modal-root" hidden></div>
 
     <div id="player-root" hidden>
@@ -173,12 +199,12 @@
         <div class="p-vignette"></div>
 
         <div class="player-top" data-tauri-drag-region="deep">
-          <div class="p-tb-brand" aria-hidden="true" data-tauri-drag-region="false"><img class="p-tb-mark" src="logo-dark.png" alt=""><span class="p-tb-word">YouTube</span></div>
+          <div class="p-tb-brand" aria-hidden="true" data-tauri-drag-region="false"><img class="p-tb-mark" src="logo-dark.png" alt=""><span class="p-tb-word">YouTube</span><img class="p-tb-wordmark" alt="" hidden /></div>
           <span class="grow"></span>
           <div class="win-controls" role="group" aria-label="Window controls">
-            <button id="p-win-min" class="win-btn" type="button" title="Minimise" aria-label="Minimise"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><path d="M1 6h10" /></svg></button>
-            <button id="p-win-max" class="win-btn" type="button" title="Maximise" aria-label="Maximise"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2" /></svg></button>
-            <button id="p-win-close" class="win-btn close" type="button" title="Close" aria-label="Close"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><path d="M1 1l10 10M11 1L1 11" /></svg></button>
+            <button id="p-win-min" class="win-btn" type="button" title="Minimise" aria-label="Minimise"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><g transform="scale(1.3333333333333333)"><path d="M15,8.25H3a0.75,0.75 0,0 0,0 1.5h12a0.75,0.75 0,1 0,0 -1.5Z" fill="currentColor"/></g></svg></button>
+            <button id="p-win-max" class="win-btn" type="button" title="Maximise" aria-label="Maximise"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M18,6H6v12h12V6L18,6z" fill="currentColor"/></svg></button>
+            <button id="p-win-close" class="win-btn close" type="button" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z" fill="currentColor"/></svg></button>
           </div>
         </div>
 

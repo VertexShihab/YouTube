@@ -244,6 +244,14 @@ export function clearThemePreset() {
   paintSurfaces(null);
 }
 
+/** Repaint the stored preset's surface vars without touching the
+ *  accent. branding.js calls this when a custom dark/light background
+ *  (Theme settings) is cleared, so the preset's tokens come back. */
+export function repaintThemePreset() {
+  if (typeof document === "undefined") return;
+  paintSurfaces(byId(getAppliedPresetId()));
+}
+
 // Boot + theme flips. Guarded so the preset table stays importable
 // outside a DOM (node tests); in the app this runs once at load
 // via store.js, before app.js paints a page.

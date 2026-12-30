@@ -26,6 +26,8 @@ export const BACKUP_KEYS = [
   "youtube.accent-mode",
   "youtube.accent-custom",
   "youtube.theme-preset",
+  "youtube.branding",
+  "youtube.rvx",
   "youtube.sidebar-state",
   "youtube.reduce-motion",
   "youtube.autostart",

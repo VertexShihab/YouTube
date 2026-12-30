@@ -27,13 +27,12 @@ document.addEventListener("contextmenu", (e) => {
 const $ = (id) => document.getElementById(id);
 const video = $("pip-video");
 
+// RVX (YouTube Android) glyphs from icons.js: captions + queue lines.
 const CC_SVG = (on) =>
-  `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">` +
-  `<rect x="2.5" y="5" width="19" height="14" rx="3" fill="${on ? "#fff" : "none"}" stroke="#fff" stroke-width="1.9"/>` +
-  `<path d="M10.2 10.2a2.3 2.3 0 1 0 0 3.6M17.2 10.2a2.3 2.3 0 1 0 0 3.6" fill="none" stroke="${on ? "#111" : "#fff"}" stroke-width="1.7" stroke-linecap="round"/></svg>`;
-const UPNEXT_SVG =
-  `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
-  `<path d="M11 6h10M11 12h10M11 18h10"/><path d="M4 4.5v5l4.5-2.5z" fill="currentColor" stroke="none"/><path d="M4 13.5v5l4.5-2.5z" fill="currentColor" stroke="none"/></svg>`;
+  on
+    ? `<span style="display:inline-flex;align-items:center;justify-content:center;background:#fff;color:#111;border-radius:4px;line-height:0">${icon("subtitles", 20)}</span>`
+    : icon("subtitles", 20);
+const UPNEXT_SVG = icon("upnext", 18);
 
 let S = null;
 let engine = null;

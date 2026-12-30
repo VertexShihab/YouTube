@@ -64,6 +64,7 @@ import { escapeHtml, bestThumbnail, formatViews, isIncognito } from "./yt-state.
 import { icon } from "./icons.js";
 import { toast, confirmModal, emptyState, errorState, wireStateActions, initialDisc, layerCount } from "./yt-shell.js";
 import { mountComments } from "./yt-comments.js";
+import { getRvx, RVX_EVENT } from "./rvx-prefs.js";
 import { claimAudio, pauseSessionAudio, AUDIO_OWNER_EVENT } from "./yt-chrome.js";
 import { samplePosterMeta, setBackdrop, setTint } from "./accent.js";
 
@@ -1308,7 +1309,7 @@ function warmStreamBytes(entry, itemId) {
   try {
     const video = document.createElement("video");
     video.muted = true;
-    video.loop = true;
+    video.loop = getRvx().shortsLoop;
     video.preload = "auto";
     video.playsInline = true;
     if (isProxyMediaUrl(entry.videoUrl)) video.crossOrigin = "anonymous";
@@ -1725,7 +1726,7 @@ export async function mountShortsPlayer(root, deps = {}) {
           && warmed.getAttribute("src") === entry.videoUrl
           && warmed.readyState >= 2) {
         warmed.className = "yt-short-video";
-        warmed.loop = true;
+        warmed.loop = getRvx().shortsLoop;
         warmed.playsInline = true;
         const poster = posterUrl(items[at]);
         if (poster) warmed.poster = poster;
@@ -1743,6 +1744,8 @@ export async function mountShortsPlayer(root, deps = {}) {
       if (isProxyMediaUrl(entry.videoUrl)) targetVideo.crossOrigin = "anonymous";
       else targetVideo.removeAttribute("crossorigin");
       targetVideo.preload = "auto";
+      targetVideo.loop = getRvx().shortsLoop;
+      if (targetAudio) targetAudio.loop = getRvx().shortsLoop;
       if (targetVideo.getAttribute("src") !== entry.videoUrl) {
         // A new source has presented no frame yet (error
         // re-resolve, expired URL): poster back up and the audio
@@ -2502,9 +2505,15 @@ export async function mountShortsPlayer(root, deps = {}) {
       }
     } else if (e.type === "pause") {
       slide.classList.remove("loading");
+    } else if (e.type === "ended") {
+      // Vertex Settings > Shorts > Loop Shorts off: move on when the Short ends.
+      if (slide.classList.contains("active") && !getRvx().shortsLoop) {
+        const at = slides().indexOf(slide);
+        if (at >= 0) goTo(at + 1);
+      }
     }
   };
-  for (const type of ["playing", "waiting", "stalled", "pause"]) {
+  for (const type of ["playing", "waiting", "stalled", "pause", "ended"]) {
     feedEl.addEventListener(type, onMediaState, true);
   }
 
@@ -2732,6 +2741,11 @@ export async function mountShortsPlayer(root, deps = {}) {
     slides().forEach(pauseSlide);
   };
   window.addEventListener(AUDIO_OWNER_EVENT, onAudioOwner);
+  const onRvx = () => {
+    const loop = getRvx().shortsLoop;
+    for (const el of feedEl.querySelectorAll(".yt-short-video, .yt-short-audio")) el.loop = loop;
+  };
+  window.addEventListener(RVX_EVENT, onRvx);
 
   function teardown() {
     if (tornDown) return;
@@ -2740,6 +2754,7 @@ export async function mountShortsPlayer(root, deps = {}) {
     ambient.dispose(); // a late palette must not recolour the next page
     window.removeEventListener("keydown", onKey);
     window.removeEventListener(AUDIO_OWNER_EVENT, onAudioOwner);
+    window.removeEventListener(RVX_EVENT, onRvx);
     observer?.disconnect();
     mutation?.disconnect();
     clearTimeout(scrollTimer);

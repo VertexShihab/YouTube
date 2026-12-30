@@ -14,10 +14,15 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tao::event::{Event, WindowEvent};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tao::platform::run_return::EventLoopExtRunReturn;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tao::window::WindowBuilder;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
 /// Command-line flag that makes the binary run only the sign-in window.
@@ -88,6 +93,7 @@ pub fn has_sapisid(header: &str) -> bool {
 }
 
 /// The cookies the browser would send to `url`, as one `Cookie` header value.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn cookie_header(webview: &wry::WebView, url: &str) -> wry::Result<String> {
     let cookies = webview.cookies_for_url(url)?;
     Ok(cookies.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; "))
@@ -97,6 +103,7 @@ fn cookie_header(webview: &wry::WebView, url: &str) -> wry::Result<String> {
 /// Windows, those turn off Google's device-bound sessions, which would bind the
 /// sign-in to a key only that webview holds, so the copied cookies stop working
 /// after some hours (ytm-rs `proxy::webview`).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn webview_builder(b: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
     #[cfg(windows)]
     {
@@ -128,6 +135,7 @@ pub fn forget_profile(profile_dir: &std::path::Path) {
 
 /// Opens the sign-in window and blocks until the flow finishes, is cancelled
 /// (window closed), or fails.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn run(profile_dir: PathBuf) -> anyhow::Result<Outcome> {
     let mut event_loop = EventLoopBuilder::<()>::with_user_event().build();
     let window = WindowBuilder::new().with_title("Sign in with Google").with_inner_size(tao::dpi::LogicalSize::new(480.0, 720.0)).build(&event_loop)?;
@@ -168,6 +176,14 @@ pub fn run(profile_dir: PathBuf) -> anyhow::Result<Outcome> {
     });
     drop(webview);
     Ok(outcome)
+}
+
+/// Android/iOS: there is no tao/wry sign-in child window on mobile. The app's
+/// own WebView is navigated to the sign-in page and its cookie store is read
+/// by `yt_commands::run_login_mobile` instead; this entry point is unused there.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn run(_profile_dir: PathBuf) -> anyhow::Result<Outcome> {
+    Ok(Outcome::Failed("Google sign-in is not available on this platform yet".to_owned()))
 }
 
 /// Maximum time the parent waits for the child process's stdout line.

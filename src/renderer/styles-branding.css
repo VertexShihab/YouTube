@@ -1,0 +1,294 @@
+/* RVX Theme settings (branding.js / splash.js / splash-anim.js):
+   app-open splash overlay, header wordmark swap, icon picker grid,
+   colour rows and the restart prompt. Loaded after styles-glass.css so
+   the --brand-icon-url swap wins over the old light-theme logo rule. */
+
+/* ---- brand mark in sidebar / About page ---- */
+html[data-brand-active] .side-brand .mark,
+html[data-brand-active] .stg-about-mark {
+  content: var(--brand-icon-url) !important;
+}
+
+/* ---- header wordmark (RVX logo + "YouTube" text) ---- */
+.brand-wordmark {
+  display: block;
+  height: 30px;
+  width: auto;
+  max-width: 132px;
+  object-fit: contain;
+  flex: none;
+}
+.p-tb-wordmark {
+  display: block;
+  height: 22px;
+  width: auto;
+  max-width: 120px;
+  object-fit: contain;
+}
+.brand-wordmark[hidden],
+.p-tb-wordmark[hidden] {
+  display: none !important;
+}
+html[data-brand-header="1"]:not(.sidebar-collapsed) .side-brand .mark,
+html[data-brand-header="1"]:not(.sidebar-collapsed) .side-brand .brand-word {
+  display: none !important;
+}
+html[data-brand-header="1"] .p-tb-brand .p-tb-mark,
+html[data-brand-header="1"] .p-tb-brand .p-tb-word {
+  display: none !important;
+}
+html.sidebar-collapsed .side-brand .brand-wordmark {
+  display: none !important;
+}
+@media (max-width: 900px) {
+  #sidebar .side-brand .brand-wordmark {
+    display: none !important;
+  }
+}
+
+/* ---- app-open splash overlay ---- */
+.yt-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: grid;
+  place-items: center;
+  background: #0f0f0f;
+  opacity: 1;
+  transition: opacity 280ms ease;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+html[data-theme="light"] .yt-splash {
+  background: #ffffff;
+}
+.yt-splash.out {
+  opacity: 0;
+  pointer-events: none;
+}
+.yt-splash-art {
+  --splash-scale: 1;
+  width: calc(min(44vmin, 320px) * var(--splash-scale));
+  max-width: 92vw;
+  aspect-ratio: 1 / 1;
+  display: grid;
+  place-items: center;
+  animation: yt-splash-pop 420ms cubic-bezier(0.2, 0, 0.6, 1) both;
+}
+.yt-splash[data-kind="avd"] .yt-splash-art {
+  animation: yt-splash-fade 160ms ease forwards;
+}
+.yt-splash .splash-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: hidden;
+}
+.yt-splash-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  animation: yt-splash-pop 520ms cubic-bezier(0.2, 0, 0.6, 1) both;
+}
+.yt-splash-stock {
+  width: 68%;
+  height: 68%;
+  object-fit: contain;
+  animation: yt-splash-pop 520ms cubic-bezier(0.2, 0, 0.6, 1) both;
+}
+@keyframes yt-splash-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes yt-splash-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+html.reduce-motion .yt-splash-art,
+html.reduce-motion .yt-splash-img,
+html.reduce-motion .yt-splash-stock {
+  animation: none;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .yt-splash,
+  .yt-splash-art,
+  .yt-splash-img,
+  .yt-splash-stock {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* ---- Theme settings page ---- */
+.brd-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 10px;
+  padding: 14px;
+}
+.brd-icon-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 6px;
+  border: 1px solid var(--stg-card-line);
+  border-radius: var(--r-lg);
+  background: var(--ov-1);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+[data-theme="light"] .brd-icon-card {
+  background: rgba(0, 0, 0, 0.03);
+}
+.brd-icon-card img {
+  width: 44px;
+  height: 44px;
+  border-radius: 26%;
+  object-fit: cover;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+}
+.brd-icon-card span {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.brd-icon-card:hover {
+  border-color: var(--line-2);
+  transform: translateY(-1px);
+}
+.brd-icon-card.on {
+  border-color: color-mix(in srgb, var(--stg-mark) 55%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--stg-mark) 55%, transparent);
+}
+.brd-icon-card.on span {
+  color: var(--text);
+}
+.brd-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 14px 0;
+}
+.brd-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px 14px;
+}
+.brd-custom-row input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--stg-card-line);
+  border-radius: 10px;
+  background: var(--ov-1);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.brd-custom-row input[type="text"]:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--stg-mark) 65%, transparent);
+  outline-offset: 1px;
+}
+.brd-color {
+  width: 44px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--stg-card-line);
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.brd-color:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--stg-mark) 65%, transparent);
+  outline-offset: 2px;
+}
+.brd-size-ctl {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brd-size-ctl input[type="range"] {
+  width: 150px;
+  accent-color: var(--accent);
+}
+.brd-size-ctl output {
+  min-width: 44px;
+  text-align: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.brd-preview-row {
+  padding: 12px 14px 14px;
+  display: flex;
+  justify-content: flex-start;
+}
+
+/* ---- restart prompt ---- */
+.brd-restart-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482500;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.52);
+  animation: brd-restart-in 140ms ease both;
+}
+.brd-restart-card {
+  width: min(420px, 100%);
+  padding: 22px 22px 18px;
+  border: 1px solid var(--line-2, var(--line));
+  border-radius: 16px;
+  background: var(--raised, var(--card));
+  color: var(--text);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+}
+.brd-restart-card h3 {
+  margin: 0 0 8px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-strong, var(--text));
+}
+.brd-restart-card p {
+  margin: 0 0 18px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.brd-restart-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+@keyframes brd-restart-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+body.reduce-motion .brd-restart-overlay {
+  animation: none;
+}

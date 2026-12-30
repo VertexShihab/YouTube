@@ -36,6 +36,22 @@
     if (localStorage.getItem("youtube.reduce-motion") === "on") {
       root.classList.add("reduce-motion");
     }
+    // Android UI hint (yt-platform.js): the APK answers app_platform
+    // from Rust and stamps the same class before the first route, but
+    // an Android UA or the last confirmed value avoids a desktop-shell
+    // flash while that IPC call is in flight.
+    var platHint = "";
+    try {
+      if (/android/i.test(navigator.userAgent || "") || /android/i.test(navigator.platform || "")) {
+        platHint = "android";
+      } else {
+        platHint = localStorage.getItem("youtube.platform") || "";
+      }
+    } catch (e) { /* ignore */ }
+    if (platHint) {
+      root.dataset.platform = platHint;
+      if (platHint === "android") root.classList.add("android");
+    }
     var fonts = {
       "dm-sans": '"DM Sans"', "inter": '"Inter"',
       "plus-jakarta-sans": '"Plus Jakarta Sans"', "manrope": '"Manrope"',

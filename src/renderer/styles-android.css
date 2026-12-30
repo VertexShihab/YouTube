@@ -1,0 +1,803 @@
+/* ==========================================================================
+   Android UI layer (RVX / YouTube app layout). Loaded last; every rule is
+   scoped to html.android, which yt-platform.js stamps when the APK answers
+   app_platform = "android" (boot.js stamps a hint pre-paint). Desktop is
+   untouched: the two additions outside html.android — .android-brand and
+   #android-nav — are display:none by default.
+   ========================================================================== */
+
+/* Hidden on desktop until html.android turns them on. */
+.android-brand { display: none !important; }
+#android-nav { display: none !important; }
+
+/* ---------- flat surface: solid theme background, no blurred poster ---------- */
+html.android #bg-art,
+html.android #bg-scrim { display: none !important; }
+html.android #app,
+html.android #view,
+html.android #main {
+  background: var(--bg);
+}
+html.android body { overscroll-behavior: none; }
+
+/* ---------- shell: no sidebar, Android app bar, bottom navigation ---------- */
+html.android #sidebar { display: none !important; }
+html.android #app { height: 100dvh; }
+html.android #main { height: 100dvh; width: 100vw; }
+html.android #view {
+  padding-left: 0;
+  padding-right: 0;
+  padding-bottom: 0;
+  -webkit-overflow-scrolling: touch;
+}
+html.android:not([data-route="watch"]):not([data-route="shorts"]) #view {
+  padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Top app bar: brand on the left, search + account on the right. The
+   window's status bar area is padded with the top safe-area inset. */
+html.android #topbar {
+  height: calc(56px + env(safe-area-inset-top, 0px));
+  padding: calc(env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) 0 calc(14px + env(safe-area-inset-left, 0px));
+  background: var(--bg);
+  border-bottom: 0;
+  gap: 2px;
+  -webkit-app-region: no-drag;
+}
+html.android #topbar.lifted { box-shadow: none; }
+html.android #topbar .nav-arrows,
+html.android #topbar .topbar-flex,
+html.android #topbar #theme-btn,
+html.android #topbar .cluster-sep,
+html.android #topbar .win-controls { display: none !important; }
+html.android .android-brand {
+  display: flex !important;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  min-width: 0;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+html.android .android-brand .mark { display: block; width: 26px; height: 26px; object-fit: contain; }
+html.android .android-brand .brand-word {
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.6px;
+  color: var(--text-strong);
+  white-space: nowrap;
+}
+html.android .android-brand .brand-wordmark { display: block; height: 22px; width: auto; }
+html.android .android-brand .brand-wordmark[hidden] { display: none; }
+html.android #incognito-chip { font-size: 11px; }
+
+/* Search: a 40px round icon button that expands into a full-width pill. */
+html.android #searchform {
+  margin-left: 0;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+html.android #searchform .search-toggle { width: 40px; height: 40px; }
+html.android #searchform.open {
+  position: absolute;
+  left: calc(8px + env(safe-area-inset-left, 0px));
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  top: calc(6px + env(safe-area-inset-top, 0px));
+  width: auto;
+  max-width: none;
+  height: 44px;
+  margin: 0;
+  border-radius: 22px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  z-index: 60;
+}
+html.android #searchform.open #searchbox { font-size: 16px; padding: 10px 8px 10px 4px; }
+html.android #suggest {
+  top: calc(52px + env(safe-area-inset-top, 0px));
+  left: 0;
+  right: 0;
+  border-radius: 14px;
+  max-height: 62vh;
+}
+/* Flatten the desktop window notch (.top-right-cluster): on Android the
+   account button is a plain 40px round icon in the app bar. */
+html.android #topbar .top-right-cluster {
+  position: static;
+  width: auto;
+  height: auto;
+  padding: 0;
+  gap: 2px;
+  align-items: center;
+  background: transparent;
+  border-radius: 0;
+  -webkit-app-region: no-drag;
+  transition: none;
+}
+html.android #topbar .top-right-cluster::before,
+html.android #topbar .top-right-cluster::after { display: none !important; content: none !important; }
+html.android #topbar .top-right-cluster .account {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+html.android #topbar .top-right-cluster .account .ac-mini { width: 28px; height: 28px; }
+
+/* Bottom navigation: Home / Shorts / Subscriptions / You. */
+html.android #android-nav {
+  display: flex !important;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 90;
+  height: calc(56px + env(safe-area-inset-bottom, 0px));
+  padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  box-sizing: border-box;
+  background: var(--bg-2);
+  border-top: 1px solid var(--line);
+}
+html.android[data-route="watch"] #android-nav,
+html.android[data-route="shorts"] #android-nav { display: none !important; }
+html.android #android-nav a {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.1;
+  -webkit-tap-highlight-color: transparent;
+}
+html.android #android-nav a .nav-ico { display: grid; place-items: center; height: 26px; }
+html.android #android-nav a .nav-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.android #android-nav a.active { color: var(--text-strong); font-weight: 700; }
+html.android #android-nav a.active .nav-ico {
+  color: var(--text-strong);
+  position: relative;
+}
+
+/* Watch and Shorts are full-screen routes like the YouTube app: no top bar
+   (the video starts under the status bar). */
+html.android[data-route="watch"] #topbar,
+html.android[data-route="shorts"] #topbar { display: none !important; }
+
+/* ---------- home: no hero, 1-column cards, 2x2 Shorts grid ---------- */
+html.android .hero,
+html.android .yt-boot-splash .hero { display: none !important; }
+html.android .yt-home,
+html.android .yt-boot-splash .yt-home {
+  max-width: none;
+  margin: 0;
+  padding-bottom: 8px;
+}
+html.android .yt-home .section { padding: 16px 12px 2px; }
+html.android .yt-home .yt-continue,
+html.android .yt-home .yt-shorts-shelf { padding-top: 16px; }
+html.android .yt-shelf-head { margin-bottom: 10px; }
+html.android .yt-shelf-head h2 { font-size: 17px; font-weight: 700; letter-spacing: -0.2px; }
+html.android .yt-shelf-head .sec-link { font-size: 12.5px; }
+
+/* Filter chips stick under the app bar while the feed scrolls. */
+html.android .yt-chips-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  margin-top: 0;
+  padding: 2px 0;
+  background: var(--bg);
+}
+html.android .yt-chips { gap: 8px; padding: 8px 12px !important; }
+html.android .yt-chip { padding: 7px 13px; font-size: 13.5px; }
+html.android .yt-chips-wrap .yt-chips-next { display: none !important; }
+
+html.android .yt-feed-grid {
+  display: flex !important;
+  flex-direction: column;
+  gap: 16px;
+}
+html.android .yt-card {
+  padding: 0;
+  gap: 9px;
+  border-radius: 0;
+  transition: none;
+  -webkit-tap-highlight-color: transparent;
+}
+html.android .yt-card:hover { background: transparent; transform: none; }
+html.android .yt-card-thumb { border-radius: 12px; width: 100%; background: var(--card); }
+html.android .yt-card-body { gap: 10px; }
+html.android .yt-card .yt-avatar,
+html.android .yt-card .yt-initial {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+}
+html.android .yt-card-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  -webkit-line-clamp: 2;
+}
+html.android .yt-card-channel { font-size: 12.5px; margin-top: 2px; color: var(--muted); }
+html.android .yt-card-meta { font-size: 12.5px; }
+html.android .yt-card-dur { font-size: 11.5px; padding: 2px 5px; bottom: 6px; right: 6px; }
+
+/* Touch has no hover: keep the kebab visible on every card. */
+html.android .yt-card-menu,
+html.android .yt-short-card .yt-card-menu,
+html.android .yt-row-item .yt-card-menu { opacity: 1; color: var(--text-2); }
+html.android .yt-card-menu { top: auto; bottom: 2px; }
+html.android .yt-short-card .yt-card-menu { top: 6px; right: 6px; bottom: auto; }
+html.android .yt-row-menu { top: 8px; right: 8px; }
+
+/* Continue watching: a horizontal row of compact cards. */
+html.android .yt-continue .yt-feed-grid {
+  flex-direction: row !important;
+  overflow-x: auto;
+  gap: 8px;
+  padding: 0 0 4px;
+  scrollbar-width: none;
+}
+html.android .yt-continue .yt-feed-grid::-webkit-scrollbar { display: none; }
+html.android .yt-continue .yt-card {
+  flex: 0 0 230px;
+  width: 230px;
+  display: flex !important;
+}
+html.android .yt-continue .yt-card .yt-card-menu { display: none; }
+
+/* Shorts shelf: 2 columns x 2 rows (4 at once), title + views overlaid
+   on the portrait thumbnail like the YouTube app home. */
+html.android .yt-shorts-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+}
+html.android .yt-shorts-shelf .yt-short-card {
+  position: relative;
+  display: block;
+  min-width: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--card);
+  -webkit-tap-highlight-color: transparent;
+}
+html.android .yt-shorts-shelf .yt-short-card:nth-child(n+5) { display: none !important; }
+html.android .yt-shorts-shelf .yt-short-thumb {
+  margin: 0;
+  border-radius: 12px;
+  aspect-ratio: 9 / 16;
+  width: 100%;
+}
+html.android .yt-shorts-shelf .yt-short-thumb::after {
+  content: "";
+  position: absolute;
+  inset: 42% 0 0 0;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, rgba(0, 0, 0, 0.8));
+}
+html.android .yt-shorts-shelf .yt-short-title {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 30px;
+  z-index: 2;
+  min-height: 0;
+  padding: 0;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+}
+html.android .yt-shorts-shelf .yt-short-views {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 2;
+  min-height: 0;
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 12px;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+/* The YouTube app's home Shorts shelf has no per-card menu; options live
+   in the Shorts player (long-press / rail). */
+html.android .yt-shorts-shelf .yt-card-menu { display: none; }
+
+/* ---------- generic pages (subs, library, history, search, channel, profile, downloads) ---------- */
+html.android .yt-page {
+  padding: 12px 12px 28px;
+  gap: 14px;
+  min-height: 0;
+}
+html.android .yt-page-title { font-size: 20px; font-weight: 700; margin: 0; }
+html.android .yt-shelf-title { font-size: 16px; font-weight: 700; margin: 0 0 8px; }
+html.android .yt-grid {
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 16px;
+}
+html.android .yt-row { grid-template-columns: minmax(0, 1fr); }
+
+/* Subscriptions: channel avatar row (horizontal) above a 1-column feed. */
+html.android .yt-subscriptions { padding-left: 0; padding-right: 0; }
+html.android .yt-subscriptions > .yt-page-title { padding: 0 12px; }
+html.android .yt-sub-channels { gap: 6px; }
+html.android .yt-sub-channels-head { padding: 0 12px; }
+html.android .yt-sub-channels-head .yt-shelf-title { margin: 0; font-size: 15px; }
+html.android .yt-sub-row-wrap { gap: 0; }
+html.android .yt-sub-row-nav { display: none !important; }
+html.android .yt-sub-row { gap: 2px; padding: 0 6px; }
+html.android .yt-sub-chip { width: 84px; }
+html.android .yt-sub-chip-name { font-size: 12px; }
+html.android .yt-subscriptions .yt-grid { padding: 0 12px; }
+html.android .yt-sub-card { padding: 4px; }
+html.android .yt-sub-cards.grid { grid-template-columns: minmax(0, 1fr) !important; }
+html.android .yt-sub-all-head { flex-wrap: wrap; gap: 8px; }
+
+/* Search: full-width cards like the home feed. */
+html.android .yt-search-page .yt-page-title { font-size: 17px; line-height: 1.3; }
+html.android .yt-search-results { gap: 12px; }
+html.android .yt-row-item {
+  flex-direction: column;
+  gap: 9px;
+  padding: 0;
+  border-radius: 0;
+}
+html.android .yt-row-item:hover { background: transparent; }
+html.android .yt-row-item .yt-card-thumb { width: 100%; flex: none; border-radius: 12px; }
+html.android .yt-row-info { display: flex; flex-direction: column; gap: 2px; padding: 0 2px; }
+html.android .yt-row-item .yt-card-title { font-size: 15px; font-weight: 600; line-height: 1.3; }
+html.android .yt-row-item .yt-card-meta { font-size: 12.5px; }
+html.android .yt-row-channel { font-size: 12.5px; }
+html.android .yt-row-channel .yt-row-ava { flex-basis: 24px; width: 24px; height: 24px; }
+html.android .yt-row-menu { top: 6px; right: 6px; color: #fff; }
+
+/* Profile ("You"): compact hero and full-width rows. */
+html.android .yt-profile-hero {
+  flex-wrap: wrap;
+  padding: 16px 12px;
+  gap: 14px;
+  border-radius: 14px;
+}
+html.android .yt-profile-photo,
+html.android .yt-profile-hero .yt-initial-hero { width: 72px; height: 72px; flex-basis: 72px; }
+html.android .yt-profile-name { font-size: 19px; }
+html.android .yt-profile-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+html.android .yt-profile-stat { padding: 10px 6px; }
+html.android .yt-profile-menu .menu-item { min-height: 56px; }
+html.android .yt-profile-group-title { font-size: 12.5px; }
+
+/* Downloads: stack the row under a full-width thumb on a phone. */
+html.android .yt-download-item { flex-wrap: wrap; padding: 10px; }
+html.android .yt-dl-thumb { width: 100%; height: auto; aspect-ratio: 16 / 9; }
+html.android .yt-dl-head { padding: 0 12px; flex-wrap: wrap; }
+
+/* Channel page: full-width header, 1-column tabs. */
+html.android .yt-channel-head { padding: 12px; flex-wrap: wrap; }
+
+/* Settings sheet: fills the screen above the bottom nav. */
+html.android .stg-overlay { z-index: 120; }
+html.android body.settings-open::before { display: none; }
+
+/* ---------- watch page (RVX-style, portrait) ---------- */
+/* Order: video (edge-to-edge 16:9) -> title -> meta -> action chips ->
+   channel row + Subscribe -> description -> chapters -> comments ->
+   Up next list. The DOM keeps .yt-watch-channel-row; display:contents
+   plus grid order lets the action chips sit above the channel row. */
+html.android[data-route="watch"] #view { padding-bottom: 0; background: var(--bg); }
+html.android .wp {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0 0 calc(24px + env(safe-area-inset-bottom, 0px));
+  max-width: none;
+}
+html.android .wp-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 10px;
+  width: 100%;
+  order: 1;
+}
+html.android .wp-side {
+  order: 2;
+  width: 100%;
+  position: static;
+  max-height: none;
+  overflow: visible;
+  padding: 14px 12px 0;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  box-sizing: border-box;
+}
+html.android .wp-slot {
+  grid-column: 1 / -1;
+  order: 0;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 0;
+  margin: 0;
+  background: #000;
+}
+html.android #player-root.watch-page {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+html.android .wp-title {
+  order: 1;
+  grid-column: 1 / -1;
+  margin: 14px 12px 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.1px;
+}
+html.android .wp-meta {
+  order: 2;
+  grid-column: 1 / -1;
+  margin: 5px 12px 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+/* Flatten the channel row so its children place in the grid directly. */
+html.android .yt-watch-channel-row { display: contents; }
+html.android .yt-watch-actions {
+  order: 3;
+  grid-column: 1 / -1;
+  margin: 12px 0 0;
+  padding: 0 12px;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html.android .yt-watch-actions::-webkit-scrollbar { display: none; }
+html.android .yt-watch-actions .wp-pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+html.android .yt-watch-actions .wp-pill.on {
+  background: var(--solid);
+  color: var(--solid-ink);
+  border-color: transparent;
+}
+html.android .yt-watch-actions .wp-pill-ico svg { width: 16px; height: 16px; }
+html.android .yt-channel-link {
+  order: 4;
+  grid-column: 1 / 2;
+  margin: 14px 0 0 12px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: inherit;
+}
+html.android .yt-channel-link .yt-avatar,
+html.android .yt-channel-link .yt-initial {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+}
+html.android .yt-channel-name { font-size: 14px; font-weight: 600; color: var(--text-strong); }
+html.android .yt-channel-subs { font-size: 12px; color: var(--muted); }
+html.android #yt-subscribe {
+  order: 5;
+  grid-column: 2 / 3;
+  margin: 14px 12px 0 0;
+  align-self: center;
+  min-height: 36px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--solid);
+  color: var(--solid-ink);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+html.android #yt-subscribe.on {
+  background: var(--raised);
+  color: var(--text);
+  border-color: var(--line);
+}
+html.android .yt-dl-progress { order: 5; grid-column: 1 / -1; }
+html.android .yt-desc-host { order: 6; grid-column: 1 / -1; margin: 14px 12px 0; min-height: 0; }
+html.android #yt-chapters-host { order: 7; grid-column: 1 / -1; margin: 14px 12px 0; }
+html.android #yt-chapters-host:empty { display: none; }
+html.android .yt-comments-root { order: 8; grid-column: 1 / -1; margin: 18px 0 0; min-height: 0; padding: 0 12px; }
+html.android .yt-upnext-empty { font-size: 13px; color: var(--muted); }
+
+/* Flat RVX cards for description / chapters / comments. */
+html.android .wp-panel {
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html.android[data-theme="light"] .wp-panel,
+html.android .wp-panel[data-theme="light"] { background: var(--card); }
+html.android .yt-description-text { margin: 0; font-size: 13.5px; line-height: 1.5; }
+html.android .yt-description-toggle { font-size: 13px; font-weight: 700; margin-top: 6px; }
+html.android .yt-chapters { margin-top: 0; }
+html.android .wp-panel-head { margin-bottom: 8px; }
+html.android .wp-panel-head h2 { font-size: 15px; font-weight: 700; }
+
+/* Up next: thumbnail left, title + meta right (YouTube app row). */
+html.android .yt-queue-panel { margin-bottom: 16px; }
+html.android .yt-upnext-head { align-items: center; margin-bottom: 6px; }
+html.android .wp-rec {
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 6px 0;
+  align-items: flex-start;
+}
+html.android .wp-rec-thumb {
+  width: 160px;
+  height: 90px;
+  flex: 0 0 160px;
+  border-radius: 10px;
+}
+html.android .wp-rec-title { font-size: 14px; font-weight: 600; line-height: 1.3; margin-bottom: 3px; }
+html.android .wp-rec-meta { font-size: 12px; line-height: 1.4; }
+
+/* ---------- Player chrome: RVX / YouTube Android layout ----------
+   Matched to the RVX APK's own player layouts (work/rvx-player): the
+   transport buttons sit in the CENTRE of the picture —
+   prev · rewind 10 · play/pause · forward 10 · next
+   (youtube_controls_button_group_layout), not in a bottom desktop bar.
+   Top-left: collapse/back; top-right: CC + settings gear (no aspect,
+   no title — both live elsewhere on the phone).
+   Bottom: full-width seekbar; below it, left "1:35 / 10:05"
+   (time_bar_current_time + time_bar_total_time), right fullscreen.
+   Volume, download, mini, PiP and cinema are desktop-only and hidden. */
+html.android #player-root .player-bottom {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  z-index: 7; /* above the transient toast (#p-toast, z 6) */
+  pointer-events: none;
+}
+html.android #player-root .controls {
+  position: absolute;
+  inset: 0;
+  display: block;
+  padding: 0;
+  pointer-events: none;
+}
+html.android #player-root .controls > .pbtn { pointer-events: auto; }
+html.android #player-root #p-aspect,
+html.android #player-root .vol-wrap,
+html.android #player-root .controls .grow,
+html.android #player-root .controls .ctrl-div,
+html.android #player-root #p-dl,
+html.android #player-root #p-pip,
+html.android #player-root #p-cinema,
+html.android #player-root #p-mini { display: none !important; }
+
+/* Top row: back (collapse) left, CC + settings right. */
+html.android #player-root .player-sub {
+  top: 0;
+  padding: calc(6px + env(safe-area-inset-top, 0px)) calc(6px + env(safe-area-inset-right, 0px)) 6px calc(6px + env(safe-area-inset-left, 0px));
+}
+html.android #player-root .player-sub .player-title { display: none; }
+html.android #player-root .player-sub .p-back { width: 40px; height: 40px; }
+html.android #player-root .player-sub .p-back svg { width: 24px; height: 24px; }
+html.android #player-root .player-top-actions { gap: 0; padding: 0; margin-right: 2px; }
+html.android #player-root .player-top-actions .pbtn { width: 40px; height: 40px; }
+html.android #player-root .player-top-actions .pbtn svg { width: 24px; height: 24px; }
+
+/* Centre transport group (RVX: prev, rewind 10, play/pause, forward 10, next). */
+html.android #player-root .controls > .pbtn {
+  position: absolute;
+  top: 50%;
+  margin: 0;
+  transform: translate(-50%, -50%);
+  width: 48px;
+  height: 48px;
+  padding: 0;
+}
+html.android #player-root .controls > .pbtn svg {
+  filter: drop-shadow(0 1px 5px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 2px rgba(0, 0, 0, 0.55));
+}
+html.android #player-root #p-play { left: 50%; width: 68px; height: 68px; }
+html.android #player-root #p-play svg { width: 46px; height: 46px; }
+html.android #player-root #p-back10 { left: calc(50% - 66px); }
+html.android #player-root #p-fwd10 { left: calc(50% + 66px); }
+html.android #player-root #p-back10 svg,
+html.android #player-root #p-fwd10 svg { width: 34px; height: 34px; }
+html.android #player-root #p-prev { left: calc(50% - 118px); }
+html.android #player-root #p-next { left: calc(50% + 118px); }
+html.android #player-root #p-prev svg,
+html.android #player-root #p-next svg { width: 28px; height: 28px; }
+/* YouTube only offers previous/next when the queue has one. */
+html.android #player-root #p-prev:disabled,
+html.android #player-root #p-next:disabled { display: none !important; }
+
+/* Bottom: seekbar on its own line, times bottom-left, fullscreen bottom-right. */
+html.android #player-root .seek-row {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  grid-template-rows: 22px auto;
+  gap: 0;
+  align-items: center;
+  pointer-events: auto;
+}
+html.android #player-root .seek-track { grid-column: 1 / -1; grid-row: 1; width: auto; }
+html.android #player-root #p-cur {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+  padding-left: 2px;
+  color: #f2f0f5;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+html.android #player-root #p-dur {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+  text-align: left;
+  color: #f2f0f5;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+html.android #player-root #p-dur::before { content: " / "; white-space: pre; }
+html.android #player-root #p-full {
+  top: auto;
+  left: auto;
+  right: 6px;
+  bottom: calc(4px + env(safe-area-inset-bottom, 0px));
+  transform: none;
+  width: 44px;
+  height: 44px;
+}
+html.android #player-root #p-full svg { width: 26px; height: 26px; }
+html.android #player-root .p-skip { right: 12px; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+html.android #player-root .p-toast { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+
+/* ---------- Shorts: full-screen vertical player ---------- */
+html.android[data-route="shorts"] #view { padding: 0; }
+html.android .yt-shorts-player {
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-sizing: border-box;
+}
+html.android .yt-shorts-nav { display: none !important; }
+html.android .yt-shorts-rail { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+
+/* ---------- Settings (Android): single column, Vertex Settings first ----------
+   The root screen is the category list (settingsPagesFor in yt-settings.js:
+   Vertex Settings group on top, YouTube settings below); a category opens
+   as its own page with a back arrow in the header. */
+html.android .stg-overlay {
+  top: 0;
+  z-index: 120;
+  padding: 0;
+  display: block;
+}
+html.android body.settings-open::before { display: none; }
+html.android .stg {
+  width: 100%;
+  height: 100dvh;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  grid-template:
+    "head" calc(56px + env(safe-area-inset-top, 0px))
+    "nav" minmax(0, 1fr)
+    / minmax(0, 1fr);
+}
+html.android .stg-mobile-page .stg {
+  grid-template:
+    "head" calc(56px + env(safe-area-inset-top, 0px))
+    "body" minmax(0, 1fr)
+    / minmax(0, 1fr);
+}
+html.android .stg-head {
+  padding: calc(env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) 0 calc(8px + env(safe-area-inset-left, 0px));
+  gap: 4px;
+  border-bottom: 0;
+  font-size: 19px;
+  font-weight: 700;
+}
+html.android .stg-crumb-root { display: inline; color: var(--text); font-weight: 700; }
+html.android .stg-crumb-chev { display: grid; color: var(--faint); }
+html.android .stg-crumb-page { color: var(--text); font-weight: 700; }
+html.android .stg-mobile-root .stg-crumb-chev,
+html.android .stg-mobile-root .stg-crumb-page { display: none; }
+html.android .stg-head-back {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  padding: 0;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+html.android .stg-head-back[hidden] { display: none; }
+html.android .stg-head-btn { width: 40px; height: 40px; }
+html.android .stg-nav {
+  display: none;
+  border-right: 0;
+  background: var(--bg);
+  padding: 4px calc(10px + env(safe-area-inset-right, 0px)) calc(20px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
+}
+html.android .stg-mobile-root .stg-nav { display: flex; }
+html.android .stg-mobile-root .stg-body { display: none; }
+html.android .stg-search { height: 44px; border-radius: 22px; padding: 0 14px; flex: none; }
+html.android .stg-search-input { font-size: 15px; }
+html.android .stg-nav-scroll { margin-top: 10px; }
+html.android .stg-nav-group {
+  padding: 18px 12px 6px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.1px;
+  color: var(--text);
+}
+html.android .stg-nav-group:first-child { padding-top: 8px; }
+html.android .stg-nav-row {
+  height: 54px;
+  gap: 14px;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+html.android .stg-nav-row .stg-nav-ico { width: 24px; color: var(--muted); }
+html.android .stg-nav-row.on .stg-nav-ico { color: var(--stg-mark); }
+html.android .stg-body { padding: 0; }
+html.android .stg-column {
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 4px calc(12px + env(safe-area-inset-right, 0px)) calc(28px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px));
+}
+/* The header already names the page (back arrow + title). */
+html.android .stg-page-head { display: none; }
+html.android .stg-section + .stg-section { margin-top: 22px; }
+html.android .stg-card { padding: 4px 14px; border-radius: 14px; }

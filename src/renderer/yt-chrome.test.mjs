@@ -43,7 +43,10 @@ test("cinema mode: icon-only button, tooltip switch, T key, wide layout", async 
   assert.match(chromeJs, /wireTooltips\(root, shell\)/);
   assert.match(chromeJs, /case "KeyT": toggleCinema\(\); break;/);
   assert.match(chromeJs, /savePrefs\(\{ cinema: P\.cinema \}\)/);
-  assert.match(chromeJs, /document\.body\.classList\.toggle\("cinema", !!p\.cinema\)/);
+  assert.match(chromeJs, /document\.body\.classList\.toggle\("cinema", !!p\.cinema && !isAndroid\(\)\)/);
+  // The APK has no cinema mode: the button is dropped and T does nothing.
+  assert.match(chromeJs, /if \(isAndroid\(\)\) p\.cinemaBtn\.remove\(\);/);
+  assert.match(chromeJs, /function toggleCinema\(\) \{[\s\S]*?if \(document\.fullscreenElement\) return;[\s\S]*?if \(isAndroid\(\)\) return;/);
   // Wide player across both columns, Up next below it on the right.
   assert.match(watchCss, /body\.cinema \.wp-slot \{[^}]*grid-column: 1 \/ -1/);
   assert.match(watchCss, /body\.cinema \.wp-side \{[^}]*grid-column: 2; grid-row: 2/);
@@ -52,12 +55,12 @@ test("cinema mode: icon-only button, tooltip switch, T key, wide layout", async 
   // preference untouched); both return on exit.
   assert.match(watchCss, /#player-root:fullscreen \.controls #p-cinema \{ display: none; \}/);
   assert.match(chromeJs, /function toggleCinema\(\) \{\r?\n(?:.*\r?\n)*?  if \(document\.fullscreenElement\) return;/);
-  // On state is CC-style fill + dot, never the accent colour:
-  // filled white screen with a dark centre dot, white button,
-  // small white dot under it.
+  // On state is CC-style, never the accent colour: the white RVX glyph
+  // reversed out on a white badge (rvxOn), white button, small white
+  // dot under it.
   const stylesCss = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
-  assert.match(chromeJs, /fill="\$\{on \? "#fff" : "none"\}" stroke="#fff"/);
-  assert.match(chromeJs, /<circle cx="12" cy="12" r="1\.8" fill="#111"\/>/);
+  assert.match(chromeJs, /const CINEMA_SVG = \(s, on\) => \(on \? rvxOn\("cinema", s\) : icon\("cinema", s\)\);/);
+  assert.match(chromeJs, /background:#fff;color:#111/);
   assert.match(chromeJs, /p\.cinemaBtn\.innerHTML = CINEMA_SVG\(18, !!p\.cinema\)/);
   assert.match(stylesCss, /#p-subs\.on, #p-cinema\.on \{ color: #fff; \}/);
   assert.match(stylesCss, /#p-cinema\.on::after \{[^}]*background: #fff/);

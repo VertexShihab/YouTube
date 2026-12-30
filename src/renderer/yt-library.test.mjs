@@ -183,7 +183,7 @@ test("renderChannelPage header and tabs", () => {
   const page = {
     channel: { id: "UC1", title: "Test Channel", handle: "@test", subscribers: "1.2M subscribers", description: "Desc", thumbnails: [{ url: "https://yt3/a.jpg", width: 176, height: 176 }] },
     videos: [{ id: "v1", title: "V1", channelName: "Test Channel", thumbnails: [] }],
-    shorts: [{ id: "s1", title: "S1", isShort: true, thumbnails: [] }],
+    shorts: [{ id: "s1", title: "Short One", isShort: true, thumbnails: [] }],
     playlists: [{ id: "PL1", title: "P1", videoCount: 3, thumbnails: [] }],
     continuation: "MORE",
   };
@@ -193,9 +193,11 @@ test("renderChannelPage header and tabs", () => {
   assert.ok(videosTab.includes("1.2M subscribers"));
   assert.ok(videosTab.includes('href="#/channel/UC1?tab=videos"'));
   assert.ok(videosTab.includes("V1"));
-  assert.ok(!videosTab.includes("S1"));
+  // "Short One", not "S1": the RVX icon path data in the page carries
+  // SVG smooth-curve "S1…" commands, so a 2-char title would false-match.
+  assert.ok(!videosTab.includes("Short One"));
   const shortsTab = channel.renderChannelPage(page, "shorts");
-  assert.ok(shortsTab.includes("S1"));
+  assert.ok(shortsTab.includes("Short One"));
   const playlistsTab = channel.renderChannelPage(page, "playlists");
   assert.ok(playlistsTab.includes("P1"));
 });
@@ -273,7 +275,7 @@ test("renderChannelPage header and tabs", () => {
   const page = {
     channel: { id: "UC1", title: "Test Channel", handle: "@test", subscribers: "1.2M subscribers", description: "Desc", thumbnails: [{ url: "https://yt3/a.jpg", width: 176, height: 176 }] },
     videos: [{ id: "v1", title: "V1", channelName: "Test Channel", thumbnails: [] }],
-    shorts: [{ id: "s1", title: "S1", isShort: true, thumbnails: [] }],
+    shorts: [{ id: "s1", title: "Short One", isShort: true, thumbnails: [] }],
     playlists: [{ id: "PL1", title: "P1", videoCount: 3, thumbnails: [] }],
     continuation: "MORE",
   };
@@ -283,9 +285,11 @@ test("renderChannelPage header and tabs", () => {
   assert.ok(videosTab.includes("1.2M subscribers"));
   assert.ok(videosTab.includes('href="#/channel/UC1?tab=videos"'));
   assert.ok(videosTab.includes("V1"));
-  assert.ok(!videosTab.includes("S1"));
+  // "Short One", not "S1": the RVX icon path data in the page carries
+  // SVG smooth-curve "S1…" commands, so a 2-char title would false-match.
+  assert.ok(!videosTab.includes("Short One"));
   const shortsTab = channel.renderChannelPage(page, "shorts");
-  assert.ok(shortsTab.includes("S1"));
+  assert.ok(shortsTab.includes("Short One"));
   const playlistsTab = channel.renderChannelPage(page, "playlists");
   assert.ok(playlistsTab.includes("P1"));
 });

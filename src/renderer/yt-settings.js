@@ -24,6 +24,15 @@ import { FONTS, getFont, setFont, fontFamily, DEFAULT_FONT } from "./fonts.js";
 import { getAccentMode, getCustomAccent, setAccentMode, applyDefaultTint } from "./accent.js";
 import { THEME_PRESETS, getAppliedPresetId, applyThemePreset, clearThemePreset } from "./themes.js";
 import {
+  APP_NAMES, BRAND_ICONS, HEADER_ICON_IDS, SPLASH_SIZE_MIN, SPLASH_SIZE_MAX,
+  getBranding, saveBranding, applyBranding, appName, iconLabel, appIconSrc, promptRestart,
+} from "./branding.js";
+import { playSplash } from "./splash.js";
+import {
+  renderRvxPlayerPage, renderRvxMiniPlayerPage, renderRvxShortsPage, renderRvxHidePage,
+  wireRvxPage, RVX_SETTINGS_INDEX,
+} from "./yt-rvx-settings.js";
+import {
   registerLayer,
   toast,
   confirmModal,
@@ -40,6 +49,7 @@ import { exportBackup, parseBackup, applyBackup, exportDiagnostics } from "./yt-
 import { diagnosticsCounts } from "./diagnostics.js";
 import { renderPlayerPrefsSection, wirePlayerPrefsSection } from "./yt-player-prefs.js";
 import { normalizeQualityPref } from "./yt-auto-quality.js";
+import { isAndroid } from "./yt-platform.js";
 import {
   MEDIA_PREFS_EVENT, mediaKeysEnabled, keepScreenOnEnabled,
   setMediaKeysEnabled, setKeepScreenOnEnabled,
@@ -61,6 +71,11 @@ export const QUALITY_CHOICES = [
 
 const PAGES = [
   { key: "appearance", label: "Appearance", iconName: "droplet", hint: "Theme, presets, accent and font" },
+  { key: "branding", label: "Theme settings", iconName: "sun", hint: "RVX app icon, name, header and splash" },
+  { key: "player", label: "Player", iconName: "playOutline", hint: "Vertex Settings: player buttons, seekbar, gestures", group: "Vertex Settings" },
+  { key: "miniplayer", label: "Mini player", iconName: "pip", hint: "Vertex Settings: mini player style and controls", group: "Vertex Settings" },
+  { key: "shorts", label: "Shorts", iconName: "bolt", hint: "Vertex Settings: Shorts player and feed", group: "Vertex Settings" },
+  { key: "hide", label: "Hide", iconName: "shield", hint: "Vertex Settings: feed, comments, navigation and action buttons", group: "Vertex Settings" },
   { key: "general", label: "General", iconName: "gear", hint: "Sidebar, startup and reset" },
   { key: "playback", label: "Playback", iconName: "playOutline", hint: "Quality and SponsorBlock" },
   { key: "account", label: "Account", iconName: "user", hint: "Google sign-in" },
@@ -69,6 +84,28 @@ const PAGES = [
   { key: "about", label: "About", iconName: "info", hint: "Version, updates and links" },
 ];
 
+/** Page list for the open sheet. Android (the APK) shows a single
+ *  list with Vertex Settings at the very top and the YouTube settings
+ *  below it; Shortcuts is desktop-only (a phone has no keyboard).
+ *  Desktop keeps the original order. Pure; tested. */
+export function settingsPagesFor(android = isAndroid()) {
+  if (!android) return PAGES;
+  const order = [
+    ["player", "Vertex Settings"],
+    ["miniplayer", "Vertex Settings"],
+    ["shorts", "Vertex Settings"],
+    ["hide", "Vertex Settings"],
+    ["branding", "Vertex Settings"],
+    ["appearance", "YouTube settings"],
+    ["playback", "YouTube settings"],
+    ["general", "YouTube settings"],
+    ["account", "YouTube settings"],
+    ["data", "YouTube settings"],
+    ["about", "YouTube settings"],
+  ];
+  return order.map(([key, group]) => ({ ...PAGES.find((p) => p.key === key), group }));
+}
+
 /** Search index over every settings row. */
 export const SETTINGS_INDEX = [
   { page: "appearance", label: "Theme", hint: "auto dark light follow system" },
@@ -76,6 +113,13 @@ export const SETTINGS_INDEX = [
   { page: "appearance", label: "Accent colour", hint: "poster red custom colour" },
   { page: "appearance", label: "Font", hint: FONTS.map((f) => f.name.toLowerCase()).join(" ") },
   { page: "appearance", label: "Reduce motion", hint: "animation transitions" },
+  { page: "branding", label: "App icon", hint: "launcher icon rvx branding splash " + BRAND_ICONS.map((i) => i.label.toLowerCase()).join(" ") },
+  { page: "branding", label: "App name", hint: "youtube revanced extended rvx custom in-app name" },
+  { page: "branding", label: "Header", hint: "header logo branding wordmark" },
+  { page: "branding", label: "Use as system splash", hint: "splash animation app open boot screen" },
+  { page: "branding", label: "Splash animation size", hint: "splash size scale percent" },
+  { page: "branding", label: "Dark theme color", hint: "custom dark background colour" },
+  { page: "branding", label: "Light theme color", hint: "custom light background colour" },
   { page: "general", label: "Collapse sidebar", hint: "rail icons" },
   { page: "general", label: "Start with Windows", hint: "autostart login" },
   { page: "general", label: "Close to tray", hint: "minimise background" },
@@ -109,6 +153,7 @@ export const SETTINGS_INDEX = [
   { page: "data", label: "Import subscriptions and history", hint: "data json queue playlists export" },
   { page: "about", label: "Check for updates", hint: "version github release whats new" },
   { page: "about", label: "About", hint: "version github releases tauri rust" },
+  ...RVX_SETTINGS_INDEX,
 ];
 
 const row = (title, hint, control, cls = "") =>
@@ -366,7 +411,7 @@ export function renderAboutSection(report, appVersion, extra = {}) {
     `<section class="stg-section"><div class="stg-section-head"><h3>About</h3></div>` +
     `<div class="stg-card">` +
     `<div class="stg-row stg-about-brand"><img class="stg-about-mark" src="logo-dark.png" alt="" />` +
-    `<span class="pf-sw-text"><b>YouTube</b><em>${appVersion ? `Version ${escapeHtml(appVersion)}` : "Desktop client"}</em></span></div>` +
+    `<span class="pf-sw-text"><b>${escapeHtml(appName())}</b><em>${appVersion ? `Version ${escapeHtml(appVersion)}` : "Desktop client"}</em></span></div>` +
     `<div class="stg-divider"></div>` +
     row(
       "A desktop YouTube client for Windows",
@@ -547,6 +592,94 @@ export function renderAppearancePage() {
   );
 }
 
+/** Settings > Theme settings (RVX branding): app icon picker, app name,
+ *  header wordmark, splash screen and custom dark/light colours. */
+export function renderBrandingPage() {
+  const b = getBranding();
+  const theme = resolvedTheme();
+  const name = appName(b);
+  const iconCards = BRAND_ICONS.map((ic) => {
+    const on = b.icon === ic.id;
+    return (
+      `<button type="button" class="brd-icon-card${on ? " on" : ""}" data-brand-icon-pick="${ic.id}" aria-pressed="${on}" aria-label="${escapeHtml(ic.label)}">` +
+      `<img src="${appIconSrc(ic.id)}" alt="" loading="lazy" />` +
+      `<span>${escapeHtml(ic.label)}</span></button>`
+    );
+  }).join("");
+  const nameChips = APP_NAMES.map((n) => {
+    const on = b.nameId === n.id;
+    return `<button type="button" class="ac-chip${on ? " on" : ""}" data-brand-name="${n.id}" aria-pressed="${on}">${escapeHtml(n.label)}</button>`;
+  }).join("");
+  const hasHeader = HEADER_ICON_IDS.includes(b.icon);
+  const size = b.splashSize;
+  const darkValue = b.darkBg || "#0f0f0f";
+  const lightValue = b.lightBg || "#ffffff";
+  const currentTheme = getTheme();
+  const seg = (value, label) =>
+    `<button type="button" class="pf-seg-btn${currentTheme === value ? " on" : ""}" data-theme-choice="${value}" aria-pressed="${currentTheme === value}">${label}</button>`;
+  return (
+    section(
+      "Theme",
+      row(
+        "Appearance",
+        `Auto follows Windows. Currently ${theme}. The full theme preset gallery (15 looks) is on the Appearance page.`,
+        `<span class="pf-seg stg-seg">${seg("auto", "Auto")}${seg("dark", "Dark")}${seg("light", "Light")}</span>`
+      )
+    ) +
+    `<section class="stg-section"><div class="stg-section-head"><h3>App icon</h3></div>` +
+    `<div class="stg-card"><div class="brd-icon-grid">${iconCards}</div></div>` +
+    `<p class="stg-section-note">RVX icon pack. The chosen icon is used in the sidebar, the player bar and on Android as the launcher icon; its dedicated splash animation plays when the app opens.</p></section>` +
+    section(
+      "App name",
+      `<div class="brd-name-row">${nameChips}</div>` +
+        `<div class="brd-custom-row"><input type="text" id="yt-brand-custom-name" maxlength="24" placeholder="Custom app name" aria-label="Custom app name" value="${escapeHtml(b.customName)}"${b.nameId === "custom" ? "" : " disabled"} />` +
+        `<span class="pf-sw-text"><em>Shown as “${escapeHtml(name)}”.</em></span></div>`
+    ) +
+    section(
+      "Header",
+      toggleRow(
+        "yt-setting-brand-header",
+        "Show RVX header wordmark",
+        hasHeader
+          ? `Uses the ${iconLabel(b.icon)} wordmark (${theme} theme) in the sidebar and the player bar instead of the plain app name.`
+          : "The selected icon has no RVX wordmark — the app name is shown next to the icon.",
+        b.header
+      )
+    ) +
+    section(
+      "Splash screen",
+      toggleRow(
+        "yt-setting-system-splash",
+        "Use as system splash",
+        "On: the selected icon's dedicated animation plays when the app opens instead of the stock YouTube splash. Off: stock YouTube splash.",
+        b.systemSplash
+      ) +
+        `<div class="stg-divider"></div>` +
+        row(
+          "Splash animation size",
+          `Scales the splash art (${SPLASH_SIZE_MIN}%–${SPLASH_SIZE_MAX}%).`,
+          `<span class="brd-size-ctl"><input type="range" id="yt-setting-splash-size" min="${SPLASH_SIZE_MIN}" max="${SPLASH_SIZE_MAX}" step="5" value="${size}" aria-label="Splash animation size" /><output id="yt-splash-size-out">${size}%</output></span>`
+        ) +
+        `<div class="stg-divider"></div>` +
+        `<div class="brd-preview-row"><button type="button" class="btn small" id="yt-brand-preview-splash">Preview splash</button></div>`
+    ) +
+    section(
+      "Theme colors",
+      row(
+        "Dark theme color",
+        "Overrides the dark background colour. Reset to follow the theme preset again.",
+        `<span class="brd-size-ctl"><input type="color" class="brd-color" id="yt-brand-dark-bg" value="${darkValue}" aria-label="Dark theme background color" /><button type="button" class="btn small" id="yt-brand-dark-bg-reset"${b.darkBg ? "" : " disabled"}>Reset</button></span>`
+      ) +
+        `<div class="stg-divider"></div>` +
+        row(
+          "Light theme color",
+          "Overrides the light background colour. Reset to follow the theme preset again.",
+          `<span class="brd-size-ctl"><input type="color" class="brd-color" id="yt-brand-light-bg" value="${lightValue}" aria-label="Light theme background color" /><button type="button" class="btn small" id="yt-brand-light-bg-reset"${b.lightBg ? "" : " disabled"}>Reset</button></span>`
+        )
+    )
+  );
+}
+
 function renderGeneralPage(deps) {
   const collapsed = document.documentElement.classList.contains("sidebar-collapsed");
   return section(
@@ -696,7 +829,7 @@ export async function openSettings(deps = {}, startPage = null) {
     return openSheetClose;
   }
   if (openingPromise) return openingPromise;
-  openingPromise = openSettingsInner(deps, startPage || "appearance");
+  openingPromise = openSettingsInner(deps, startPage || "");
   try {
     return await openingPromise;
   } finally {
@@ -724,8 +857,13 @@ async function openSettingsInner(deps, startPage) {
     try { appVersion = await deps.appVersion(); } catch { /* ignore */ }
   }
 
+  // Android (APK): single-column settings — the list is the root screen
+  // (Vertex Settings on top, YouTube settings below) and a category
+  // opens as its own page with a back arrow.
+  const mobile = isAndroid();
+  const pages = settingsPagesFor(mobile);
   const overlay = document.createElement("div");
-  overlay.className = "stg-overlay";
+  overlay.className = "stg-overlay" + (mobile ? " stg-mobile" : "");
   overlay.innerHTML =
     `<div class="stg-scrim"></div>` +
     `<div class="stg stg-sheet" role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1">` +
@@ -734,13 +872,20 @@ async function openSettingsInner(deps, startPage) {
     `<input class="stg-search-input" type="search" placeholder="Search settings" aria-label="Search settings" />` +
     `<button type="button" class="stg-search-clear" aria-label="Clear search" hidden>${icon("close", 13)}</button></label>` +
     `<div class="stg-nav-scroll">` +
-    PAGES.map(
-      (p) =>
+    pages.map((p, i) => {
+      const prev = pages[i - 1];
+      const group = p.group && p.group !== prev?.group
+        ? `<div class="stg-nav-group">${escapeHtml(p.group)}</div>`
+        : "";
+      return (
+        group +
         `<button type="button" class="stg-nav-row" data-settings-page="${p.key}">` +
         `<span class="stg-nav-ico">${icon(p.iconName, 17)}</span><span class="stg-nav-label">${p.label}</span></button>`
-    ).join("") +
+      );
+    }).join("") +
     `</div></div>` +
-    `<div class="stg-head"><span class="stg-crumb-root">Settings</span>` +
+    `<div class="stg-head"><button type="button" class="stg-head-back" data-settings-back aria-label="Back" hidden>${icon("chevronLeft", 18)}</button>` +
+    `<span class="stg-crumb-root">Settings</span>` +
     `<span class="stg-crumb-chev">${icon("chevronRight", 14)}</span>` +
     `<span class="stg-crumb-page"></span><span class="stg-head-flex"></span>` +
     `<button type="button" class="stg-head-btn" data-settings-close aria-label="Close settings">${icon("close", 16)}</button></div>` +
@@ -754,7 +899,8 @@ async function openSettingsInner(deps, startPage) {
   const column = overlay.querySelector(".stg-column");
   const body = overlay.querySelector(".stg-body");
   const crumb = overlay.querySelector(".stg-crumb-page");
-  let currentPage = PAGES.some((p) => p.key === startPage) ? startPage : "appearance";
+  const backBtn = overlay.querySelector("[data-settings-back]");
+  let currentPage = pages.some((p) => p.key === startPage) ? startPage : (mobile ? null : "appearance");
 
   let unregister = () => {};
   let closeTimer = null;
@@ -823,6 +969,16 @@ async function openSettingsInner(deps, startPage) {
     switch (key) {
       case "appearance":
         return renderAppearancePage();
+      case "branding":
+        return renderBrandingPage();
+      case "player":
+        return renderRvxPlayerPage();
+      case "miniplayer":
+        return renderRvxMiniPlayerPage();
+      case "shorts":
+        return renderRvxShortsPage();
+      case "hide":
+        return renderRvxHidePage();
       case "general":
         return renderGeneralPage(deps) + renderPrivacySection(isIncognito()) + renderProxySection(getProxySetting());
       case "playback":
@@ -852,10 +1008,26 @@ async function openSettingsInner(deps, startPage) {
     }
   };
 
+  // Android root screen: the category list (Vertex Settings first).
+  const showRoot = () => {
+    currentPage = null;
+    crumb.textContent = "";
+    overlay.classList.add("stg-mobile-root");
+    overlay.classList.remove("stg-mobile-page");
+    if (backBtn) backBtn.hidden = true;
+    overlay.querySelectorAll("[data-settings-page]").forEach((btn) => btn.classList.remove("on"));
+    column.innerHTML = "";
+  };
+
   const showPage = (key, opts = {}) => {
     currentPage = key;
-    const page = PAGES.find((p) => p.key === key);
+    const page = pages.find((p) => p.key === key);
     crumb.textContent = page ? page.label : "";
+    if (mobile) {
+      overlay.classList.remove("stg-mobile-root");
+      overlay.classList.add("stg-mobile-page");
+      if (backBtn) backBtn.hidden = false;
+    }
     overlay.querySelectorAll("[data-settings-page]").forEach((btn) =>
       btn.classList.toggle("on", btn.dataset.settingsPage === key)
     );
@@ -953,6 +1125,7 @@ async function openSettingsInner(deps, startPage) {
       card.addEventListener("click", () => {
         if (card.classList.contains("on")) return;
         applyThemePreset(card.dataset.preset);
+        applyBranding(); // keep a custom dark/light background on top of the preset
         toast(`${THEME_PRESETS.find((p) => p.id === card.dataset.preset)?.name || "Preset"} applied`);
         showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
       });
@@ -964,6 +1137,7 @@ async function openSettingsInner(deps, startPage) {
         if (chip.classList.contains("on")) return;
         clearThemePreset();
         setAccentMode(chip.dataset.accentMode, chip.dataset.accentMode === "custom" ? getCustomAccent() : undefined);
+        applyBranding();
         showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
       })
     );
@@ -986,6 +1160,86 @@ async function openSettingsInner(deps, startPage) {
         setFont(card.dataset.font);
         showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
       });
+    });
+
+    // Vertex Settings (Player / Mini player / Shorts / Hide): every
+    // data-rvx-* control saves to youtube.rvx and applies live.
+    wireRvxPage(column);
+
+    // Theme settings (RVX branding). Icon / name / header changes apply
+    // immediately and raise the restart prompt; skipping it keeps the
+    // change stored so the next app open applies everything on its own.
+    const rerenderBranding = () => showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
+    column.querySelectorAll("[data-brand-icon-pick]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        if (btn.classList.contains("on")) return;
+        const icon = btn.dataset.brandIconPick;
+        saveBranding({ icon });
+        rerenderBranding();
+        await promptRestart(`App icon set to “${iconLabel(icon)}”.`);
+      })
+    );
+    column.querySelectorAll("[data-brand-name]").forEach((chip) =>
+      chip.addEventListener("click", async () => {
+        if (chip.classList.contains("on")) return;
+        const id = chip.dataset.brandName;
+        const input = column.querySelector("#yt-brand-custom-name");
+        const customName = input ? input.value.trim().slice(0, 24) : getBranding().customName;
+        saveBranding({ nameId: id, customName: id === "custom" ? customName : getBranding().customName });
+        rerenderBranding();
+        if (id === "custom" && !customName) {
+          column.querySelector("#yt-brand-custom-name")?.focus();
+          return;
+        }
+        await promptRestart(`App name set to “${appName()}”.`);
+      })
+    );
+    const customNameInput = column.querySelector("#yt-brand-custom-name");
+    customNameInput?.addEventListener("input", (e) => {
+      // Live preview in the sidebar / player bar while typing.
+      saveBranding({ nameId: "custom", customName: String(e.target.value || "").slice(0, 24) });
+    });
+    customNameInput?.addEventListener("change", async (e) => {
+      saveBranding({ nameId: "custom", customName: String(e.target.value || "").trim().slice(0, 24) });
+      rerenderBranding();
+      await promptRestart(`App name set to “${appName()}”.`);
+    });
+    column.querySelector("#yt-setting-brand-header")?.addEventListener("change", async (e) => {
+      saveBranding({ header: e.target.checked });
+      rerenderBranding();
+      await promptRestart(e.target.checked ? "Header wordmark turned on." : "Header wordmark turned off.");
+    });
+    column.querySelector("#yt-setting-system-splash")?.addEventListener("change", (e) => {
+      saveBranding({ systemSplash: e.target.checked });
+      toast(
+        e.target.checked
+          ? "The selected icon's splash plays when the app opens"
+          : "Stock YouTube splash plays when the app opens"
+      );
+    });
+    column.querySelector("#yt-setting-splash-size")?.addEventListener("input", (e) => {
+      const next = saveBranding({ splashSize: Number(e.target.value) });
+      const out = column.querySelector("#yt-splash-size-out");
+      if (out) out.textContent = `${next.splashSize}%`;
+    });
+    column.querySelector("#yt-brand-preview-splash")?.addEventListener("click", () => {
+      playSplash({ mode: "preview" });
+    });
+    column.querySelector("#yt-brand-dark-bg")?.addEventListener("input", (e) => {
+      saveBranding({ darkBg: e.target.value });
+    });
+    column.querySelector("#yt-brand-dark-bg")?.addEventListener("change", () => rerenderBranding());
+    column.querySelector("#yt-brand-light-bg")?.addEventListener("input", (e) => {
+      saveBranding({ lightBg: e.target.value });
+    });
+    column.querySelector("#yt-brand-light-bg")?.addEventListener("change", () => rerenderBranding());
+    column.querySelector("#yt-brand-dark-bg-reset")?.addEventListener("click", () => {
+      saveBranding({ darkBg: "" });
+      rerenderBranding();
+    });
+    column.querySelector("#yt-brand-light-bg-reset")?.addEventListener("click", () => {
+      saveBranding({ lightBg: "" });
+      rerenderBranding();
     });
 
     // General
@@ -1445,6 +1699,28 @@ async function openSettingsInner(deps, startPage) {
   overlay.querySelectorAll("[data-settings-page]").forEach((btn) =>
     btn.addEventListener("click", () => showPage(btn.dataset.settingsPage))
   );
+  backBtn?.addEventListener("click", () => {
+    overlay.querySelector(".stg-search-input").value = "";
+    overlay.querySelector(".stg-search-clear").hidden = true;
+    overlay.querySelectorAll(".stg-nav-scroll > *").forEach((el) => { el.hidden = false; });
+    showRoot();
+  });
+  // Mobile search filters the category list in place (there is no
+  // second column to show results in on the root screen).
+  const filterMobileNav = (query) => {
+    const q = query.toLowerCase();
+    let group = null;
+    let has = false;
+    const flush = () => { if (group) group.hidden = !has; };
+    overlay.querySelectorAll(".stg-nav-scroll > *").forEach((el) => {
+      if (el.classList.contains("stg-nav-group")) { flush(); group = el; has = false; return; }
+      const label = (el.querySelector(".stg-nav-label")?.textContent || "").toLowerCase();
+      const hit = !q || label.includes(q);
+      el.hidden = !hit;
+      if (hit) has = true;
+    });
+    flush();
+  };
 
   // Settings search: filters the index, rows jump to their page
   // and land on the row itself (highlightRow).
@@ -1454,6 +1730,10 @@ async function openSettingsInner(deps, startPage) {
   const clearSearch = () => {
     searchInput.value = "";
     searchClear.hidden = true;
+    if (mobile) {
+      filterMobileNav("");
+      return;
+    }
     const scrollTop = searchReturnScroll ?? body.scrollTop;
     searchReturnScroll = null;
     showPage(currentPage, { keepScroll: true, scrollTop });
@@ -1470,6 +1750,10 @@ async function openSettingsInner(deps, startPage) {
   searchInput.addEventListener("input", () => {
     const q = searchInput.value.trim();
     searchClear.hidden = !q;
+    if (mobile) {
+      filterMobileNav(q);
+      return;
+    }
     if (!q) {
       clearSearch();
       return;
@@ -1505,7 +1789,8 @@ async function openSettingsInner(deps, startPage) {
     searchInput.focus();
   });
 
-  showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
+  if (currentPage === null) showRoot();
+  else showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
   overlay.querySelector(".stg-sheet").focus();
   return close;
 }

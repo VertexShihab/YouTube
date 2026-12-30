@@ -9,6 +9,7 @@
 
 import { escapeHtml, isIncognito } from "./yt-state.js";
 import { icon } from "./icons.js";
+import { isAndroid } from "./yt-platform.js";
 
 /* ------------------------------ layers ------------------------------ */
 // One stack for everything that sits over the page: anchored menus,
@@ -337,10 +338,7 @@ export function emptyState({ iconName = "compass", title, sub = "", actionLabel 
   );
 }
 
-const ALERT_ICON =
-  `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" ` +
-  `stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
-  `<path d="M12 3.5 22 20H2z" /><path d="M12 9.5v5" /><path d="M12 17.5h.01" /></svg>`;
+const ALERT_ICON = icon("warning", 24);
 
 /** Error state with Retry (AniFam dom.js errorState). */
 export function errorState({ title = "Something went wrong", message = "", offline = false, retryLabel = "Retry" } = {}) {
@@ -523,6 +521,7 @@ export const RESETTABLE_KEYS = [
   "youtube.accent-mode",
   "youtube.accent-custom",
   "youtube.theme-preset",
+  "youtube.rvx",
   "youtube.accent.bg",
   "youtube.sidebar-state",
   "yt.max-height",
@@ -746,6 +745,10 @@ export function avatarSizedVariant(url, size = 88) {
  *  keep filling from later shelves until the hero is full instead
  *  of stopping at the first shelf with usable videos. */
 export function heroSlides(page, max = 8) {
+  // Android (RVX home): no featured hero card. Returning [] also keeps
+  // the feed's top videos out of the hero-id exclusion list, so they
+  // paint as normal cards in the first block instead of vanishing.
+  if (isAndroid()) return [];
   const shelves = Array.isArray(page?.shelves) ? page.shelves : [];
   const seen = new Set();
   const slides = [];

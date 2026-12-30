@@ -5,9 +5,11 @@
 //! with the `YtError` code prefix (`"sign_in_required: ..."` etc.) so the
 //! renderer can branch on it.
 //!
-//! Sign-in: `yt_login_start` spawns `<exe> --yt-login <profile dir>` (the
-//! WebView2 Google sign-in window, `youtube_core::youtube::login`) and waits for its
-//! one-line outcome; `yt_login_cancel` kills the child.
+//! Sign-in: on desktop `yt_login_start` spawns `<exe> --yt-login <profile dir>`
+//! (the WebView2 Google sign-in window, `youtube_core::youtube::login`) and
+//! waits for its one-line outcome; `yt_login_cancel` kills the child. On
+//! Android/iOS the app's own WebView is navigated to Google's sign-in page and
+//! the cookies are read from the platform cookie store (`run_login_mobile`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
+#[cfg(desktop)]
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use youtube_core::youtube::clients::{VISIONOS, WEB};
@@ -261,6 +264,7 @@ pub fn err_string(e: YtError) -> String {
 /// The child is `<exe> --yt-login <profile dir>`; a reader thread collects its
 /// stdout, and this loop waits for the process to exit, polling the cancel flag
 /// and a 10-minute timeout.
+#[cfg(desktop)]
 async fn run_login_child(profile_dir: PathBuf, cancel: Arc<AtomicBool>) -> Outcome {
     let exe = match std::env::current_exe() {
         Ok(p) => p,
@@ -320,48 +324,173 @@ async fn run_login_child(profile_dir: PathBuf, cancel: Arc<AtomicBool>) -> Outco
     }
 }
 
+/// Mobile sign-in: there is no child-process window and no second webview
+/// (wry's Android backend has one WebView per activity), so the app's own
+/// WebView is navigated to Google's normal sign-in page instead.
+///
+/// Its User-Agent is the desktop Chrome one from `tauri.conf.json` (Tauri
+/// applies the window's `userAgent` to the Android WebView too), not the
+/// Android `; wv)` WebView UA, so Google serves the normal account page
+/// instead of refusing the embedded browser. Once the flow lands on
+/// youtube.com and the cookie store holds a SAPISID cookie, the cookies
+/// are read from the platform cookie store (`CookieManager.getCookie`,
+/// exposed by wry as `cookies_for_url`) and returned for the caller to
+/// verify and save. Android's Back button walks the WebView history back
+/// to the app page; seeing the app origin again ends the wait as
+/// cancelled.
+///
+/// Returns the outcome and the URL to navigate back to (None when the
+/// WebView is already back on the app page).
+#[cfg(mobile)]
+async fn run_login_mobile(app: &AppHandle, cancel: Arc<AtomicBool>) -> (Outcome, Option<tauri::Url>) {
+    let Some(window) = app.get_webview_window("main") else {
+        return (Outcome::Failed("the main window is not available".to_owned()), None);
+    };
+    let Ok(app_url) = window.url() else {
+        return (Outcome::Failed("could not read the current page URL".to_owned()), None);
+    };
+    let return_url = Some(app_url.clone());
+    let Ok(start) = tauri::Url::parse(youtube_core::youtube::login::START_URL) else {
+        return (Outcome::Failed("the sign-in URL could not be parsed".to_owned()), return_url);
+    };
+    let Ok(home) = tauri::Url::parse(youtube_core::youtube::login::HOME_URL) else {
+        return (Outcome::Failed("the YouTube home URL could not be parsed".to_owned()), return_url);
+    };
+    if let Err(e) = window.navigate(start) {
+        return (Outcome::Failed(format!("could not open Google sign-in: {e}")), return_url);
+    }
+    let app_origin = app_url.origin();
+    let began = std::time::Instant::now();
+    let mut left_app = false;
+    let outcome = loop {
+        if cancel.load(Ordering::SeqCst) {
+            break Outcome::Cancelled;
+        }
+        if began.elapsed() >= LOGIN_TIMEOUT {
+            break Outcome::Failed("sign-in timed out".to_owned());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let current = window.url().ok();
+        if let Some(url) = current.as_ref() {
+            if url.origin() == app_origin {
+                if left_app {
+                    // The Back button brought the WebView back to the app
+                    // page (which reloaded the renderer): the user cancelled.
+                    break Outcome::Cancelled;
+                }
+            } else {
+                left_app = true;
+            }
+        }
+        let on_youtube = current
+            .as_ref()
+            .is_some_and(|u| u.host_str() == Some("www.youtube.com"));
+        if !on_youtube {
+            continue;
+        }
+        match window.cookies_for_url(home.clone()) {
+            Ok(cookies) => {
+                let header = cookies
+                    .iter()
+                    .map(|c| format!("{}={}", c.name(), c.value()))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                if youtube_core::youtube::login::has_sapisid(&header) {
+                    break Outcome::Cookie(header);
+                }
+            }
+            Err(e) => eprintln!("[youtube] could not read sign-in cookies: {e}"),
+        }
+    };
+    let still_away = window
+        .url()
+        .ok()
+        .is_some_and(|u| u.origin() != app_origin);
+    (outcome, if still_away { return_url } else { None })
+}
+
 // ---------------------------------------------------------------- commands
 
-/// Sign-in state.
-#[tauri::command]
-pub fn yt_status(state: State<'_, YtState>) -> YtStatus {
+fn status_of(state: &YtState) -> YtStatus {
     match state.session() {
         Some(s) => YtStatus { signed_in: true, channel: s.channel().map(str::to_owned) },
         None => YtStatus { signed_in: false, channel: None },
     }
 }
 
-/// Opens the Google sign-in window and saves the session on success.
+/// Sign-in state.
 #[tauri::command]
-pub async fn yt_login_start(state: State<'_, YtState>) -> Result<YtStatus, String> {
+pub fn yt_status(state: State<'_, YtState>) -> YtStatus {
+    status_of(&state)
+}
+
+/// Opens the Google sign-in flow and saves the session on success:
+/// desktop runs the child-process sign-in window, Android/iOS navigates
+/// the app's own WebView (see [`run_login_mobile`]).
+#[tauri::command]
+pub async fn yt_login_start(app: AppHandle, state: State<'_, YtState>) -> Result<YtStatus, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     if let Ok(mut g) = state.login_cancel.lock() {
         *g = Some(Arc::clone(&cancel));
     }
     let profile_dir = state.session_dir.join("login-profile");
-    let outcome = run_login_child(profile_dir.clone(), Arc::clone(&cancel)).await;
-    if let Ok(mut g) = state.login_cancel.lock() {
-        *g = None;
-    }
-    // The profile holds Google's cookies: forget it after the sign-in.
-    youtube_core::youtube::login::forget_profile(&profile_dir);
-    match outcome {
-        Outcome::Cookie(cookie) => {
-            let session = Session::new(cookie, 0, None);
-            if !session.has_auth_cookie() {
-                return Err("sign_in_required: the sign-in did not return a YouTube session cookie".to_owned());
-            }
-            state.set_session(Some(session));
-            Ok(yt_status(state))
+
+    #[cfg(desktop)]
+    let result = {
+        let _ = &app;
+        let outcome = run_login_child(profile_dir.clone(), Arc::clone(&cancel)).await;
+        if let Ok(mut g) = state.login_cancel.lock() {
+            *g = None;
         }
-        Outcome::Cancelled => Err("cancelled: sign-in was cancelled".to_owned()),
-        Outcome::Failed(e) => Err(format!("login_failed: {e}")),
-    }
+        // The profile holds Google's cookies: forget it after the sign-in.
+        youtube_core::youtube::login::forget_profile(&profile_dir);
+        match outcome {
+            Outcome::Cookie(cookie) => {
+                let session = Session::new(cookie, 0, None);
+                if !session.has_auth_cookie() {
+                    return Err("sign_in_required: the sign-in did not return a YouTube session cookie".to_owned());
+                }
+                state.set_session(Some(session));
+                Ok(status_of(&state))
+            }
+            Outcome::Cancelled => Err("cancelled: sign-in was cancelled".to_owned()),
+            Outcome::Failed(e) => Err(format!("login_failed: {e}")),
+        }
+    };
+
+    #[cfg(mobile)]
+    let result = {
+        let _ = &profile_dir;
+        let (outcome, return_url) = run_login_mobile(&app, Arc::clone(&cancel)).await;
+        if let Ok(mut g) = state.login_cancel.lock() {
+            *g = None;
+        }
+        let result = match outcome {
+            Outcome::Cookie(cookie) => save_login_cookie(&state, cookie).await,
+            Outcome::Cancelled => Err("cancelled: sign-in was cancelled".to_owned()),
+            Outcome::Failed(e) => Err(format!("login_failed: {e}")),
+        };
+        // Send the WebView back to the app page only once the session is
+        // stored, so the reloaded renderer's yt_status already sees it.
+        if let (Some(win), Some(url)) = (app.get_webview_window("main"), return_url) {
+            let _ = win.navigate(url);
+        }
+        result
+    };
+
+    result
 }
 
 /// Android sign-in cookie handover: the native WebView signs in
 /// and passes the cookie string here; same storage as the desktop
 /// child-process flow. Cookie is never logged.
+#[tauri::command]
+pub async fn yt_login_cookie(state: State<'_, YtState>, cookie: String) -> Result<YtStatus, String> {
+    save_login_cookie(&state, cookie).await
+}
+
+/// Verifies a handed-over cookie online and saves the session (the
+/// Android sign-in path and `yt_login_cookie` both end here).
 ///
 /// Unlike desktop (whose child only reports after landing on
 /// youtube.com with its cookies minted), the Android handover is
@@ -373,8 +502,7 @@ pub async fn yt_login_start(state: State<'_, YtState>) -> Result<YtStatus, Strin
 /// the session, like desktop. The save is then read back, so a
 /// session that could not persist on the device is reported
 /// instead of silently vanishing on restart.
-#[tauri::command]
-pub async fn yt_login_cookie(state: State<'_, YtState>, cookie: String) -> Result<YtStatus, String> {
+async fn save_login_cookie(state: &YtState, cookie: String) -> Result<YtStatus, String> {
     let session = Session::new(cookie, 0, None);
     // Diagnostics carry cookie NAMES only, never values, so the
     // exact handover gap is visible in the app (You > Sign-in
@@ -434,7 +562,7 @@ pub async fn yt_login_cookie(state: State<'_, YtState>, cookie: String) -> Resul
     if Session::load(&state.session_dir).is_none() {
         return Err("login_failed: signed in but the session could not be saved on this device".to_owned());
     }
-    Ok(yt_status(state))
+    Ok(status_of(state))
 }
 
 /// Stops a running sign-in window.
@@ -1860,21 +1988,30 @@ pub async fn yt_downloads_folder_change(
     if state.download_running() {
         return Err("A download is running. Wait for it to finish, then change the folder.".to_owned());
     }
-    let current = state.downloads_dir();
-    let mut builder = app.dialog().file().set_title("Choose the downloads folder");
-    if current.is_dir() {
-        builder = builder.set_directory(&current);
+    // Mobile: no native folder picker here — downloads stay in the app folder.
+    #[cfg(mobile)]
+    {
+        let _ = (&app, &state);
+        return Err("Changing the downloads folder is not available on this platform".to_owned());
     }
-    let Some(picked) = builder.blocking_pick_folder() else {
-        let mut value = data_dir_value(&state);
-        value["changed"] = serde_json::json!(false);
-        value["cancelled"] = serde_json::json!(true);
-        return Ok(value);
-    };
-    let dir = picked
-        .into_path()
-        .map_err(|_| "That folder cannot be used for downloads.".to_owned())?;
-    apply_downloads_dir(&app, &state, Some(dir)).await
+    #[cfg(desktop)]
+    {
+        let current = state.downloads_dir();
+        let mut builder = app.dialog().file().set_title("Choose the downloads folder");
+        if current.is_dir() {
+            builder = builder.set_directory(&current);
+        }
+        let Some(picked) = builder.blocking_pick_folder() else {
+            let mut value = data_dir_value(&state);
+            value["changed"] = serde_json::json!(false);
+            value["cancelled"] = serde_json::json!(true);
+            return Ok(value);
+        };
+        let dir = picked
+            .into_path()
+            .map_err(|_| "That folder cannot be used for downloads.".to_owned())?;
+        apply_downloads_dir(&app, &state, Some(dir)).await
+    }
 }
 
 /// Back to the default downloads folder, moving the files back.
@@ -1888,6 +2025,7 @@ pub async fn yt_downloads_folder_reset(
 
 /// Runs the `--yt-login` child mode when the binary was started for sign-in.
 /// Returns true when it was (the caller then exits).
+#[cfg(desktop)]
 pub fn maybe_run_login_child() -> bool {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some(LOGIN_FLAG) {
@@ -1897,6 +2035,13 @@ pub fn maybe_run_login_child() -> bool {
     } else {
         false
     }
+}
+
+/// Mobile: there is no `--yt-login` child process; sign-in uses the
+/// platform WebView cookie handover (`yt_login_cookie`).
+#[cfg(mobile)]
+pub fn maybe_run_login_child() -> bool {
+    false
 }
 
 #[cfg(test)]

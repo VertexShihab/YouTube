@@ -20,6 +20,8 @@ import { mediaController } from "./yt-media.js";
 import { layerCount } from "./yt-shell.js";
 import { SPEEDS, normalizeSpeed, formatSpeed, nextSpeed, preservePitch } from "./yt-speed.js";
 import { setTip, wireTooltips } from "./yt-tooltip.js";
+import { getRvx, setRvx, RVX_EVENT } from "./rvx-prefs.js";
+import { isAndroid } from "./yt-platform.js";
 export { SPEEDS, normalizeSpeed, formatSpeed, nextSpeed };
 
 /* ------------------------------ pure helpers ------------------------------ */
@@ -278,23 +280,20 @@ export function cueStyleCss(style, playerHeight = 0) {
 
 /* ------------------------------ glyphs (AniFam player.js) ------------------------------ */
 
-const svg = (size, body) =>
-  `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
-const ASPECT_SVG = (s) => svg(s, `<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8.5 15.5 15.5 8.5"/><path d="M11 8.5h4.5V13"/><path d="M13 15.5H8.5V11"/>`);
-const MINI_SVG = (s) => svg(s, `<rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="8" height="5" rx="1" fill="currentColor" stroke="none"/>`);
-const PIP_SVG = (s) => svg(s, `<path d="M14 4h6v6"/><path d="M20 4l-7 7"/><path d="M19 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5"/><rect x="11" y="14" width="6" height="4" rx="1" fill="currentColor" stroke="none"/>`);
-/* Cinema state reads like CC: off = white outline, on = filled
-   white screen with a dark centre dot. No accent colour either
-   way; the small dot under the button is CSS (#p-cinema.on). */
-const CINEMA_SVG = (s, on) =>
-  `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" aria-hidden="true">` +
-  `<rect x="2" y="6" width="20" height="12" rx="2" fill="${on ? "#fff" : "none"}" stroke="#fff" stroke-width="1.75"/>` +
-  (on ? `<circle cx="12" cy="12" r="1.8" fill="#111"/>` : "") + `</svg>`;
-const UPNEXT_SVG = (s) => svg(s, `<path d="M11 6h10M11 12h10M11 18h10"/><path d="M4 4.5v5l4.5-2.5z" fill="currentColor" stroke="none"/><path d="M4 13.5v5l4.5-2.5z" fill="currentColor" stroke="none"/>`);
-const CC_SVG = (on) =>
-  `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">` +
-  `<rect x="2.5" y="5" width="19" height="14" rx="3" fill="${on ? "#fff" : "none"}" stroke="#fff" stroke-width="1.9"/>` +
-  `<path d="M10.2 10.2a2.3 2.3 0 1 0 0 3.6M17.2 10.2a2.3 2.3 0 1 0 0 3.6" fill="none" stroke="${on ? "#111" : "#fff"}" stroke-width="1.7" stroke-linecap="round"/></svg>`;
+/* Player glyphs are the RVX (YouTube Android) vectors from icons.js:
+   aspect ratio (RVX video-scale fit), mini player, picture-in-picture,
+   cinema (play in a screen), Up next (queue lines) and captions.
+   CC and cinema keep their on/off signature: off = the white RVX glyph,
+   on = the same glyph reversed out on a white badge — the same read as
+   the old filled-white states, without any hand-drawn path. */
+const rvxOn = (name, s) =>
+  `<span class="rvx-on" style="display:inline-flex;align-items:center;justify-content:center;background:#fff;color:#111;border-radius:4px;line-height:0">${icon(name, s)}</span>`;
+const ASPECT_SVG = (s) => icon("aspect", s);
+const MINI_SVG = (s) => icon("mini", s);
+const PIP_SVG = (s) => icon("pip", s);
+const CINEMA_SVG = (s, on) => (on ? rvxOn("cinema", s) : icon("cinema", s));
+const UPNEXT_SVG = (s) => icon("upnext", s);
+const CC_SVG = (on) => (on ? rvxOn("subtitles", 20) : icon("subtitles", 20));
 
 /* ------------------------------ prefs ------------------------------ */
 
@@ -382,7 +381,9 @@ function build() {
     session: null, engine: null, mini: false, pipOut: false,
     menuOpen: false, openSelect: null, keysOpen: false, subStyleOpen: false, skipOpen: false,
     aspect: ASPECTS.some((a) => a[0] === prefs().aspect) ? prefs().aspect : "fit",
-    cinema: prefs().cinema === true,
+    // Cinema is a desktop windowed layout; the APK (Android) has no
+    // cinema mode at all, even if an old preference was saved.
+    cinema: !isAndroid() && prefs().cinema === true,
     speed: normalizeSpeed(prefs().speed),
     seekPreview: prefs().seekPreview !== false,
     autoPip: prefs().autoPip !== false,
@@ -393,6 +394,7 @@ function build() {
     captionsOn: prefs().captionsOn === true,
     captionIndex: -1, captionLang: prefs().captionLang || "",
     countdown: null, scrubbing: false, hasPlayed: false,
+    rvx: getRvx(), _heldSpeed: false, _holdSpeedPrev: null, _suppressClick: false, _swipeAt: 0,
     _forcedEnded: false, _endedHandled: false,
     _idle: null, _lastWake: 0, _overChrome: false, _toastTimer: null,
     _spinnerTimer: null,
@@ -448,6 +450,9 @@ function build() {
   // names the view it switches to (Cinema / Default view, T).
   p.cinemaBtn = el("button", { id: "p-cinema", class: "pbtn", type: "button", "aria-label": "Cinema mode", "aria-pressed": "false", html: CINEMA_SVG(18, false), onclick: () => toggleCinema() });
   $("p-full").before(p.cinemaBtn, p.miniBtn, p.pipBtn);
+  // The APK has no cinema mode: drop the button from the DOM on Android
+  // (the phone layout is always the single-column watch page).
+  if (isAndroid()) p.cinemaBtn.remove();
   paintCinema();
 
   // Top cluster: aspect + CC + settings at the right end of row 2
@@ -475,6 +480,10 @@ function build() {
   p.loadEl = el("div", { class: "p-loading", hidden: true }, p.loadPoster, p.loadBackBtn,
     el("div", { class: "p-load-card" }, p.loadArt, p.loadStatus));
   video.after(p.loadEl);
+  // Vertex Settings: in-player dim overlay (brightness) sits between the
+  // video and the loading/chrome layers.
+  p.dim = el("div", { class: "p-dim", "aria-hidden": "true" });
+  p.loadEl.after(p.dim);
 
   p.nextTitleEl = el("div", { class: "p-next-title" });
   p.nextCountEl = el("div", { class: "p-next-count", "aria-live": "polite" });
@@ -507,7 +516,10 @@ function build() {
   shell.append(p.miniBar);
   p.miniUpNextEl = el("div", { id: "p-mini-upnext-list", class: "p-mini-upnext", hidden: true });
   shell.append(p.miniUpNextEl);
+  p.hud = el("div", { class: "p-gesture-hud", "aria-hidden": "true", hidden: true });
+  shell.append(p.hud);
   wireMiniDrag();
+  wireMiniSwipe();
 
   // Hover tooltips on every player button: name + shortcut key
   // box when the button has one, name only when it does not.
@@ -575,6 +587,11 @@ function build() {
   wireChrome();
   wirePipEvents();
   wireWindowMinimize();
+  applyRvxPlayer();
+  window.addEventListener(RVX_EVENT, () => {
+    applyRvxPlayer();
+    if (p.menuOpen && p.session) paintMenu();
+  });
   window.addEventListener("yt:player-prefs", () => {
     const pr = prefs();
     p.seekPreview = pr.seekPreview !== false;
@@ -661,6 +678,7 @@ function wireChrome() {
   // restores — AniFam's mini scope, unchanged.
   let clickTimer = null;
   v.addEventListener("click", () => {
+    if (p._suppressClick) { p._suppressClick = false; return; }
     if (p.mini) { togglePlay(); return; }
     clearTimeout(clickTimer);
     clickTimer = setTimeout(() => {
@@ -676,7 +694,7 @@ function wireChrome() {
   });
   v.addEventListener("dblclick", () => {
     clearTimeout(clickTimer);
-    if (p.mini) exitMini();
+    if (p.mini) { if (getRvx().miniDoubleTapExpand) exitMini(); }
     else toggleFullscreen();
   });
   v.addEventListener("contextmenu", (e) => {
@@ -738,12 +756,14 @@ function wireChrome() {
 
   document.addEventListener("keydown", onKey, true);
   document.addEventListener("fullscreenchange", () => {
+    syncOrientation(!!document.fullscreenElement);
     paintFullscreen();
     if (!document.fullscreenElement && !root.hidden && p._wasFullscreen && !p._leavingFullscreen) {
       toast("Press Esc again to go back");
     }
     if (!document.fullscreenElement) { p._wasFullscreen = false; p._leavingFullscreen = false; }
   });
+  wireRvxGestures(p);
 }
 
 function onKey(e) {
@@ -881,13 +901,34 @@ function paintFullscreen() {
   $("p-full").innerHTML = icon(document.fullscreenElement ? "exitFullscreen" : "fullscreen", 18);
   setTip($("p-full"), document.fullscreenElement ? "Exit fullscreen" : "Fullscreen", "F");
 }
+/* Android fullscreen turns the phone sideways (sensor landscape) like the
+   YouTube app, and leaving fullscreen puts it back to portrait. The
+   native OrientationPlugin (OrientationPlugin.kt, written by
+   scripts/android-postinit.cjs) sets the Activity's requestedOrientation;
+   screen.orientation.lock is the WebView fallback. Desktop is a no-op. */
+function syncOrientation(fullscreen) {
+  if (!isAndroid()) return;
+  const want = fullscreen ? "landscape" : "portrait";
+  try {
+    const p = window.desktop?.setOrientation?.(want);
+    if (p && p.catch) p.catch(() => {});
+  } catch { /* ignore */ }
+  try {
+    if (fullscreen) {
+      const p = screen.orientation?.lock?.("landscape");
+      if (p && p.catch) p.catch(() => {});
+    } else {
+      screen.orientation?.unlock?.();
+    }
+  } catch { /* ignore */ }
+}
 /* Cinema mode (YouTube theatre): the watch page goes wide — player
    across the full page width, Up next below it. The layout itself
    is CSS (body.cinema .wp in styles-watch.css); this only flips
    the class, the button label, and the saved preference. */
 function paintCinema() {
   const p = P;
-  document.body.classList.toggle("cinema", !!p.cinema);
+  document.body.classList.toggle("cinema", !!p.cinema && !isAndroid());
   if (p.cinemaBtn) {
     setTip(p.cinemaBtn, p.cinema ? "Default view" : "Cinema mode", "T");
     p.cinemaBtn.setAttribute("aria-label", p.cinema ? "Default view" : "Cinema mode");
@@ -900,6 +941,8 @@ function toggleCinema() {
   // Fullscreen hides the button; T must not flip the saved
   // windowed layout behind it either.
   if (document.fullscreenElement) return;
+  // The APK (Android) has no cinema mode.
+  if (isAndroid()) return;
   P.cinema = !P.cinema;
   savePrefs({ cinema: P.cinema });
   paintCinema();
@@ -1446,6 +1489,17 @@ function paintMenu() {
   const speedField = selectField("Speed", "speed",
     SPEEDS.map((sp) => ({ label: formatSpeed(sp), active: P.speed === sp, onclick: () => setSpeed(sp) })),
     formatSpeed(P.speed), customSpeedRow);
+  // The APK top bar has no aspect button (RVX/YouTube top-right is CC +
+  // settings only), so aspect ratio lives in this sheet on Android.
+  const aspectField = isAndroid()
+    ? field("Aspect ratio", ASPECTS.map(([key, label]) =>
+        chip(label, P.aspect === key, () => {
+          P.aspect = key;
+          savePrefs({ aspect: key });
+          paintAspect();
+          paintMenu();
+        })))
+    : null;
   const qOpts = qualityOptions(s.streams);
   // The label follows the stream actually playing (engine height),
   // never the cap pick: Auto starts under the cap and may downshift,
@@ -1573,10 +1627,11 @@ function paintMenu() {
   // Keyboard shortcuts. The SponsorBlock Off/On row stays in the
   // play group; only the collapsible Skip box moves down.
   const groups = [
-    group("play", null, speedField, qualityField, qualityNote, subsRow, langSelect, subsNote, sbRow, sbNote, previewRow),
+    group("play", null, aspectField, speedField, qualityField, qualityNote, subsRow, langSelect, subsNote, sbRow, sbNote, previewRow),
     subsOn && subs.length ? subStyleGroup() : null,
     sbCats ? group("skip", null, sbCats) : null,
-    group("keys", null, keysToggle(), P.keysOpen ? keysGuide() : null),
+    // A phone has no keyboard: the shortcut guide is desktop-only.
+    isAndroid() ? null : group("keys", null, keysToggle(), P.keysOpen ? keysGuide() : null),
   ].filter(Boolean);
 
   $("p-menu").replaceChildren(
@@ -1722,6 +1777,7 @@ function onEnded() {
   s.onEnded?.();
   paintPlay();
   wake(true);
+  const skipCountdown = getRvx().skipAutoplayCountdown;
   const q = youtubeQueue.getState();
   if (q.items.some((i) => i.id === s.videoId)) {
     youtubeQueue.setCurrent(s.videoId);
@@ -1736,13 +1792,17 @@ function onEnded() {
       if (queued.id === s.videoId) {
         replay(); // repeat one
       } else if (s.autoplayNext !== false) {
-        showAutoNext(queued);
+        if (skipCountdown) navigateInSurface(queued.id);
+        else showAutoNext(queued);
       }
       return;
     }
   }
   const next = queueStep(s.queue, s.videoId, 1);
-  if (next && s.autoplayNext !== false) showAutoNext(next);
+  if (next && s.autoplayNext !== false) {
+    if (skipCountdown) navigateInSurface(next.id);
+    else showAutoNext(next);
+  }
 }
 function showAutoNext(next) {
   dismissCountdown();
@@ -1794,6 +1854,202 @@ function dismissCountdown() {
   P.nextCard.hidden = true;
   P.nextBarEl.classList.remove("run");
   P.root.classList.remove("countdown");
+}
+
+/* ------------------------------ Vertex Settings (rvx) ------------------------------ */
+
+/** Apply the RVX player prefs to the live player (loop, dim). */
+function applyRvxPlayer() {
+  const p = P; if (!p) return;
+  p.rvx = getRvx();
+  try { p.video.loop = !!p.rvx.loopVideo; } catch { /* ignore */ }
+  paintDim();
+}
+
+/** In-player brightness dim (Vertex Settings > Player > Video brightness). */
+function paintDim() {
+  const p = P; if (!p || !p.dim) return;
+  const r = p.rvx || getRvx();
+  const dim = Math.max(0, Math.min(0.9, ((100 - (Number(r.brightness) || 100)) / 100) * 0.9));
+  p.dim.style.opacity = p.mini ? "0" : String(dim);
+}
+
+function showHud(text) {
+  const p = P; if (!p || !p.hud) return;
+  p.hud.textContent = text;
+  p.hud.hidden = false;
+  clearTimeout(p._hudTimer);
+  p._hudTimer = setTimeout(() => { if (P?.hud) P.hud.hidden = true; }, 750);
+}
+
+/** Change the playback rate without persisting it (hold-to-2x, swipe). */
+function setSpeedSilent(rate) {
+  const p = P; if (!p) return;
+  p.speed = normalizeSpeed(rate);
+  p.engine?.setSpeed?.(p.speed);
+  preservePitch(p.video);
+  p.video.playbackRate = p.speed;
+}
+
+/** Hold-to-speed + touch swipe gestures + double-tap seek (Vertex Settings).
+ *  Swipe zones follow RVX: left half up/down = brightness, right half
+ *  up/down = volume, top half left/right = seek, bottom half left/right
+ *  = speed. Double-tap left/right seeks 10s, centre toggles play. */
+function wireRvxGestures(p) {
+  const v = p.video;
+  let gesture = null;
+  let holdTimer = 0;
+  let lastTap = { t: 0, x: 0 };
+  const isTouch = (e) => e.pointerType === "touch" || e.pointerType === "pen";
+
+  const cancelHold = () => { clearTimeout(holdTimer); holdTimer = 0; };
+  const releaseHold = () => {
+    cancelHold();
+    if (!p._heldSpeed) return;
+    p._heldSpeed = false;
+    const prev = p._holdSpeedPrev;
+    p._holdSpeedPrev = null;
+    if (prev) setSpeedSilent(prev);
+    setTimeout(() => { p._suppressClick = false; }, 80);
+  };
+
+  v.addEventListener("pointerdown", (e) => {
+    if (p.mini) return;
+    const r = (p.rvx = getRvx());
+    if (r.speedOverlay && e.button === 0 &&
+        !e.target.closest?.(".player-bottom, .player-top, .player-sub, .p-next-card, #p-menu, #p-replay")) {
+      cancelHold();
+      holdTimer = setTimeout(() => {
+        holdTimer = 0;
+        if (p.mini || v.paused) return;
+        p._holdSpeedPrev = p.speed;
+        p._heldSpeed = true;
+        p._suppressClick = true;
+        gesture = null; // a long press is not a swipe
+        const rate = normalizeSpeed(r.speedOverlayValue, 2);
+        setSpeedSilent(rate);
+        showHud(`${formatSpeed(rate)} speed`);
+      }, 380);
+    }
+    if (!isTouch(e)) return;
+    if (!r.swipeControls && !r.doubleTapSeek) return;
+    gesture = {
+      id: e.pointerId, x0: e.clientX, y0: e.clientY, rect: v.getBoundingClientRect(),
+      mode: null, moved: false, r, startTime: v.currentTime || 0, startVol: v.volume,
+      startSpeed: p.speed, startBright: r.brightness, target: null,
+    };
+  });
+
+  v.addEventListener("pointermove", (e) => {
+    if (!gesture || e.pointerId !== gesture.id) return;
+    const dx = e.clientX - gesture.x0;
+    const dy = e.clientY - gesture.y0;
+    if (!gesture.mode) {
+      if (Math.hypot(dx, dy) < 14) return;
+      if (!gesture.r.swipeControls) { gesture = null; return; }
+      cancelHold();
+      const w = gesture.rect.width || 1, h = gesture.rect.height || 1;
+      const horizontal = Math.abs(dx) > Math.abs(dy);
+      const leftHalf = gesture.x0 - gesture.rect.left < w / 2;
+      const topHalf = gesture.y0 - gesture.rect.top < h / 2;
+      gesture.mode = horizontal ? (topHalf ? "seek" : "speed") : (leftHalf ? "bright" : "volume");
+      gesture.moved = true;
+      p._suppressClick = true;
+      try { v.setPointerCapture?.(e.pointerId); } catch { /* synthetic */ }
+    }
+    const w = gesture.rect.width || 1, h = gesture.rect.height || 1;
+    if (gesture.mode === "volume") {
+      const next = Math.max(0, Math.min(1, gesture.startVol - dy / (h * 0.7)));
+      v.volume = next;
+      v.muted = next === 0;
+      paintMute();
+      showHud(`Volume ${Math.round(next * 100)}%`);
+    } else if (gesture.mode === "bright") {
+      const next = Math.round(Math.max(20, Math.min(100, gesture.startBright - (dy / (h * 0.7)) * 80)));
+      p.rvx = { ...(p.rvx || getRvx()), brightness: next };
+      paintDim();
+      showHud(`Brightness ${next}%`);
+    } else if (gesture.mode === "seek") {
+      const dur = v.duration || 0;
+      if (!(dur > 0)) return;
+      const span = Math.min(dur, 120);
+      const target = Math.max(0, Math.min(dur - 0.25, gesture.startTime + (dx / (w * 0.85)) * span));
+      gesture.target = target;
+      showHud(`${formatDuration(target)} / ${formatDuration(dur)}`);
+    } else if (gesture.mode === "speed") {
+      const next = normalizeSpeed(Math.max(0.25, Math.min(4, gesture.startSpeed + (dx / (w * 0.75)) * 1.5)));
+      gesture.target = next;
+      setSpeedSilent(next);
+      showHud(`${formatSpeed(next)} speed`);
+    }
+  });
+
+  const finish = (e) => {
+    releaseHold();
+    if (!gesture || (e && e.pointerId !== gesture.id)) return;
+    const g = gesture;
+    gesture = null;
+    if (g.mode === "seek" && g.target != null) seekTo(g.target);
+    else if (g.mode === "speed" && g.target != null) setSpeed(g.target, false);
+    else if (g.mode === "volume") savePrefs({ volume: v.volume, muted: v.muted });
+    else if (g.mode === "bright") setRvx({ brightness: (p.rvx || getRvx()).brightness });
+    if (g.moved) {
+      p._swipeAt = Date.now();
+      setTimeout(() => { p._suppressClick = false; }, 80);
+    }
+  };
+  v.addEventListener("pointerup", finish);
+  v.addEventListener("pointercancel", finish);
+  v.addEventListener("pointerleave", (e) => {
+    if (gesture && e.pointerId === gesture.id && !gesture.moved) gesture = null;
+    releaseHold();
+  });
+
+  // Double-tap on touch: left / right 10 seconds, centre play-pause.
+  v.addEventListener("pointerup", (e) => {
+    if (p.mini || !isTouch(e)) return;
+    if (Date.now() - (p._swipeAt || 0) < 350) return;
+    const r = (p.rvx = getRvx());
+    if (!r.doubleTapSeek) return;
+    const now = Date.now();
+    const rect = v.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    if (now - lastTap.t < 320 && Math.abs(e.clientX - lastTap.x) < 70) {
+      lastTap = { t: 0, x: 0 };
+      p._suppressClick = true;
+      setTimeout(() => { p._suppressClick = false; }, 80);
+      if (x < rect.width * 0.38) { nudge(-10); showHud("−10 seconds"); }
+      else if (x > rect.width * 0.62) { nudge(10); showHud("+10 seconds"); }
+      else togglePlay();
+    } else {
+      lastTap = { t: now, x: e.clientX };
+    }
+  });
+}
+
+/** Swipe down on the mini card closes the player (touch). */
+function wireMiniSwipe() {
+  const p = P;
+  let start = null;
+  p.shell.addEventListener("pointerdown", (e) => {
+    if (!p.mini || (e.pointerType !== "touch" && e.pointerType !== "pen")) return;
+    if (e.target.closest?.("button, .p-mini-bar")) return;
+    start = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  });
+  const end = (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    start = null;
+    if (!getRvx().miniSwipeDismiss) return;
+    if (dy > 70 && Math.abs(dy) > Math.abs(dx) * 1.4) {
+      p._suppressClick = true;
+      setTimeout(() => { p._suppressClick = false; }, 80);
+      closeSession();
+    }
+  };
+  p.shell.addEventListener("pointerup", end);
+  p.shell.addEventListener("pointercancel", () => { start = null; });
 }
 
 /* ------------------------------ surface ------------------------------ */
@@ -1971,6 +2227,7 @@ function wireMiniDrag() {
   let drag = null;
   p.miniBar.addEventListener("pointerdown", (e) => {
     if (!p.mini || e.button !== 0 || e.target.closest("button")) return;
+    if (!getRvx().miniDrag) return;
     const rect = p.shell.getBoundingClientRect();
     drag = { dx: e.clientX - rect.left, dy: e.clientY - rect.top, moved: false };
     try { p.miniBar.setPointerCapture?.(e.pointerId); } catch { /* synthetic */ }

@@ -33,6 +33,10 @@
       windowClose: fail,
       setAutostart: fail,
       setCloseToTray: fail,
+      // RVX Theme settings launcher icon: Android only, no-op elsewhere.
+      brandingSetIcon: function () { return Promise.resolve({ supported: false }); },
+      // Android fullscreen video orientation: phone-only, no-op elsewhere.
+      setOrientation: function () { return Promise.resolve({ supported: false }); },
       windowIsMaximized: fail,
       windowToggleFullscreen: fail,
       socialLogin: fail,
@@ -40,6 +44,8 @@
       // Round 10: no Rust backend outside Tauri — the version badge hides
       // and the update check reports itself unavailable.
       appVersion: fail,
+      // Android UI detection (yt-platform.js): outside Tauri it is a web page.
+      appPlatform: function () { return Promise.resolve('web'); },
       // Export logs falls back to a browser download without Rust.
       diagnosticsInfo: fail,
       diagnosticsLog: fail,
@@ -160,6 +166,16 @@
     setCloseToTray: function (on) {
       return invoke('set_close_to_tray', { on: !!on });
     },
+    // RVX Theme settings: switches the Android launcher <activity-alias>
+    // to the chosen icon. Resolves { supported: false } on desktop.
+    brandingSetIcon: function (icon) {
+      return invoke('branding_set_icon', { icon: String(icon || 'original') });
+    },
+    // Android fullscreen video: "landscape" turns the phone sideways,
+    // "portrait" restores the app. Resolves { supported: false } on desktop.
+    setOrientation: function (orientation) {
+      return invoke('set_orientation', { orientation: String(orientation || 'auto') });
+    },
     windowIsMaximized: function () {
       return invoke('window_is_maximized', {});
     },
@@ -179,6 +195,11 @@
     // Round 10: the app's own build version (Settings → About).
     appVersion: function () {
       return invoke('app_version', {});
+    },
+    // Running OS from Rust: "android" in the APK (switches the renderer
+    // into the Android UI), "windows"/"macos"/"linux" on desktop.
+    appPlatform: function () {
+      return invoke('app_platform', {});
     },
     // Export logs: native version/OS/arch for the report header, and
     // saving the finished log into the user's Downloads folder.

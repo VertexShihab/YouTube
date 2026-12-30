@@ -1,0 +1,218 @@
+// Node tests for the Android UI layer: platform detection (yt-platform.js),
+// the Android home feed (no hero, 2x2 Shorts grid, shorter rhythm) and the
+// Android-only player behaviour (fullscreen rotates the phone, no cinema).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const store = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (store.has(k) ? store.get(k) : null),
+  setItem: (k, v) => { store.set(k, String(v)); },
+  removeItem: (k) => { store.delete(k); },
+};
+const classes = new Set();
+const dataset = {};
+globalThis.document = {
+  documentElement: {
+    classList: {
+      add: (c) => classes.add(c),
+      remove: (c) => classes.delete(c),
+      contains: (c) => classes.has(c),
+    },
+    dataset,
+    style: { setProperty: () => {}, removeProperty: () => {} },
+    setAttribute: () => {},
+    removeAttribute: () => {},
+  },
+  body: { classList: { toggle: () => {}, contains: () => false, add: () => {}, remove: () => {} } },
+};
+globalThis.window = { matchMedia: () => ({ matches: false, addEventListener: () => {} }) };
+const platform = await import("./yt-platform.js");
+const home = await import("./yt-home.js");
+const shell = await import("./yt-shell.js");
+const settings = await import("./yt-settings.js");
+
+test("platform: hint sniffs Android UA, else the stored value", () => {
+  store.clear();
+  assert.equal(platform.platformHint(null), "");
+  assert.equal(platform.platformHint({ userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9)", platform: "Linux armv8l" }), "android");
+  assert.equal(platform.platformHint({ userAgent: "Mozilla/5.0 (Windows NT 10.0)", platform: "Win32" }), "");
+  store.set(platform.PLATFORM_STORE_KEY, "android");
+  assert.equal(platform.platformHint({ userAgent: "Mozilla/5.0 (Windows NT 10.0)", platform: "Win32" }), "android");
+  store.clear();
+});
+
+test("platform: setPlatform stamps html.android + data-platform and isAndroid reads it", () => {
+  platform.setPlatform("android");
+  assert.equal(platform.isAndroid(), true);
+  assert.equal(platform.platformName(), "android");
+  assert.equal(store.get(platform.PLATFORM_STORE_KEY), "android");
+  platform.setPlatform("windows");
+  assert.equal(platform.isAndroid(), false);
+  assert.equal(platform.platformName(), "windows");
+  store.clear();
+});
+
+test("platform: initPlatform confirms the hint with the native appPlatform", async () => {
+  let asked = 0;
+  const bridge = { appPlatform: async () => { asked++; return "android"; } };
+  assert.equal(await platform.initPlatform(bridge), true);
+  assert.equal(asked, 1);
+  assert.equal(platform.platformName(), "android");
+  // A failing bridge keeps whatever the hint stamped.
+  platform.setPlatform("windows");
+  const bad = { appPlatform: async () => { throw new Error("no bridge"); } };
+  await platform.initPlatform(bad);
+  assert.equal(platform.platformName(), "windows");
+});
+
+const video = (id, extra = {}) => ({
+  id, title: `Video ${id}`, channelId: "UC1", channelName: "Test Channel",
+  thumbnails: [{ url: `https://i/${id}.jpg`, width: 360, height: 202 }],
+  durationSecs: 125, viewCount: 1200, publishedTime: "2 days ago", isShort: false, ...extra,
+});
+const thumbed = (id) => video(id, { thumbnails: [{ url: `https://i/${id}.jpg`, width: 360, height: 640 }] });
+
+test("Android home: no hero card at all, desktop keeps it", () => {
+  const page = { shelves: [{ kind: "videos", videos: [video("a"), video("b")] }] };
+  platform.setPlatform("windows");
+  assert.ok(shell.heroSlides(page).length > 0);
+  platform.setPlatform("android");
+  assert.deepEqual(shell.heroSlides(page), []);
+});
+
+test("Android home: Shorts shelf is a 2x2 grid of 4 cards (desktop 7)", () => {
+  assert.equal(home.ANDROID_SHORTS_ROW_MAX, 4);
+  const shorts = Array.from({ length: 12 }, (_, i) => thumbed(`s${i}`));
+  platform.setPlatform("windows");
+  const desktop = home.renderShelf({ title: "Shorts", kind: "shorts", videos: shorts });
+  assert.equal((desktop.match(/yt-short-card/g) || []).length, 7);
+  platform.setPlatform("android");
+  const android = home.renderShelf({ title: "Shorts", kind: "shorts", videos: shorts });
+  assert.equal((android.match(/yt-short-card/g) || []).length, 4);
+});
+
+test("Android home rhythm: 8-card normal runs and 4-card Shorts rows", () => {
+  platform.setPlatform("android");
+  const rhythm = home.createFeedRhythm();
+  const page1 = home.planFeedBlocks([
+    { title: "", videos: Array.from({ length: 24 }, (_, i) => video(`a${i}`)) },
+    { title: "Shorts", kind: "shorts", videos: Array.from({ length: 12 }, (_, i) => thumbed(`s${i}`)) },
+    { title: "", videos: Array.from({ length: 16 }, (_, i) => video(`b${i}`)) },
+  ], rhythm);
+  const shape = page1.map((b) => `${b.kind}:${b.videos.length}`);
+  assert.deepEqual(shape.slice(0, 4), ["videos:8", "shorts:4", "videos:12", "shorts:4"]);
+  assert.ok(page1.every((b) => b.kind !== "shorts" || b.videos.length <= 4));
+  assert.ok(page1.every((b) => b.kind !== "videos" || b.videos.length <= 12));
+  // Desktop rhythm still uses its own 12/16 blocks and 7-card Shorts row.
+  platform.setPlatform("windows");
+  const desktopRhythm = home.createFeedRhythm();
+  const desktop = home.planFeedBlocks([
+    { title: "", videos: Array.from({ length: 20 }, (_, i) => video(`c${i}`)) },
+    { title: "Shorts", kind: "shorts", videos: Array.from({ length: 12 }, (_, i) => thumbed(`t${i}`)) },
+    { title: "", videos: Array.from({ length: 20 }, (_, i) => video(`d${i}`)) },
+  ], desktopRhythm);
+  assert.equal(desktop[0].videos.length, 12);
+  assert.equal(desktop[1].kind, "shorts");
+  assert.equal(desktop[1].videos.length, 7);
+});
+
+test("Android player: fullscreen rotates the phone via setOrientation", () => {
+  const chromeJs = readFileSync(new URL("./yt-chrome.js", import.meta.url), "utf8");
+  assert.match(chromeJs, /import \{ isAndroid \} from "\.\/yt-platform\.js"/);
+  assert.match(chromeJs, /function syncOrientation\(fullscreen\) \{[\s\S]*?if \(!isAndroid\(\)\) return;[\s\S]*?const want = fullscreen \? "landscape" : "portrait";/);
+  assert.match(chromeJs, /window\.desktop\?\.setOrientation\?\.\(want\)/);
+  assert.match(chromeJs, /screen\.orientation\?\.lock\?\.\("landscape"\)/);
+  assert.match(chromeJs, /screen\.orientation\?\.unlock\?\.\(\)/);
+  // Fired on every fullscreen change (enter → landscape, exit → portrait).
+  assert.match(chromeJs, /document\.addEventListener\("fullscreenchange", \(\) => \{\r?\n\s+syncOrientation\(!!document\.fullscreenElement\);/);
+  const bridgeJs = readFileSync(new URL("./tauri-bridge.js", import.meta.url), "utf8");
+  assert.match(bridgeJs, /invoke\('set_orientation', \{ orientation: String\(orientation \|\| 'auto'\) \}\)/);
+  assert.match(bridgeJs, /setOrientation: function \(\) \{ return Promise\.resolve\(\{ supported: false \}\); \}/);
+  const libRs = readFileSync(new URL("../../src-tauri/src/lib.rs", import.meta.url), "utf8");
+  assert.match(libRs, /mod orientation;/);
+  assert.match(libRs, /\.plugin\(orientation::plugin\(\)\)/);
+  assert.match(libRs, /orientation::set_orientation,/);
+  const orientationRs = readFileSync(new URL("../../src-tauri/src/orientation.rs", import.meta.url), "utf8");
+  assert.match(orientationRs, /register_android_plugin\("net\.youtube\.desktop", "OrientationPlugin"\)/);
+  assert.match(orientationRs, /run_mobile_plugin\(\s*"setOrientation"/);
+  const postinit = readFileSync(new URL("../../scripts/android-postinit.cjs", import.meta.url), "utf8");
+  assert.match(postinit, /class OrientationPlugin\(private val activity: Activity\) : Plugin\(activity\)/);
+  assert.match(postinit, /"landscape" -> ActivityInfo\.SCREEN_ORIENTATION_SENSOR_LANDSCAPE/);
+  assert.match(postinit, /"portrait" -> ActivityInfo\.SCREEN_ORIENTATION_PORTRAIT/);
+  assert.match(postinit, /activity\.runOnUiThread \{/);
+});
+
+test("Android settings: Vertex Settings on top, YouTube settings below", () => {
+  const android = settings.settingsPagesFor(true);
+  const groups = [...new Set(android.map((p) => p.group))];
+  assert.deepEqual(groups, ["Vertex Settings", "YouTube settings"]);
+  assert.deepEqual(
+    android.filter((p) => p.group === "Vertex Settings").map((p) => p.key),
+    ["player", "miniplayer", "shorts", "hide", "branding"],
+  );
+  assert.equal(android[0].key, "player");
+  assert.ok(android.findIndex((p) => p.group === "YouTube settings") > android.findIndex((p) => p.group === "Vertex Settings"));
+  assert.ok(android.some((p) => p.key === "appearance" && p.group === "YouTube settings"));
+  assert.ok(!android.some((p) => p.key === "shortcuts"), "no keyboard shortcuts page on a phone");
+  // Desktop keeps its own order (Appearance first, Shortcuts kept).
+  const desktop = settings.settingsPagesFor(false);
+  assert.equal(desktop[0].key, "appearance");
+  assert.ok(desktop.some((p) => p.key === "shortcuts"));
+  const settingsJs = readFileSync(new URL("./yt-settings.js", import.meta.url), "utf8");
+  assert.match(settingsJs, /overlay\.className = "stg-overlay" \+ \(mobile \? " stg-mobile" : ""\)/);
+  assert.match(settingsJs, /overlay\.classList\.add\("stg-mobile-root"\)/);
+  assert.match(settingsJs, /if \(mobile\) \{\r?\n\s+filterMobileNav\(q\);/);
+  const css = readFileSync(new URL("./styles-android.css", import.meta.url), "utf8");
+  assert.match(css, /html\.android \.stg-mobile-root \.stg-nav \{ display: flex; \}/);
+  assert.match(css, /html\.android \.stg-mobile-page \.stg \{/);
+});
+
+test("Android player: RVX/YouTube layout — centre transport, times bottom-left, fullscreen bottom-right", () => {
+  const css = readFileSync(new URL("./styles-android.css", import.meta.url), "utf8");
+  // Centre transport: prev · rewind10 · play · forward10 · next.
+  assert.match(css, /html\.android #player-root #p-play \{ left: 50%; width: 68px; height: 68px; \}/);
+  assert.match(css, /html\.android #player-root #p-back10 \{ left: calc\(50% - 66px\); \}/);
+  assert.match(css, /html\.android #player-root #p-fwd10 \{ left: calc\(50% \+ 66px\); \}/);
+  assert.match(css, /html\.android #player-root #p-prev \{ left: calc\(50% - 118px\); \}/);
+  assert.match(css, /html\.android #player-root #p-next \{ left: calc\(50% \+ 118px\); \}/);
+  // Times bottom-left ("1:35 / 10:05"), fullscreen bottom-right; aspect button gone from the top bar.
+  assert.match(css, /html\.android #player-root #p-dur::before \{ content: " \/ "; white-space: pre; \}/);
+  assert.match(css, /html\.android #player-root #p-full \{[^}]*right: 6px;[^}]*bottom: calc\(4px \+ env\(safe-area-inset-bottom, 0px\)\);/);
+  assert.match(css, /html\.android #player-root #p-aspect,\r?\n/);
+  // Aspect ratio moved into the gear sheet on Android; no keyboard guide there.
+  const chromeJs = readFileSync(new URL("./yt-chrome.js", import.meta.url), "utf8");
+  assert.match(chromeJs, /const aspectField = isAndroid\(\)/);
+  assert.match(chromeJs, /group\("play", null, aspectField, speedField,/);
+  assert.match(chromeJs, /isAndroid\(\) \? null : group\("keys", null, keysToggle\(\), P\.keysOpen \? keysGuide\(\) : null\)/);
+});
+
+test("default app icon is Revancify Red (splash + Windows icon files)", async () => {
+  const branding = await import("./branding.js");
+  assert.equal(branding.DEFAULT_BRANDING.icon, "revancify_red");
+  assert.ok(branding.AVD_SPLASH_ICONS.includes("revancify_red"));
+  const data = await import("./splash-data.js");
+  assert.ok(data.SPLASH.icons.revancify_red, "Revancify Red AVD splash data");
+  const iconPng = readFileSync(new URL("../../src-tauri/icons/icon.png", import.meta.url));
+  assert.equal(iconPng.readUInt32BE(16), 512);
+  assert.equal(iconPng.readUInt32BE(20), 512);
+  const brandPng = readFileSync(new URL("./assets/branding/icons/revancify_red.png", import.meta.url));
+  // Windows icon.png was generated from the Revancify Red art (non-empty, 512x512).
+  assert.ok(brandPng.readUInt32BE(16) === 192);
+  const postinit = readFileSync(new URL("../../scripts/android-postinit.cjs", import.meta.url), "utf8");
+  assert.match(postinit, /const defaultIcon = brandIds\.includes\('revancify_red'\) \? 'revancify_red' : null;/);
+  assert.match(postinit, /alias\('BrandAlias_' \+ defaultIcon, 'true', `@mipmap\/branding_\$\{defaultIcon\}`\)/);
+});
+
+test("Android UI CSS layer is scoped to html.android and has the app shell", () => {
+  const css = readFileSync(new URL("./styles-android.css", import.meta.url), "utf8");
+  assert.match(css, /html\.android #android-nav/);
+  assert.match(css, /html\.android \.hero[^}]*display: none/);
+  assert.match(css, /html\.android \.yt-shorts-grid/);
+  assert.match(css, /html\.android #topbar/);
+  const indexHtml = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  assert.match(indexHtml, /href="styles-android\.css"/);
+  assert.match(indexHtml, /id="android-nav"/);
+  assert.match(indexHtml, /class="android-brand"/);
+});

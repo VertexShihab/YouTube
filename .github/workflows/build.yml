@@ -1,4 +1,4 @@
-name: Build YouTube (Windows)
+name: Build YouTube Android (beta test)
 
 on:
   push:
@@ -10,8 +10,8 @@ permissions:
   contents: write
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
+  build-android:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -25,68 +25,101 @@ jobs:
             bash scripts/verify-version.sh
           fi
 
-      - name: Install Rust (stable)
+      - name: Install Rust (stable) with Android targets
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
 
-      # Cache cargo registry + compiled dependencies between runs so repeat
-      # builds skip recompiling every crate from scratch.
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "."
+          key: android
           cache-on-failure: true
 
-      - name: Run Rust tests
-        run: cargo test --workspace
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
 
-      - name: Run renderer tests
-        run: node --test src/renderer/yt-cache.test.mjs src/renderer/yt-bridge.test.mjs src/renderer/yt-chrome.test.mjs src/renderer/yt-downloads.test.mjs src/renderer/yt-home.test.mjs src/renderer/yt-library.test.mjs src/renderer/yt-mse.test.mjs src/renderer/yt-player.test.mjs src/renderer/yt-shell.test.mjs src/renderer/yt-shorts.test.mjs src/renderer/yt-state.test.mjs src/renderer/yt-subscriptions.test.mjs src/renderer/yt-watch.test.mjs src/renderer/yt-auto-quality.test.mjs src/renderer/yt-media.test.mjs src/renderer/yt-player-prefs.test.mjs src/renderer/yt-settings.test.mjs src/renderer/yt-profile.test.mjs src/renderer/yt-speed.test.mjs
+      - name: Set up Android SDK and NDK
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK" ]; then echo "Android SDK not found at $SDK"; exit 1; fi
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          SDKM="$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n1)"
+          if [ -z "$SDKM" ]; then echo "sdkmanager not found under $SDK/cmdline-tools"; exit 1; fi
+          yes | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null || true
+          "$SDKM" --sdk_root="$SDK" --install "platform-tools" "platforms;android-37" "ndk;29.0.13846066"
+          if [ -d "$SDK/ndk/29.0.13846066" ]; then
+            echo "NDK_HOME=$SDK/ndk/29.0.13846066" >> "$GITHUB_ENV"
+          fi
+          ls "$SDK/ndk" || true
+
+      - name: Point bindgen at the NDK sysroot (rquickjs builds C bindings)
+        shell: bash
+        run: |
+          NDK="${NDK_HOME:-$ANDROID_HOME/ndk/29.0.13846066}"
+          SYSROOT="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          for pair in \
+            "aarch64-linux-android:aarch64-linux-android24" \
+            "armv7-linux-androideabi:armv7a-linux-androideabi24" \
+            "i686-linux-android:i686-linux-android24" \
+            "x86_64-linux-android:x86_64-linux-android24"; do
+            target="${pair%%:*}"
+            clang="${pair##*:}"
+            args="--sysroot=${SYSROOT} --target=${clang}"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_${target//-/_}=${args}" >> "$GITHUB_ENV"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_${target}=${args}" >> "$GITHUB_ENV"
+          done
+          LIBCLANG="$(ls "$NDK"/toolchains/llvm/prebuilt/linux-x86_64/lib/libclang.so* 2>/dev/null | head -n1 || true)"
+          if [ -n "$LIBCLANG" ]; then
+            echo "LIBCLANG_PATH=$(dirname "$LIBCLANG")" >> "$GITHUB_ENV"
+          fi
 
       - name: Install Tauri CLI (prebuilt)
-        # Prebuilt binary from the official tauri-apps/tauri release;
-        # `cargo install tauri-cli` compiles from source (~22 min on CI).
-        shell: pwsh
+        shell: bash
         run: |
-          $version = "2.13.1"
-          $url = "https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v$version/cargo-tauri-x86_64-pc-windows-msvc.zip"
-          Invoke-WebRequest $url -OutFile cargo-tauri.zip
-          Expand-Archive cargo-tauri.zip -DestinationPath "$env:USERPROFILE\.cargo\bin" -Force
+          version=2.13.1
+          curl -fsSL -o cargo-tauri.tgz "https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v$version/cargo-tauri-x86_64-unknown-linux-gnu.tgz"
+          mkdir -p "$HOME/.cargo/bin"
+          tar -xzf cargo-tauri.tgz -C "$HOME/.cargo/bin" cargo-tauri
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           cargo tauri --version
 
-      - name: Build Windows app
-        run: cargo tauri build
-        working-directory: .
+      - name: Create the Android project
+        run: cargo tauri android init --ci --skip-targets-install
 
-      - name: Publish release
+      - name: Patch the Android project (cleartext loopback, release signing, icons)
+        run: node scripts/android-postinit.cjs
+
+      - name: Build Android APK (arm64)
+        run: cargo tauri android build --apk --target aarch64 --ci
+
+      - name: Collect the APK
+        shell: bash
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -n1)"
+          cp "src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk" "YouTube_${version}_arm64.apk"
+          ls -la "YouTube_${version}_arm64.apk"
+
+
+      - name: Publish release APK
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
-          name: YouTube ${{ github.ref_name }}
+          prerelease: true
+          make_latest: 'false'
+          name: YouTube ${{ github.ref_name }} (Android beta)
           body: |
-            ## YouTube for Windows ${{ github.ref_name }}
+            ## YouTube for Android ${{ github.ref_name }}
 
-            A desktop YouTube client for Windows, built with Rust and Tauri v2. It has its own interface and player, with home, search, watch, Shorts, subscriptions, library, channels, playlists, comments and downloads.
+            Beta test build of the Android app (arm64). This is a test release, not a stable release. The stable Windows release stays the latest release.
 
-            Google sign-in is available for your own feed, subscriptions, history and library. Browsing and search also work while signed out. The player supports quality selection up to 4K where the video provides it, subtitles and auto-captions, playback speed, queue, mini player and picture-in-picture. SponsorBlock segment skipping is included, and DeArrow titles and thumbnails can be turned on in Settings.
-
-            ## What's new
-
-            - Removed the ambient glow behind the player, along with its player and Settings controls.
-            - Cleaned up the repository README and added current app screenshots.
-
-            ## Install
-
-            Download the `YouTube_<version>_x64-setup.exe` file below for the normal Windows installer, or the `.msi` file if you prefer an MSI package. Windows may show a SmartScreen warning because the installer is not code-signed.
-
-            Screenshots and build instructions are in the [README](https://github.com/VertexShihab/YouTube#readme).
+            Download the APK below and sideload it by allowing installs from your file manager or browser when prompted.
 
             This is an unofficial client. It is not affiliated with YouTube or Google.
-
-          files: |
-            target/release/bundle/nsis/*.exe
-            target/release/bundle/msi/*.msi
-
+          files: YouTube_*_arm64.apk

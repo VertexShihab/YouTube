@@ -41,8 +41,17 @@ import {
   avatarSizedVariant,
 } from "./yt-shell.js";
 import { icon } from "./icons.js";
+import { getRvx } from "./rvx-prefs.js";
+import { isAndroid } from "./yt-platform.js";
 
 export { heroSlides };
+
+/* Android home rhythm (RVX / YouTube app): no featured hero, normal
+   video cards in one column, Shorts as a 2x2 grid (4 at once, 2 per
+   row) after a shorter run of normal videos = 8, then 12. */
+export const ANDROID_SHORTS_ROW_MAX = 4;
+export const ANDROID_MIN_NORMALS_BETWEEN_SHORTS = 8;
+export const ANDROID_FEED_VIDEO_BLOCKS = [8, 12];
 
 /** First occurrence wins, id-less items kept: backend pages repeat
     ids within a page and across continuations (feed audit
@@ -406,15 +415,19 @@ export function isShortsShelf(shelf) {
  *  eager so it is decoded before it scrolls into view. */
 export function renderShelf(shelf, index = 0, opts = {}) {
   const s = shelf || {};
-  const videos = dedupeById(s.videos);
+  const rvx = getRvx();
+  if (isShortsShelf(s) && rvx.hideShorts) return "";
+  const videos = dedupeById(s.videos).filter((v) => !(rvx.hideLive && v.isLive));
   if (videos.length === 0) return "";
   if (isShortsShelf(s)) {
+    // Android: a 2x2 grid (4 cards, 2 per row); desktop: one row of 7.
+    const cap = isAndroid() ? ANDROID_SHORTS_ROW_MAX : SHORTS_ROW_MAX;
     return (
       `<section class="section yt-shelf yt-shorts-shelf">` +
       `<div class="yt-shelf-head"><span class="yt-shorts-mark">${icon("bolt", 16)}</span><h2>Shorts</h2></div>` +
       `<div class="yt-shorts-grid">${videos
-        .slice(0, SHORTS_ROW_MAX)
-        .map((v, i) => renderShortCard(v, { eager: !!opts.eagerAll || (!!opts.eagerFirstRow && i < SHORTS_ROW_MAX), priority: !!opts.eagerFirstRow && i < 4 }))
+        .slice(0, cap)
+        .map((v, i) => renderShortCard(v, { eager: !!opts.eagerAll || (!!opts.eagerFirstRow && i < cap), priority: !!opts.eagerFirstRow && i < 4 }))
         .join("")}</div>` +
       `</section>`
     );
@@ -611,6 +624,7 @@ export function writeContinueDisk(store, epoch, entries) {
 
 export const CONTINUE_ROW_MAX = 4;
 export function renderContinueShelf(entries) {
+  if (getRvx().hideContinueWatching) return "";
   const list = Array.isArray(entries) ? entries : [];
   if (!list.length) return "";
   // Accept both mergeContinue entries and plain local entries.
@@ -931,6 +945,7 @@ export function defaultChipIndex(chips) {
 
 /** Chip row; chips carry backend continuation tokens. */
 export function renderChips(chips, activeIndex = defaultChipIndex(chips)) {
+  if (getRvx().hideChips) return "";
   const list = Array.isArray(chips) ? chips : [];
   if (!list.length) return "";
   return (
@@ -1054,6 +1069,11 @@ export function clearHomeSeenRegistry() { homeSeenRegistry.clear(); }
 export function planFeedBlocks(shelves, rhythm, { flush = false } = {}) {
   const r = rhythm || createFeedRhythm();
   r.shortsRows = r.shortsRows || 0;
+  // Android: 4-card Shorts grid (2x2) and shorter normal runs.
+  const android = isAndroid();
+  const SHORTS_ROW = android ? ANDROID_SHORTS_ROW_MAX : SHORTS_ROW_MAX;
+  const MIN_GAP = android ? ANDROID_MIN_NORMALS_BETWEEN_SHORTS : MIN_NORMALS_BETWEEN_SHORTS;
+  const BLOCKS = android ? ANDROID_FEED_VIDEO_BLOCKS : FEED_VIDEO_BLOCKS;
   const blocks = [];
   const emitVideos = (videos, title = "") => {
     if (!videos.length) return;
@@ -1067,29 +1087,29 @@ export function planFeedBlocks(shelves, rhythm, { flush = false } = {}) {
     r.shortsRows++;
   };
   const shortsReady = () =>
-    r.shorts.length >= SHORTS_ROW_MAX && r.sinceShorts >= MIN_NORMALS_BETWEEN_SHORTS;
+    r.shorts.length >= SHORTS_ROW && r.sinceShorts >= MIN_GAP;
   const drain = () => {
     for (;;) {
       // An eligible Shorts row goes before the next video block,
       // so the gap stays 12/16 instead of growing by another block.
       if (shortsReady()) {
-        emitShorts(r.shorts.splice(0, SHORTS_ROW_MAX));
+        emitShorts(r.shorts.splice(0, SHORTS_ROW));
         continue;
       }
       // A titled/partial segment already emitted part of the gap:
       // top it up to exactly 3 rows from the pool, then the waiting
       // Shorts row, instead of a full block making the gap 5+ rows.
       if (
-        r.shorts.length >= SHORTS_ROW_MAX &&
+        r.shorts.length >= SHORTS_ROW &&
         r.sinceShorts > 0 &&
-        r.sinceShorts < MIN_NORMALS_BETWEEN_SHORTS &&
-        r.normals.length >= MIN_NORMALS_BETWEEN_SHORTS - r.sinceShorts
+        r.sinceShorts < MIN_GAP &&
+        r.normals.length >= MIN_GAP - r.sinceShorts
       ) {
-        emitVideos(r.normals.splice(0, MIN_NORMALS_BETWEEN_SHORTS - r.sinceShorts));
+        emitVideos(r.normals.splice(0, MIN_GAP - r.sinceShorts));
         r.block++;
         continue;
       }
-      const size = FEED_VIDEO_BLOCKS[r.block % FEED_VIDEO_BLOCKS.length];
+      const size = BLOCKS[r.block % BLOCKS.length];
       // Release normal rows immediately, Shorts supply or not.
       // Holding a full block for a Shorts row that lags a page
       // behind left a half-screen blank at the scroll bottom for
@@ -1106,23 +1126,25 @@ export function planFeedBlocks(shelves, rhythm, { flush = false } = {}) {
       // remainder (< one row) waits; sinceShorts counts cards,
       // so the Shorts gate is unaffected.
       const rows = Math.floor(r.normals.length / 4) * 4;
-      if (rows >= 4 && r.sinceShorts >= MIN_NORMALS_BETWEEN_SHORTS) {
+      if (rows >= 4 && r.sinceShorts >= MIN_GAP) {
         emitVideos(r.normals.splice(0, rows));
         continue;
       }
       // Shorts lagging the other way: a near-full Shorts row with
       // the gap already met paints instead of waiting for 7.
-      if (r.shorts.length >= 4 && r.sinceShorts >= MIN_NORMALS_BETWEEN_SHORTS && r.normals.length < 4) {
-        emitShorts(r.shorts.splice(0, SHORTS_ROW_MAX));
+      if (r.shorts.length >= 4 && r.sinceShorts >= MIN_GAP && r.normals.length < 4) {
+        emitShorts(r.shorts.splice(0, SHORTS_ROW));
         continue;
       }
       return;
     }
   };
+  const rvx = getRvx();
   for (const shelf of Array.isArray(shelves) ? shelves : []) {
     const s = shelf || {};
+    if (isShortsShelf(s) && rvx.hideShorts) continue;
     const videos = (Array.isArray(s.videos) ? s.videos : []).filter(
-      (v) => v?.id && !r.seen.has(seenKey(v.id)) && r.seen.add(seenKey(v.id))
+      (v) => v?.id && !(rvx.hideLive && v.isLive) && !r.seen.has(seenKey(v.id)) && r.seen.add(seenKey(v.id))
     );
     if (!videos.length) continue;
     const title = String(s.title || "").trim();
@@ -1137,12 +1159,12 @@ export function planFeedBlocks(shelves, rhythm, { flush = false } = {}) {
       // cards count toward the gap like any other normals.
       drain();
       emitVideos(r.normals.splice(0));
-      if (shortsReady()) emitShorts(r.shorts.splice(0, SHORTS_ROW_MAX));
+      if (shortsReady()) emitShorts(r.shorts.splice(0, SHORTS_ROW));
       r.shorts.push(...videos.filter((v) => v.isShort));
       const titled = videos.filter((v) => !v.isShort);
-      emitVideos(titled.slice(0, FEED_VIDEO_BLOCKS[1]), title);
-      if (titled.length > FEED_VIDEO_BLOCKS[1]) {
-        r.normals.unshift(...titled.slice(FEED_VIDEO_BLOCKS[1]));
+      emitVideos(titled.slice(0, BLOCKS[1]), title);
+      if (titled.length > BLOCKS[1]) {
+        r.normals.unshift(...titled.slice(BLOCKS[1]));
       }
     } else {
       for (const v of videos) (v.isShort ? r.shorts : r.normals).push(v);
@@ -1162,15 +1184,15 @@ export function planFeedBlocks(shelves, rhythm, { flush = false } = {}) {
     // the back-to-back sections fix at flush/end-of-feed.
     while (r.normals.length) {
       if (shortsReady()) {
-        emitShorts(r.shorts.splice(0, SHORTS_ROW_MAX));
+        emitShorts(r.shorts.splice(0, SHORTS_ROW));
         continue;
       }
-      const size = FEED_VIDEO_BLOCKS[r.block % FEED_VIDEO_BLOCKS.length];
+      const size = BLOCKS[r.block % BLOCKS.length];
       emitVideos(r.normals.splice(0, size));
       r.block++;
     }
     if (r.shorts.length && (r.sinceShorts > 0 || r.shortsRows === 0)) {
-      emitShorts(r.shorts.splice(0, SHORTS_ROW_MAX));
+      emitShorts(r.shorts.splice(0, SHORTS_ROW));
     }
     // Surplus Shorts stay buffered (they are already in seen, so
     // dropping them lost them for good): the next normals to
@@ -1235,7 +1257,7 @@ export function renderHomePage(page, continueEntries = [], opts = {}) {
     `<div class="yt-home">` +
     renderHero(slides) +
     renderChips(p.chips) +
-    `<div id="yt-home-feed">${renderContinueShelf(continueEntries) || (opts.continuePlaceholder ? renderContinuePlaceholder() : "")}${body}</div>` +
+    `<div id="yt-home-feed">${getRvx().hideContinueWatching ? "" : (renderContinueShelf(continueEntries) || (opts.continuePlaceholder ? renderContinuePlaceholder() : ""))}${body}</div>` +
     `<div id="yt-home-sentinel" class="yt-feed-sentinel" aria-hidden="true"></div>` +
     `<div id="yt-home-status" class="yt-feed-status" role="status"></div>` +
     `</div>`

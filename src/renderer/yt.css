@@ -1365,3 +1365,23 @@ body.reduce-motion .yt-search-results .yt-card-thumb { animation: none; }
   color: var(--text);
   border-color: var(--line);
 }
+
+/* ---------- phones / narrow windows (Android full-screen webview) ----------
+   The desktop shell is designed for a 940px+ window with a labelled
+   sidebar and custom title-bar window buttons. On a phone width the OS
+   owns the window frame, so the window buttons go away and the sidebar
+   becomes the compact icon rail; the watch page and feed already stack
+   below 1240px/900px in styles-watch.css / styles.css. */
+@media (max-width: 900px) {
+  .win-controls, .cluster-sep, #sidebar-toggle,
+  #win-min, #win-max, #win-close,
+  #p-win-min, #p-win-max, #p-win-close { display: none !important; }
+  #sidebar { width: 56px; min-width: 56px; padding: 0 6px; }
+  #sidebar .nav-label, #sidebar .brand-word { display: none !important; }
+  #sidebar .side-brand { justify-content: center; padding: 0; }
+  #sidebar #nav a { justify-content: center; padding-left: 0; padding-right: 0; }
+  .side-foot { align-items: center; }
+  html.sidebar-collapsed #sidebar { width: 56px; min-width: 56px; }
+  #topbar { padding-left: 8px; padding-right: 8px; }
+  #searchform { min-width: 0; }
+}

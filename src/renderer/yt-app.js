@@ -25,6 +25,9 @@ import { icon, winGlyph } from "./icons.js";
 import { setTheme, getTheme, resolvedTheme, onThemeChange } from "./theme.js";
 import { applyDefaultTint, reapplyStoredTint, applyVideoAccent, samplePosterMeta, setTint, setBackdrop } from "./accent.js";
 import "./themes.js"; // preset surfaces reapply at boot
+import { appName, syncNativeIcon } from "./branding.js"; // RVX Theme settings app name
+import { getRvx } from "./rvx-prefs.js"; // Vertex Settings
+import { initPlatform } from "./yt-platform.js"; // Android UI layer
 import {
   state, loadSettings, setMaxHeight, setSponsorBlock, escapeHtml,
   installQueueGlobal, isIncognito, setIncognito, suggestionCache,
@@ -105,7 +108,7 @@ function teardown(mini = false) {
 }
 
 function setNavActive(hash) {
-  document.querySelectorAll("#nav a").forEach((a) => {
+  document.querySelectorAll("#nav a, #android-nav a").forEach((a) => {
     const target = a.getAttribute("data-nav") || "";
     const active = target === "#/" ? hash === "#/" || hash === "" : hash.startsWith(target);
     a.classList.toggle("active", active);
@@ -481,6 +484,10 @@ async function routeInner(opts = {}) {
   const params = new URLSearchParams(queryPart || "");
   const page = parts[0] || "home";
   const arg = parts[1] ? decodeURIComponent(parts[1]) : "";
+  // Android UI route hooks (styles-android.css): offline playback is a
+  // player route like watch; the rest map to their page name.
+  document.documentElement.dataset.route =
+    page === "downloads" && arg === "play" ? "watch" : page;
   view.scrollTop = 0;
   const isCurrent = () => token === routeToken;
   const restoreScroll = () => {
@@ -542,7 +549,7 @@ async function routeInner(opts = {}) {
       keepPosition: !!opts.forceWatch || !!expandSameSession,
       navKind,
       listId: params.get("list") || "",
-      onTitle: (details) => { document.title = `${details.title || "Watch"} — YouTube`; },
+      onTitle: (details) => { document.title = `${details.title || "Watch"} — ${appName()}`; },
       onBackdrop: (video) => applyVideoAccent(video),
     });
     if (!isCurrent()) {
@@ -554,7 +561,7 @@ async function routeInner(opts = {}) {
     restoreScroll();
     return;
   }
-  document.title = "YouTube";
+  document.title = appName();
   let cleanup = null;
   if (page === "search") {
     const { mountSearch } = await loadSearch();
@@ -587,7 +594,7 @@ async function routeInner(opts = {}) {
     if (!isCurrent()) return;
     const controller = await mountOfflineWatch(view, decodeURIComponent(parts[2]), {
       youtube: api,
-      onTitle: (details) => { document.title = `${details.title || "Downloads"} — YouTube`; },
+      onTitle: (details) => { document.title = `${details.title || "Downloads"} — ${appName()}`; },
     });
     if (!isCurrent()) {
       controller?.stop?.();
@@ -736,7 +743,7 @@ function wireShell() {
   document.getElementById("nav-fwd")?.addEventListener("click", () => history.forward());
   document.getElementById("nav-reload")?.addEventListener("click", () => reloadRoute());
 
-  document.querySelectorAll("#nav a[data-icon]").forEach((a) => {
+  document.querySelectorAll("#nav a[data-icon], #android-nav a[data-icon]").forEach((a) => {
     const ico = a.querySelector(".nav-ico");
     if (ico) ico.innerHTML = icon(a.dataset.icon, 20);
   });
@@ -1091,7 +1098,9 @@ document.addEventListener("click", (e) => {
   const id = card.dataset.videoId;
   if (!id) return;
   e.preventDefault();
-  location.hash = `#/shorts/${encodeURIComponent(id)}`;
+  location.hash = getRvx().shortsOpenInPlayer
+    ? `#/watch/${encodeURIComponent(id)}`
+    : `#/shorts/${encodeURIComponent(id)}`;
 });
 /* Mini/PiP playing + play another video (home/search/library/
    channel/subscriptions/up-next/queue/hero card): stay on this
@@ -1233,7 +1242,15 @@ window.addEventListener("hashchange", persistSession);
 window.addEventListener("pagehide", () => markSessionClean());
 window.addEventListener("beforeunload", () => markSessionClean());
 
-route().then(() => {
+// Platform first (one IPC call): the APK gets html.android before the
+// first route paints, so no desktop shell flashes on cold start.
+initPlatform().then(() => {
+  // Launcher icon alias (Android): re-sent once the platform is
+  // confirmed, so a first launch without the cached hint still applies
+  // the stored RVX Theme icon.
+  syncNativeIcon();
+  return route();
+}).then(() => {
   markStartup("first-route");
   // Backend startup mark after the first painted frame (double rAF
   // so the route DOM has actually reached the screen).
@@ -1246,8 +1263,8 @@ route().then(() => {
   scheduleWarm();
   autoCheckForUpdates();
   if (previousSession) {
-    const label = previousSession.title && previousSession.title !== "YouTube"
-      ? previousSession.title.replace(/ — YouTube$/, "")
+    const label = previousSession.title && previousSession.title !== appName()
+      ? previousSession.title.replace(/ — [^—]*$/, "")
       : previousSession.route;
     confirmModal({
       title: "Restore your last session?",

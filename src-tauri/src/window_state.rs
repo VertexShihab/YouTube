@@ -237,46 +237,56 @@ impl WindowStateTracker {
 /// geometry and the tracker seeds from wherever it actually landed.
 pub fn restore(app: &AppHandle, app_data: &Path) -> WindowStateTracker {
     let path = app_data.join(FILE);
-    let saved = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<WindowState>(&bytes).ok())
-        .filter(WindowState::is_sane);
-    let Some(window) = app.get_webview_window("main") else {
-        return WindowStateTracker::new(path, saved.unwrap_or_default());
-    };
-    let Some(saved) = saved else {
-        let tracker = WindowStateTracker::new(path, WindowState::default());
-        tracker.capture(Geometry::of_webview(&window));
-        return tracker;
-    };
-    let monitors: Vec<MonitorRect> = window
-        .available_monitors()
-        .unwrap_or_default()
-        .iter()
-        .map(|m| {
-            let area = m.work_area();
-            let scale = m.scale_factor().max(0.1);
-            MonitorRect {
-                x: area.position.x as f64 / scale,
-                y: area.position.y as f64 / scale,
-                width: area.size.width as f64 / scale,
-                height: area.size.height as f64 / scale,
-            }
-        })
-        .collect();
-    let state = clamp_to_monitors(saved, &monitors);
-    // Always windowed at the saved normal rect — never maximized or
-    // fullscreen on launch.
-    let _ = window.set_fullscreen(false);
-    let _ = window.unmaximize();
-    let _ = window.set_size(tauri::LogicalSize::new(state.width, state.height));
-    let _ = window.set_position(tauri::LogicalPosition::new(state.x, state.y));
-    // Heal a poisoned/maximized file now, so the next launch reads the
-    // windowed rect even if this session never resizes or moves.
-    if state != saved {
-        write_state(&path, &state);
+    // Mobile: the window is the full screen and the OS owns its placement —
+    // nothing to restore or persist.
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        WindowStateTracker::new(path, WindowState::default())
     }
-    WindowStateTracker::new(path, state)
+    #[cfg(desktop)]
+    {
+        let saved = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<WindowState>(&bytes).ok())
+            .filter(WindowState::is_sane);
+        let Some(window) = app.get_webview_window("main") else {
+            return WindowStateTracker::new(path, saved.unwrap_or_default());
+        };
+        let Some(saved) = saved else {
+            let tracker = WindowStateTracker::new(path, WindowState::default());
+            tracker.capture(Geometry::of_webview(&window));
+            return tracker;
+        };
+        let monitors: Vec<MonitorRect> = window
+            .available_monitors()
+            .unwrap_or_default()
+            .iter()
+            .map(|m| {
+                let area = m.work_area();
+                let scale = m.scale_factor().max(0.1);
+                MonitorRect {
+                    x: area.position.x as f64 / scale,
+                    y: area.position.y as f64 / scale,
+                    width: area.size.width as f64 / scale,
+                    height: area.size.height as f64 / scale,
+                }
+            })
+            .collect();
+        let state = clamp_to_monitors(saved, &monitors);
+        // Always windowed at the saved normal rect — never maximized or
+        // fullscreen on launch.
+        let _ = window.set_fullscreen(false);
+        let _ = window.unmaximize();
+        let _ = window.set_size(tauri::LogicalSize::new(state.width, state.height));
+        let _ = window.set_position(tauri::LogicalPosition::new(state.x, state.y));
+        // Heal a poisoned/maximized file now, so the next launch reads the
+        // windowed rect even if this session never resizes or moves.
+        if state != saved {
+            write_state(&path, &state);
+        }
+        WindowStateTracker::new(path, state)
+    }
 }
 
 /// Writes the state file (temp file + rename). Best-effort: a failed write
