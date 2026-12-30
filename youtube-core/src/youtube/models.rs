@@ -566,6 +566,12 @@ pub struct PlaylistPage {
 pub struct YtStatus {
     pub signed_in: bool,
     pub channel: Option<String>,
+    /// Diagnostic (beta): saved session file present on disk.
+    #[serde(default)]
+    pub session_file: bool,
+    /// Diagnostic (beta): where the session file lives.
+    #[serde(default)]
+    pub session_dir: String,
 }
 
 /// The signed-in account's profile, as its account menu shows it, plus the

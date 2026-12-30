@@ -440,7 +440,16 @@ impl Session {
         let stored = encode_stored(&plain);
         let target = dir.join(FILE);
         let tmp = dir.join(format!("{FILE}.tmp"));
-        if let Err(e) = std::fs::write(&tmp, &stored) {
+        // Write + fsync before the rename: a process kill right
+        // after sign-in must not leave an empty/half file behind
+        // (Android may not flush page cache on kill).
+        let write_tmp = || -> std::io::Result<()> {
+            use std::io::Write as _;
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(&stored)?;
+            f.sync_all()
+        };
+        if let Err(e) = write_tmp() {
             log::warn!("couldn't write session file: {e}");
             return false;
         }

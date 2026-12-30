@@ -1112,3 +1112,14 @@ body.reduce-motion .genre-tile.sk { animation: none; }
   outline: 2px solid var(--text);
   outline-offset: 2px;
 }
+
+/* Beta sign-in diagnostic line (You page, signed out). */
+.yt-signin-diag {
+  margin: 18px auto 0;
+  max-width: 92%;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.5;
+  opacity: 0.55;
+  word-break: break-all;
+}

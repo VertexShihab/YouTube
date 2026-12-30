@@ -223,6 +223,12 @@ export async function mountProfile(root, deps = {}) {
       actionLabel: "Sign in with Google",
     })}</div>`;
     wireStateActions(root, { onAction: () => deps.onSignIn?.() });
+    // Beta diagnostic: why a restart came up signed out is
+    // visible in a screenshot (session file + its folder).
+    const diag = document.createElement("div");
+    diag.className = "yt-signin-diag";
+    diag.textContent = `session file: ${status.sessionFile ? "present" : "missing"} · ${status.sessionDir || ""}`;
+    root.querySelector(".yt-page")?.appendChild(diag);
     return;
   }
   // Counts are a nicety; the page renders without them if the

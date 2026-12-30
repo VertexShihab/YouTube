@@ -124,8 +124,8 @@ jobs:
 
             ## What's new
 
-            - Sign-in now stays signed in after closing and reopening the app: the Google account cookies are saved with the session, rotated cookies are folded back into the saved session, and the WebView cookie store is flushed to disk.
-            - The Google sign-in page no longer slides under the status bar.
+            - Sign-in persistence, second pass: the session cookie is also mirrored into Android SharedPreferences and restored from there on startup if the session file is missing, the session file is fsynced on save, and sign-in capture now waits for YouTube to mint its LOGIN_INFO cookie before handing over.
+            - The signed-out You page shows a small diagnostic line with the session file state, to pin down any remaining restart sign-out.
 
             Download the APK below and sideload it by allowing installs from your file manager or browser when prompted.
 

@@ -2345,6 +2345,19 @@ pub fn run() {
             // saved Google session, downloads folder (`<app_data>/youtube*`).
             match yt_commands::YtState::create(&app_data) {
                 Ok(yt_state) => {
+                    // Android: if the session file did not survive
+                    // the restart, restore the login mirrored into
+                    // SharedPreferences at sign-in (beta.4/beta.5
+                    // cold start came up signed out).
+                    #[cfg(target_os = "android")]
+                    if yt_state.session().is_none() {
+                        if let Some(cookie) = signin::mirror_load(app.handle()) {
+                            let session = youtube_core::youtube::session::Session::new(cookie, 0, None);
+                            if session.has_auth_cookie() {
+                                yt_state.set_session(Some(session));
+                            }
+                        }
+                    }
                     // Solver + visitor warm-up in the background, so the
                     // first play doesn't pay for either.
                     yt_state.spawn_warmup();

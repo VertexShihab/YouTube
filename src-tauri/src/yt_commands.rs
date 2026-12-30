@@ -395,6 +395,7 @@ async fn run_login_mobile(app: &AppHandle, cancel: Arc<AtomicBool>) -> (Outcome,
     }
     let app_origin = app_url.origin();
     let began = std::time::Instant::now();
+    let mut on_youtube_since: Option<std::time::Instant> = None;
     let mut left_app = false;
     let outcome = loop {
         if cancel.load(Ordering::SeqCst) {
@@ -457,7 +458,15 @@ async fn run_login_mobile(app: &AppHandle, cancel: Arc<AtomicBool>) -> (Outcome,
             }
         }
         let header = pairs.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; ");
-        if youtube_core::youtube::login::has_sapisid(&header) {
+        // SAPISID alone can appear before YouTube mints LOGIN_INFO;
+        // capturing then saved a session YouTube answered as signed
+        // out. Wait for LOGIN_INFO too, with a 20s fallback so a
+        // flow that never mints it still hands over what it has.
+        let since = *on_youtube_since.get_or_insert_with(std::time::Instant::now);
+        let minted = header.split(';').any(|kv| kv.trim().starts_with("LOGIN_INFO=") && kv.trim().len() > "LOGIN_INFO=".len());
+        if youtube_core::youtube::login::has_sapisid(&header)
+            && (minted || since.elapsed() >= Duration::from_secs(20))
+        {
             break Outcome::Cookie(header);
         }
     };
@@ -471,9 +480,11 @@ async fn run_login_mobile(app: &AppHandle, cancel: Arc<AtomicBool>) -> (Outcome,
 // ---------------------------------------------------------------- commands
 
 fn status_of(state: &YtState) -> YtStatus {
+    let session_file = state.session_dir.join("session.json").exists();
+    let session_dir = state.session_dir.to_string_lossy().into_owned();
     match state.session() {
-        Some(s) => YtStatus { signed_in: true, channel: s.channel().map(str::to_owned) },
-        None => YtStatus { signed_in: false, channel: None },
+        Some(s) => YtStatus { signed_in: true, channel: s.channel().map(str::to_owned), session_file, session_dir },
+        None => YtStatus { signed_in: false, channel: None, session_file, session_dir },
     }
 }
 
@@ -526,7 +537,7 @@ pub async fn yt_login_start(app: AppHandle, state: State<'_, YtState>) -> Result
             *g = None;
         }
         let result = match outcome {
-            Outcome::Cookie(cookie) => save_login_cookie(&state, cookie).await,
+            Outcome::Cookie(cookie) => save_login_cookie(&app, &state, cookie).await,
             Outcome::Cancelled => Err("cancelled: sign-in was cancelled".to_owned()),
             Outcome::Failed(e) => Err(format!("login_failed: {e}")),
         };
@@ -545,8 +556,8 @@ pub async fn yt_login_start(app: AppHandle, state: State<'_, YtState>) -> Result
 /// and passes the cookie string here; same storage as the desktop
 /// child-process flow. Cookie is never logged.
 #[tauri::command]
-pub async fn yt_login_cookie(state: State<'_, YtState>, cookie: String) -> Result<YtStatus, String> {
-    save_login_cookie(&state, cookie).await
+pub async fn yt_login_cookie(app: AppHandle, state: State<'_, YtState>, cookie: String) -> Result<YtStatus, String> {
+    save_login_cookie(&app, &state, cookie).await
 }
 
 /// Android sign-in, step 1: ask Google for a device code. The renderer
@@ -626,10 +637,21 @@ async fn save_oauth_session(state: &YtState, session: Session) -> Result<YtStatu
         }
         _ => {}
     }
+    let cookie_saved = session.cookie().to_owned();
     state.set_session(Some(session));
-    if Session::load(&state.session_dir).is_none() {
-        return Err("login_failed: signed in but the session could not be saved on this device".to_owned());
+    // Exact readback: an older session file must not mask a failed
+    // save of this login.
+    match Session::load(&state.session_dir) {
+        Some(loaded) if loaded.cookie() == cookie_saved => {}
+        _ => {
+            return Err("login_failed: signed in but the session could not be saved on this device".to_owned());
+        }
     }
+    // Mirror into Android SharedPreferences: the file alone did
+    // not survive restart on the test phone (beta.4/beta.5).
+    #[cfg(target_os = "android")]
+    crate::signin::mirror_save(app, &cookie_saved);
+    let _ = app;
     Ok(status_of(state))
 }
 
@@ -646,7 +668,7 @@ async fn save_oauth_session(state: &YtState, session: Session) -> Result<YtStatu
 /// the session, like desktop. The save is then read back, so a
 /// session that could not persist on the device is reported
 /// instead of silently vanishing on restart.
-async fn save_login_cookie(state: &YtState, cookie: String) -> Result<YtStatus, String> {
+async fn save_login_cookie(app: &AppHandle, state: &YtState, cookie: String) -> Result<YtStatus, String> {
     let session = Session::new(cookie, 0, None);
     // Diagnostics carry cookie NAMES only, never values, so the
     // exact handover gap is visible in the app (You > Sign-in
@@ -721,12 +743,15 @@ pub fn yt_login_cancel(state: State<'_, YtState>) {
 
 /// Signs out and deletes the saved session.
 #[tauri::command]
-pub fn yt_logout(state: State<'_, YtState>) -> YtStatus {
+pub fn yt_logout(app: AppHandle, state: State<'_, YtState>) -> YtStatus {
     state.set_session(None);
+    #[cfg(target_os = "android")]
+    crate::signin::mirror_clear(&app);
+    let _ = &app;
     // A login profile left by a crashed sign-in still holds Google
     // cookies; sign-out forgets it too (login already does).
     youtube_core::youtube::login::forget_profile(&state.session_dir.join("login-profile"));
-    YtStatus { signed_in: false, channel: None }
+    status_of(&state)
 }
 
 /// Incognito on/off. While on, content calls go anonymous (no
