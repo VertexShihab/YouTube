@@ -380,6 +380,7 @@ function build() {
     root, video, shell,
     session: null, engine: null, mini: false, pipOut: false,
     menuOpen: false, openSelect: null, keysOpen: false, subStyleOpen: false, skipOpen: false,
+    menuView: "main", locked: false, sleepTimer: null, sleepDeadline: 0, sleepAtEnd: false,
     aspect: ASPECTS.some((a) => a[0] === prefs().aspect) ? prefs().aspect : "fit",
     // Cinema is a desktop windowed layout; the APK (Android) has no
     // cinema mode at all, even if an old preference was saved.
@@ -417,7 +418,7 @@ function build() {
     if (typeof max === "boolean") root.classList.toggle("win-max", max);
   };
   $("p-win-close").onclick = () => window.desktop?.windowClose?.();
-  $("p-back").innerHTML = icon("chevronLeft", 18);
+  $("p-back").innerHTML = icon(isAndroid() ? "chevronDown" : "chevronLeft", 18);
   $("p-play").innerHTML = icon("play", 17);
   $("p-back10").innerHTML = icon("rewind10", 22);
   $("p-fwd10").innerHTML = icon("forward10", 22);
@@ -432,7 +433,11 @@ function build() {
   $("p-subs").innerHTML = CC_SVG(false);
   $("p-full").innerHTML = icon("fullscreen", 18);
 
-  p.aspectBtn = el("button", { id: "p-aspect", class: "pbtn", type: "button", title: "Aspect ratio (A)", "aria-label": "Aspect ratio", html: ASPECT_SVG(18), onclick: () => cycleAspect(1) });
+  // Desktop aspect button (icon + cycle + toast). On Android it
+  // only shows in fullscreen, left of the exit-fullscreen button,
+  // cycling Fit / Stretch / Crop.
+  p.aspectBtn = el("button", { id: "p-aspect", class: "pbtn", type: "button", title: "Aspect ratio (A)", "aria-label": "Aspect ratio", html: ASPECT_SVG(18),
+    onclick: () => cycleAspect(1, isAndroid() ? ["fit", "stretch", "crop"] : null) });
   p.miniBtn = el("button", { id: "p-mini", class: "pbtn", type: "button", title: "Mini player", "aria-label": "Mini player", html: MINI_SVG(18), onclick: () => enterMini() });
   p.pipBtn = el("button", { id: "p-pip", class: "pbtn", type: "button", title: "Picture-in-picture — always on top (I)", "aria-label": "Picture in picture", html: PIP_SVG(18), onclick: () => togglePip() });
   // Intent prewarm: pointer/focus reaching the PiP button warms the
@@ -461,9 +466,18 @@ function build() {
   p.incognitoPill = el("span", { id: "p-incognito", class: "p-incognito-pill", hidden: !isIncognito(), title: "Incognito is on: history and resume positions are not recorded" }, "Incognito");
   onIncognitoChange((on) => { p.incognitoPill.hidden = !on; });
   p.topActions = el("div", { id: "p-top-actions", class: "player-top-actions" });
-  p.topActions.append(p.incognitoPill, p.aspectBtn, $("p-subs"), $("p-settings"));
+  if (isAndroid()) {
+    // Fullscreen only (CSS), immediately left of exit fullscreen.
+    $("p-full").before(p.aspectBtn);
+    p.topActions.append(p.incognitoPill, $("p-subs"), $("p-settings"));
+  } else {
+    p.topActions.append(p.incognitoPill, p.aspectBtn, $("p-subs"), $("p-settings"));
+  }
   root.querySelector(".player-sub").append(p.topActions);
-
+  // Fullscreen stays clean: nothing below the seekbar (no action
+  // row, no "More videos"); the seekbar sits a little above the
+  // bottom edge and exit fullscreen stays just above it at the
+  // right, on the time row (styles-android.css).
   // Loading stage + next card + mini bar/up-next.
   p.spinner = $("p-spinner");
   p._spinnerHome = p.spinner.nextElementSibling;
@@ -476,7 +490,7 @@ function build() {
   p.loadArtImg.addEventListener("error", () => p.loadArt.classList.remove("has-art"));
   p.loadStage = el("div", { class: "p-load-stage", role: "status" }, "Loading video…");
   p.loadStatus = el("div", { class: "p-load-status" }, p.loadStage);
-  p.loadBackBtn = el("button", { id: "p-load-back", class: "p-back p-load-back", type: "button", title: "Back (Esc)", "aria-label": "Back", html: icon("chevronLeft", 18) });
+  p.loadBackBtn = el("button", { id: "p-load-back", class: "p-back p-load-back", type: "button", title: "Back (Esc)", "aria-label": "Back", html: icon(isAndroid() ? "chevronDown" : "chevronLeft", 18) });
   p.loadEl = el("div", { class: "p-loading", hidden: true }, p.loadPoster, p.loadBackBtn,
     el("div", { class: "p-load-card" }, p.loadArt, p.loadStatus));
   video.after(p.loadEl);
@@ -484,6 +498,17 @@ function build() {
   // video and the loading/chrome layers.
   p.dim = el("div", { class: "p-dim", "aria-hidden": "true" });
   p.loadEl.after(p.dim);
+  // Ambient mode (Android popup, default off): blurred poster glow
+  // in the letterbox area. Layer exists only as an empty div until
+  // switched on, so off costs nothing (lag rule).
+  p.ambientEl = el("div", { class: "p-ambient-glow", "aria-hidden": "true", hidden: true });
+  shell.prepend(p.ambientEl);
+  // Lock screen: full-shell touch lock with one unlock button.
+  p.lockBtn = el("button", { class: "p-lock-btn", type: "button", "aria-label": "Unlock screen",
+    html: icon("lock", 26), onclick: () => setScreenLock(false) });
+  p.lockEl = el("div", { class: "p-lock-overlay", hidden: true },
+    p.lockBtn, el("span", { class: "p-lock-label" }, "Screen locked — tap to unlock"));
+  shell.append(p.lockEl);
 
   p.nextTitleEl = el("div", { class: "p-next-title" });
   p.nextCountEl = el("div", { class: "p-next-count", "aria-live": "polite" });
@@ -586,6 +611,7 @@ function build() {
 
   wireChrome();
   wirePipEvents();
+  wireAndroidBackground();
   wireWindowMinimize();
   applyRvxPlayer();
   window.addEventListener(RVX_EVENT, () => {
@@ -597,6 +623,7 @@ function build() {
     p.seekPreview = pr.seekPreview !== false;
     p.autoPip = pr.autoPip !== false;
     p.playbackDiagnostics = playbackDiagnosticsEnabled(pr);
+    if (Array.isArray(pr.sbMuted)) p.mutedCats = pr.sbMuted.filter((c) => typeof c === "string");
     if (!p.seekPreview) stopPreview();
     // Settings -> Player (features 3 + 10): default speed / aspect /
     // subtitle style apply to the video on screen at once, not only
@@ -898,6 +925,7 @@ function toggleFullscreen() {
   }
 }
 function paintFullscreen() {
+  P.root.classList.toggle("is-fullscreen", !!document.fullscreenElement);
   $("p-full").innerHTML = icon(document.fullscreenElement ? "exitFullscreen" : "fullscreen", 18);
   setTip($("p-full"), document.fullscreenElement ? "Exit fullscreen" : "Fullscreen", "F");
 }
@@ -1107,8 +1135,13 @@ function paintAspect() {
     P.aspectBtn.setAttribute("aria-label", `Aspect ratio ${a[1]}`);
   }
 }
-function cycleAspect(dir) {
-  P.aspect = nextAspect(P.aspect, dir);
+function cycleAspect(dir, keys = null) {
+  if (keys?.length) {
+    const at = keys.indexOf(P.aspect);
+    P.aspect = at < 0 ? keys[0] : keys[(at + dir + keys.length) % keys.length];
+  } else {
+    P.aspect = nextAspect(P.aspect, dir);
+  }
   savePrefs({ aspect: P.aspect });
   paintAspect();
   $("p-toast").classList.add("aspect");
@@ -1394,6 +1427,7 @@ function selectCaption(index) {
 
 function openMenu() {
   P.menuOpen = true;
+  P.menuView = "main";
   $("p-menu").hidden = false;
   P.root.classList.remove("idle", "chrome-hidden");
   paintCueStyle();
@@ -1402,6 +1436,7 @@ function openMenu() {
 function closeMenu() {
   P.menuOpen = false;
   P.openSelect = null;
+  P.menuView = "main";
   const menu = $("p-menu");
   menu.hidden = true;
   menu.replaceChildren();
@@ -1463,9 +1498,335 @@ function placeOpenSelect() {
     }
   });
 }
+/* ---------------- Android player settings sheet (RVX) ----------------
+   Shihab's RVX screenshots: Quality / Playback speed / Captions /
+   Lock screen / On-the-go / More, and under More: Loop video,
+   Ambient mode, Stable volume, Sleep timer, Picture-in-picture.
+   Every row does the real thing; nothing here is a dead toggle.
+   Desktop keeps its own sheet above (paintMenu). */
+
+const SLEEP_OPTIONS = [0, 5, 10, 15, 30, 45, 60, -1]; // -1 = end of video
+
+function pmRow(iconName, label, opts = {}) {
+  const kids = [
+    el("span", { class: "pm-rvx-ico", html: icon(iconName, 24) }),
+    el("span", { class: "pm-rvx-text" },
+      el("span", { class: "pm-rvx-label" }, label),
+      opts.sub ? el("span", { class: "pm-rvx-sub" }, opts.sub) : null),
+  ];
+  if (opts.value != null) kids.push(el("span", { class: "pm-rvx-value" }, opts.value));
+  if (opts.chevron) kids.push(el("span", { class: "pm-rvx-chev", html: icon("chevronRight", 20) }));
+  if (opts.toggle != null) {
+    kids.push(el("span", { class: "pm-switch" + (opts.toggle ? " on" : ""), "aria-hidden": "true" },
+      el("i", {})));
+  }
+  return el("button", {
+    class: "pm-rvx-row" + (opts.disabled ? " disabled" : ""),
+    type: "button", disabled: !!opts.disabled,
+    "aria-pressed": opts.toggle != null ? String(!!opts.toggle) : null,
+    onclick: opts.onclick || null,
+  }, kids);
+}
+function pmHead(title, backView) {
+  return el("div", { class: "pm-rvx-head" },
+    backView
+      ? el("button", { class: "pm-rvx-back", type: "button", "aria-label": "Back",
+          html: icon("chevronLeft", 22),
+          onclick: () => { P.menuView = backView; paintMenu(); } })
+      : el("span", { class: "pm-rvx-grab", "aria-hidden": "true" }),
+    el("span", { class: "pm-rvx-title" }, title || ""),
+    el("button", { class: "pm-close", type: "button", "aria-label": "Close settings",
+      html: icon("close", 16), onclick: () => closeMenu() }));
+}
+function pmPick(label, active, onclick, sub) {
+  return el("button", { class: "pm-rvx-row pm-rvx-pick" + (active ? " on" : ""), type: "button", onclick },
+    el("span", { class: "pm-rvx-text" },
+      el("span", { class: "pm-rvx-label" }, label),
+      sub ? el("span", { class: "pm-rvx-sub" }, sub) : null),
+    active ? el("span", { class: "pm-rvx-chev", html: icon("check", 20) }) : null);
+}
+
+function paintMenuAndroid(s) {
+  const rvx = P.rvx = getRvx();
+  const view = P.menuView || "main";
+  const qOpts = qualityOptions(s.streams);
+  const currentHeight = P.engine?.height || 0;
+  const autoQuality = P.engine?.autoQuality !== false;
+  const qualityValue = autoQuality
+    ? (currentHeight ? `${currentHeight}p` : "Auto")
+    : `${currentHeight || P.engine?.qualityPref || ""}p`;
+  const subs = s.subtitles || [];
+  const subsOn = P.captionsOn && P.captionIndex >= 0;
+  let body = [];
+
+  if (view === "quality") {
+    body = [pmHead("Quality", "main"),
+      pmPick(currentHeight ? `Auto · ${currentHeight}p` : "Auto", autoQuality, async () => {
+        await P.engine?.setQuality(0); P.menuView = "main"; paintMenu();
+      }),
+      ...qOpts.map((o) => pmPick(o.label, !autoQuality && o.value === currentHeight, async () => {
+        await P.engine?.setQuality(o.value); P.menuView = "main"; paintMenu();
+      }))];
+  } else if (view === "speed") {
+    const custom = el("input", {
+      class: "pm-custom-speed-input", type: "number", min: "0.1", max: "8", step: "0.05",
+      value: String(P.speed), "aria-label": "Custom speed, 0.1 to 8",
+    });
+    custom.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") { e.preventDefault(); setSpeed(normalizeSpeed(custom.value, P.speed), true); }
+    });
+    custom.addEventListener("click", (e) => e.stopPropagation());
+    body = [pmHead("Playback speed", "main"),
+      ...SPEEDS.map((sp) => pmPick(formatSpeed(sp), P.speed === sp, () => setSpeed(sp))),
+      el("div", { class: "pm-custom-speed pm-rvx-custom" },
+        el("span", { class: "pm-custom-speed-label" }, "Custom"), custom,
+        el("span", { class: "pm-custom-speed-x" }, "x"),
+        el("button", { class: "pm-custom-speed-apply", type: "button",
+          onclick: () => setSpeed(normalizeSpeed(custom.value, P.speed), true) }, "Apply"))];
+  } else if (view === "captions") {
+    body = [pmHead("Captions", "main")];
+    if (!subs.length) {
+      body.push(el("div", { class: "pm-empty pm-rvx-empty" }, "No subtitles for this video"));
+    } else {
+      body.push(pmPick("Off", !subsOn, () => { selectCaption(-1); paintMenu(); }));
+      subs.forEach((t, i) => body.push(pmPick(
+        t.name || t.languageCode || `Track ${i + 1}`,
+        subsOn && P.captionIndex === i,
+        () => { selectCaption(i); paintMenu(); })));
+      if (subsOn) body.push(subStyleGroup());
+    }
+  } else if (view === "sleep") {
+    body = [pmHead("Sleep timer", "more"),
+      ...SLEEP_OPTIONS.map((m) => pmPick(
+        m === 0 ? "Off" : m === -1 ? "End of video" : `${m} minutes`,
+        sleepActiveMinutes() === m,
+        () => { setSleepTimer(m); P.menuView = "more"; paintMenu(); }))];
+  } else if (view === "more") {
+    body = [pmHead("More", "main"),
+      pmRow("loopVideo", "Loop video", { toggle: !!rvx.loopVideo, onclick: () => {
+        setRvx({ loopVideo: !rvx.loopVideo }); paintMenu();
+      } }),
+      pmRow("ambient", "Ambient mode", { toggle: !!rvx.ambientMode, onclick: () => {
+        setRvx({ ambientMode: !rvx.ambientMode }); paintMenu();
+      } }),
+      pmRow("stableVolume", "Stable volume", { toggle: !!rvx.stableVolume, onclick: () => {
+        const want = !rvx.stableVolume;
+        setRvx({ stableVolume: want });
+        if (want && !applyStableVolume(true)) {
+          // Direct stream: a WebAudio graph would silence it
+          // (no CORS), so say so instead of faking the toggle.
+          setRvx({ stableVolume: false });
+          toast("Stable volume needs the proxy stream for this video", 3400);
+        }
+        paintMenu();
+      } }),
+      pmRow("moon", "Sleep timer", {
+        value: sleepLabel(), chevron: true,
+        onclick: () => { P.menuView = "sleep"; paintMenu(); },
+      }),
+      pmRow("pip", "Picture-in-picture", {
+        sub: P.autoPip ? "On" : "Off", toggle: !!P.autoPip,
+        onclick: () => {
+          P.autoPip = !P.autoPip;
+          savePrefs({ autoPip: P.autoPip });
+          toast(P.autoPip ? "Picture-in-picture on" : "Picture-in-picture off", 1800);
+          paintMenu();
+        },
+      })];
+  } else {
+    body = [pmHead("", null),
+      pmRow("sliders", "Quality", {
+        value: qualityValue, chevron: true, disabled: !qOpts.length,
+        onclick: () => { P.menuView = "quality"; paintMenu(); },
+      }),
+      pmRow("speedGauge", "Playback speed", {
+        value: Number(P.speed).toFixed(2).replace(/0$/, ""), chevron: true,
+        onclick: () => { P.menuView = "speed"; paintMenu(); },
+      }),
+      pmRow("subtitles", "Captions", {
+        value: subsOn ? (subs[P.captionIndex]?.name || subs[P.captionIndex]?.languageCode || "On") : null,
+        chevron: true,
+        onclick: () => { P.menuView = "captions"; paintMenu(); },
+      }),
+      pmRow("lock", "Lock screen", { onclick: () => setScreenLock(true) }),
+      pmRow("headphones", "On-the-go", {
+        sub: "Premium", toggle: !!rvx.onTheGo,
+        onclick: () => {
+          const want = !rvx.onTheGo;
+          setRvx({ onTheGo: want });
+          syncOnTheGo(want);
+          toast(want ? "On-the-go on — audio keeps playing in the background"
+                     : "On-the-go off", 2600);
+          paintMenu();
+        },
+      }),
+      pmRow("gear", "More", {
+        chevron: true,
+        onclick: () => { P.menuView = "more"; paintMenu(); },
+      })];
+  }
+  $("p-menu").replaceChildren(...body.filter(Boolean));
+}
+
+/* Lock screen: touch lock over the whole player; only the unlock
+   button answers. Playback keeps running underneath. */
+function setScreenLock(on) {
+  const p = P; if (!p) return;
+  p.locked = !!on;
+  if (p.lockEl) p.lockEl.hidden = !p.locked;
+  p.root.classList.toggle("screen-locked", p.locked);
+  if (p.locked) {
+    closeMenu();
+    p.root.classList.add("idle", "chrome-hidden");
+    clearTimeout(p._idle);
+  } else {
+    wake(true);
+  }
+}
+
+/* Sleep timer: pause after N minutes, or at the end of the video. */
+function sleepActiveMinutes() {
+  if (P.sleepAtEnd) return -1;
+  if (!P.sleepDeadline) return 0;
+  return Math.max(1, Math.round((P.sleepDeadline - Date.now()) / 60000));
+}
+function sleepLabel() {
+  if (P.sleepAtEnd) return "End of video";
+  if (!P.sleepDeadline) return "Off";
+  const left = Math.max(1, Math.ceil((P.sleepDeadline - Date.now()) / 60000));
+  return `${left} min left`;
+}
+function setSleepTimer(minutes) {
+  const p = P; if (!p) return;
+  clearTimeout(p.sleepTimer);
+  p.sleepTimer = null;
+  p.sleepDeadline = 0;
+  p.sleepAtEnd = minutes === -1;
+  if (minutes > 0) {
+    p.sleepDeadline = Date.now() + minutes * 60000;
+    p.sleepTimer = setTimeout(() => {
+      p.sleepDeadline = 0;
+      p.sleepTimer = null;
+      p.video.pause();
+      p.engine?.audioEl?.pause?.();
+      toast("Sleep timer — playback paused", 3400);
+      if (p.menuOpen) paintMenu();
+    }, minutes * 60000);
+    toast(`Sleep timer: ${minutes} minutes`, 2200);
+  } else if (minutes === -1) {
+    toast("Sleep timer: end of video", 2200);
+  }
+}
+/** End-of-video sleep: called from the ended path; true = handled
+ *  (pause here, no auto-next). */
+function sleepAtEndHit() {
+  if (!P?.sleepAtEnd) return false;
+  P.sleepAtEnd = false;
+  P.video.pause();
+  toast("Sleep timer — playback paused", 3400);
+  return true;
+}
+
+/* Ambient mode: blurred poster glow in the letterbox. Default off;
+   the layer is empty and hidden until switched on. */
+function paintAmbient() {
+  const p = P; if (!p?.ambientEl) return;
+  const on = isAndroid() && !!p.rvx?.ambientMode && !!p.session && !p.mini;
+  p.root.classList.toggle("ambient-on", on);
+  p.ambientEl.hidden = !on;
+  if (!on) { p.ambientEl.style.backgroundImage = ""; return; }
+  const thumb = bestThumbnail(p.session.details?.thumbnails, 480) || p.session.thumb || "";
+  p.ambientEl.style.backgroundImage = thumb ? `url("${String(thumb).replace(/"/g, "%22")}")` : "";
+}
+
+/* Stable volume: DynamicsCompressor over the sounding element(s).
+   Only for blob (MSE) / loopback-proxy sources — those carry CORS;
+   a direct googlevideo source through WebAudio would go silent. */
+function stableSafeSrc(el) {
+  const src = el?.currentSrc || el?.src || "";
+  return src.startsWith("blob:") || /^https?:\/\/127\.0\.0\.1[:/]/.test(src);
+}
+function applyStableVolume(announce) {
+  const p = P; if (!p) return false;
+  const want = isAndroid() && !!p.rvx?.stableVolume;
+  if (!want) {
+    if (p._stable) { p._stable.wet.gain.value = 0; p._stable.dry.gain.value = 1; }
+    return true;
+  }
+  const els = [p.video, p.engine?.audioEl].filter((e) => e && (e.currentSrc || e.src));
+  if (!els.length || !els.every(stableSafeSrc)) return false;
+  try {
+    if (!p._stable) {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -24;
+      comp.knee.value = 18;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.01;
+      comp.release.value = 0.24;
+      const wet = ctx.createGain();
+      const dry = ctx.createGain();
+      comp.connect(wet); wet.connect(ctx.destination);
+      dry.connect(ctx.destination);
+      p._stable = { ctx, comp, wet, dry, wired: new WeakSet() };
+    }
+    const st = p._stable;
+    for (const e of els) {
+      if (!st.wired.has(e)) {
+        const src = st.ctx.createMediaElementSource(e);
+        src.connect(st.comp);
+        src.connect(st.dry);
+        st.wired.add(e);
+      }
+    }
+    st.wet.gain.value = 1.15;
+    st.dry.gain.value = 0;
+    st.ctx.resume?.().catch?.(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* On-the-go (background audio) + auto PiP on minimize (Android).
+   Native half: PlaybackPlugin.kt (foreground service + PiP). */
+function syncOnTheGo(on) {
+  if (!isAndroid()) return;
+  try {
+    const r = window.desktop?.setOnTheGo?.(!!on, P?.session?.details?.title || "YouTube");
+    if (r?.catch) r.catch(() => {});
+  } catch { /* ignore */ }
+}
+function wireAndroidBackground() {
+  if (!isAndroid()) return;
+  document.addEventListener("visibilitychange", () => {
+    const p = P;
+    if (!p?.session) return;
+    if (document.hidden) {
+      const playing = !p.video.paused && !p.video.ended;
+      if (!playing) return;
+      if (p.rvx?.onTheGo) {
+        syncOnTheGo(true);
+        // WebView may pause media on hide; ask it back. The native
+        // foreground service is what keeps the process alive.
+        setTimeout(() => { if (document.hidden && p.rvx?.onTheGo) p.video.play().catch(() => {}); }, 350);
+      } else if (p.autoPip) {
+        try {
+          const r = window.desktop?.enterPip?.();
+          if (r?.catch) r.catch(() => {});
+        } catch { /* ignore */ }
+      }
+    } else if (p.rvx?.onTheGo) {
+      syncOnTheGo(true);
+    }
+  });
+}
+
 function paintMenu() {
   const s = P.session;
   if (!s) return;
+  if (isAndroid()) { paintMenuAndroid(s); return; }
   const customSpeedInput = el("input", {
     class: "pm-custom-speed-input", type: "number", min: "0.1", max: "8", step: "0.05",
     value: String(P.speed), "aria-label": "Custom speed, 0.1 to 8",
@@ -1489,17 +1850,7 @@ function paintMenu() {
   const speedField = selectField("Speed", "speed",
     SPEEDS.map((sp) => ({ label: formatSpeed(sp), active: P.speed === sp, onclick: () => setSpeed(sp) })),
     formatSpeed(P.speed), customSpeedRow);
-  // The APK top bar has no aspect button (RVX/YouTube top-right is CC +
-  // settings only), so aspect ratio lives in this sheet on Android.
-  const aspectField = isAndroid()
-    ? field("Aspect ratio", ASPECTS.map(([key, label]) =>
-        chip(label, P.aspect === key, () => {
-          P.aspect = key;
-          savePrefs({ aspect: key });
-          paintAspect();
-          paintMenu();
-        })))
-    : null;
+  // Aspect ratio lives in Vertex Settings > Video, not this popup.
   const qOpts = qualityOptions(s.streams);
   // The label follows the stream actually playing (engine height),
   // never the cap pick: Auto starts under the cap and may downshift,
@@ -1570,12 +1921,8 @@ function paintMenu() {
       chip("On", subsOn, () => { selectCaption(pickCaptionIndex(subs)); paintMenu(); }, !subs.length)));
   const subsNote = !subs.length ? el("div", { class: "pm-empty pm-subs-note" }, "No subtitles for this video") : null;
 
-  const cats = sponsorCategories(s.sponsorSegments);
-  const sbRow = el("div", { class: "pm-field pm-subs-row", "data-group": "sponsorblock" },
-    el("span", { class: "pm-field-label" }, "SponsorBlock"),
-    el("div", { class: "pm-chips pm-subs-toggle" },
-      chip("Off", !state.sponsorBlock, () => setSponsor(false)),
-      chip("On", !!state.sponsorBlock, () => setSponsor(true))));
+  // SponsorBlock master lives in Vertex Settings > SponsorBlock
+  // (on by default); only the per-category Skip box stays here.
   // Skip box: collapsed like Keyboard shortcuts, expands to one
   // Off/On row per category. The old single chip row overflowed
   // the sheet (music_offtopic cut off at the edge).
@@ -1613,21 +1960,12 @@ function paintMenu() {
               }))
           : null)
     : null;
-  const sbNote = state.sponsorBlock && !cats.length
-    ? el("div", { class: "pm-empty pm-subs-note" }, "No sponsor segments on this video") : null;
-
-  const previewRow = el("div", { class: "pm-toggle-row" },
-    el("div", { class: "pm-field" },
-      el("span", { class: "pm-field-label" }, "Thumbnail preview"),
-      el("div", { class: "pm-chips" },
-        chip("Off", !P.seekPreview, () => { P.seekPreview = false; savePrefs({ seekPreview: false }); stopPreview(); paintMenu(); }),
-        chip("On", P.seekPreview, () => { P.seekPreview = true; savePrefs({ seekPreview: true }); paintMenu(); }))));
-
-  // Order (Shihab): … Subtitle style, then the Skip box, then
-  // Keyboard shortcuts. The SponsorBlock Off/On row stays in the
-  // play group; only the collapsible Skip box moves down.
+  // Thumbnail preview lives in Vertex Settings > Video (on by
+  // default), not this popup.
+  // Order (Shihab): Speed, Quality, Subtitles, Subtitle style,
+  // then the Skip box, then Keyboard shortcuts.
   const groups = [
-    group("play", null, aspectField, speedField, qualityField, qualityNote, subsRow, langSelect, subsNote, sbRow, sbNote, previewRow),
+    group("play", null, speedField, qualityField, qualityNote, subsRow, langSelect, subsNote),
     subsOn && subs.length ? subStyleGroup() : null,
     sbCats ? group("skip", null, sbCats) : null,
     // A phone has no keyboard: the shortcut guide is desktop-only.
@@ -1640,12 +1978,6 @@ function paintMenu() {
       el("button", { class: "pm-close", type: "button", title: "Close (Esc)", "aria-label": "Close settings", html: icon("close", 16), onclick: () => closeMenu() })),
     ...groups);
   placeOpenSelect();
-}
-function setSponsor(on) {
-  setSponsorBlock(on);
-  P.engine?.setSponsorBlock(on, P.session?.sponsorSegments);
-  P.session?.onSponsorChange?.(on);
-  paintMenu();
 }
 function subStyleGroup() {
   const styleField = (label, options, key) => {
@@ -1776,6 +2108,7 @@ function onEnded() {
   spinnerHide();
   s.onEnded?.();
   paintPlay();
+  if (sleepAtEndHit()) return;
   wake(true);
   const skipCountdown = getRvx().skipAutoplayCountdown;
   const q = youtubeQueue.getState();
@@ -1864,6 +2197,8 @@ function applyRvxPlayer() {
   p.rvx = getRvx();
   try { p.video.loop = !!p.rvx.loopVideo; } catch { /* ignore */ }
   paintDim();
+  paintAmbient();
+  applyStableVolume(false);
 }
 
 /** In-player brightness dim (Vertex Settings > Player > Video brightness). */
@@ -1953,6 +2288,8 @@ function wireRvxGestures(p) {
       const leftHalf = gesture.x0 - gesture.rect.left < w / 2;
       const topHalf = gesture.y0 - gesture.rect.top < h / 2;
       gesture.mode = horizontal ? (topHalf ? "seek" : "speed") : (leftHalf ? "bright" : "volume");
+      if ((gesture.mode === "bright" && gesture.r.swipeBrightness === false) ||
+          (gesture.mode === "volume" && gesture.r.swipeVolume === false)) { gesture = null; return; }
       gesture.moved = true;
       p._suppressClick = true;
       try { v.setPointerCapture?.(e.pointerId); } catch { /* synthetic */ }
@@ -2764,6 +3101,7 @@ export async function openSession(session, slot, opts = {}) {
   }
   p.root.classList.remove("idle", "chrome-hidden", "clean");
   paintTitles();
+  paintAmbient();
   paintCc();
   paintMarks();
   $("p-cur").textContent = "0:00";
@@ -2838,6 +3176,9 @@ export function closeSession() {
   const p = build();
   dismissCountdown();
   closeMenu();
+  setScreenLock(false);
+  setSleepTimer(0);
+  syncOnTheGo(false);
   if (p.pipOut) {
     p.pipOut = false;
     p.root.classList.remove("pip-out");

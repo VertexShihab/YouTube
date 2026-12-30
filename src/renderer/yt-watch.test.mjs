@@ -571,6 +571,12 @@ test("renderWatchActions shows like count and toggle states", () => {
   assert.ok(zero.includes('class="yt-like-count">0<')); // known zero still shows
   assert.ok(bare.includes(">Dislike<")); // YouTube serves no dislike count
   assert.ok(bare.includes(">Subscribe<"));
+  // Concept B order: Like|Dislike joined, Download, Save, Share, More.
+  const order = ["yt-like", "yt-dislike", "yt-download", "yt-save", "yt-share", "yt-watch-more"]
+    .map((id) => html.indexOf(`id="${id}"`));
+  assert.ok(order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])), "action order");
+  assert.ok(html.includes('class="yt-like-dislike"'));
+  assert.ok(html.includes('class="yt-like-divider"'));
 });
 
 test("wireActions like toggle ticks the count +/- and keeps unknown unknown", async () => {

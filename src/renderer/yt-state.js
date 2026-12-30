@@ -36,6 +36,8 @@ export const state = {
 
 const SETTINGS_KEYS = {
   maxHeight: "yt.max-height",
+  maxHeightWifi: "yt.max-height-wifi",
+  maxHeightMobile: "yt.max-height-mobile",
   sponsorBlock: "yt.sponsorblock",
   dearrow: "yt.dearrow",
 };
@@ -45,7 +47,7 @@ export function loadSettings() {
   try {
     // No stored value (fresh install / after reset) is Auto, the
     // default; a stored manual cap is kept as the user left it.
-    state.maxHeight = normalizeQualityPref(localStorage.getItem(SETTINGS_KEYS.maxHeight));
+    applyEffectiveQuality();
   } catch { state.maxHeight = 0; }
   state.sponsorBlock = localStorage.getItem(SETTINGS_KEYS.sponsorBlock) !== "off";
   state.dearrow = localStorage.getItem(SETTINGS_KEYS.dearrow) === "on";
@@ -60,6 +62,90 @@ export function setMaxHeight(h) {
       detail: { maxHeight: state.maxHeight },
     }));
   } catch { /* node / no window */ }
+}
+
+/* Wi-Fi / mobile-data quality: -1 = same as preferred. The
+ * effective cap (state.maxHeight) follows navigator.connection.type
+ * ("wifi" / "cellular" on Android Chrome/WebView); unknown types
+ * keep the preferred quality. */
+export function connectionKind(conn) {
+  const t = String(conn?.type || "").toLowerCase();
+  if (t === "wifi" || t === "ethernet") return "wifi";
+  if (t === "cellular") return "mobile";
+  return "";
+}
+export function qualityForKind(kind, pref, wifi, mobile) {
+  if (kind === "wifi" && Number(wifi) >= 0) return normalizeQualityPref(wifi);
+  if (kind === "mobile" && Number(mobile) >= 0) return normalizeQualityPref(mobile);
+  return normalizeQualityPref(pref);
+}
+function storedQuality(key) {
+  try {
+    const v = localStorage.getItem(key);
+    return v == null || v === "" ? -1 : Number(v);
+  } catch { return -1; }
+}
+export function getQualityChoices() {
+  return {
+    pref: (() => { try { return normalizeQualityPref(localStorage.getItem(SETTINGS_KEYS.maxHeight)); } catch { return 0; } })(),
+    wifi: storedQuality(SETTINGS_KEYS.maxHeightWifi),
+    mobile: storedQuality(SETTINGS_KEYS.maxHeightMobile),
+  };
+}
+export function applyEffectiveQuality() {
+  const q = getQualityChoices();
+  const kind = connectionKind(typeof navigator !== "undefined" ? navigator.connection : null);
+  state.maxHeight = qualityForKind(kind, q.pref, q.wifi, q.mobile);
+  return state.maxHeight;
+}
+export function setQualityChoice(which, value) {
+  const key = which === "wifi" ? SETTINGS_KEYS.maxHeightWifi
+    : which === "mobile" ? SETTINGS_KEYS.maxHeightMobile : SETTINGS_KEYS.maxHeight;
+  try {
+    if (Number(value) < 0) localStorage.removeItem(key);
+    else localStorage.setItem(key, qualityPrefToStored(normalizeQualityPref(value)));
+  } catch { /* ignore */ }
+  applyEffectiveQuality();
+  try {
+    window.dispatchEvent(new CustomEvent(QUALITY_PREF_EVENT, { detail: { maxHeight: state.maxHeight } }));
+  } catch { /* node */ }
+  return state.maxHeight;
+}
+try {
+  navigator.connection?.addEventListener?.("change", () => {
+    const before = state.maxHeight;
+    if (applyEffectiveQuality() !== before) {
+      window.dispatchEvent(new CustomEvent(QUALITY_PREF_EVENT, { detail: { maxHeight: state.maxHeight } }));
+    }
+  });
+} catch { /* unsupported */ }
+
+/* Return YouTube Dislike: public count for the dislike pill.
+ * GET https://returnyoutubedislikeapi.com/votes?videoId= — the
+ * video ID is sent to that service; failures keep the label. */
+const rydCache = new Map();
+export function parseDislikeCount(data) {
+  const n = Number(data?.dislikes);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+}
+export function fetchDislikeCount(videoId, { fetchFn, cache = rydCache } = {}) {
+  if (!videoId) return Promise.resolve(null);
+  if (cache.has(videoId)) return cache.get(videoId);
+  if (cache.size > 300) cache.clear();
+  const doFetch = fetchFn || (typeof fetch !== "undefined" ? fetch : null);
+  const promise = (async () => {
+    if (!doFetch) return null;
+    try {
+      const resp = await doFetch(
+        `https://returnyoutubedislikeapi.com/votes?videoId=${encodeURIComponent(videoId)}`,
+        { headers: { Accept: "application/json" } }
+      );
+      if (!resp?.ok) return null;
+      return parseDislikeCount(await resp.json());
+    } catch { return null; }
+  })();
+  cache.set(videoId, promise);
+  return promise;
 }
 
 const sponsorBlockListeners = new Set();

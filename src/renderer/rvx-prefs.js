@@ -22,6 +22,9 @@ export const RVX_EVENT = "yt:rvx";
 export const RVX_DEFAULTS = {
   // --- Player (RVX player / player buttons / seekbar) ---
   loopVideo: false,            // revanced_overlay_button_always_repeat
+  ambientMode: false,          // player ambient glow (Android popup; off = no perf cost)
+  stableVolume: false,         // volume normalization (compressor, proxy/MSE streams)
+  onTheGo: false,              // background audio (On-the-go in the player popup)
   skipAutoplayCountdown: false, // revanced_skip_autoplay_countdown
   speedOverlay: true,          // revanced_disable_speed_overlay = false
   speedOverlayValue: 2,        // revanced_speed_overlay_value
@@ -39,7 +42,19 @@ export const RVX_DEFAULTS = {
   hideSeekMarks: false,        // revanced_disable_seekbar_chapters (marks)
   // --- Gestures (RVX swipe controls + double tap) ---
   swipeControls: true,         // revanced_swipe_* zones
+  swipeBrightness: true,       // left-half vertical swipe
+  swipeVolume: true,           // right-half vertical swipe
   doubleTapSeek: true,
+  // --- SponsorBlock / Return YouTube Dislike ---
+  returnDislike: true,         // dislike count from RYD API
+  // --- Start page / navigation chrome ---
+  startPage: "home",           // home | subscriptions | shorts
+  hideNavLabels: false,        // bottom nav text labels
+  hideCreateBtn: false,        // top-bar Create (video) button
+  copyLongPress: true,         // long-press title/comment to copy
+  hideShortsHome: false,       // Shorts shelf on Home only
+  hideShortsSubs: false,       // Shorts in Subscriptions only
+  hideShortsSearch: false,     // Shorts in Search only
   // --- Mini player (RVX miniplayer) ---
   miniStyle: "modern",         // revanced_miniplayer_type (modern | classic)
   miniWidth: 360,              // revanced_miniplayer_width_dip
@@ -102,11 +117,17 @@ export const RVX_CLASSES = {
   hideActionShare: "rvx-hide-act-share",
   hideActionSave: "rvx-hide-act-save",
   hideActionDownload: "rvx-hide-act-download",
+  hideNavLabels: "rvx-hide-nav-labels",
+  hideCreateBtn: "rvx-hide-create",
+  hideShortsHome: "rvx-hide-shorts-home",
+  hideShortsSubs: "rvx-hide-shorts-subs",
+  hideShortsSearch: "rvx-hide-shorts-search",
   miniHideTitle: "rvx-mini-no-title",
   miniHideExtras: "rvx-mini-no-extras",
 };
 
 export const MINI_STYLES = ["modern", "classic"];
+export const START_PAGES = ["home", "subscriptions", "shorts"];
 export const SPEED_OVERLAY_VALUES = [1.5, 2, 2.5, 3];
 const BOOL_KEYS = Object.keys(RVX_DEFAULTS).filter((k) => typeof RVX_DEFAULTS[k] === "boolean");
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
@@ -128,6 +149,7 @@ export function normalizeRvx(raw) {
     ? Math.round(clamp(width, 220, 520))
     : RVX_DEFAULTS.miniWidth;
   out.miniStyle = MINI_STYLES.includes(r.miniStyle) ? r.miniStyle : RVX_DEFAULTS.miniStyle;
+  out.startPage = START_PAGES.includes(r.startPage) ? r.startPage : RVX_DEFAULTS.startPage;
   return out;
 }
 

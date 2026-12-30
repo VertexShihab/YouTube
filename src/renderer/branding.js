@@ -93,6 +93,9 @@ export const DEFAULT_BRANDING = {
   // ReVanced red default (RVX icon pack "Revancify Red", AVD splash).
   icon: "revancify_red",
   header: true,
+  // RVX "Use icon in RVX settings" (default on): the Vertex Settings
+  // box/card shows the selected app icon instead of the stock logo.
+  iconInVertex: true,
   systemSplash: true,
   splashSize: 100,
   darkBg: "",
@@ -121,6 +124,7 @@ export function sanitizeBranding(raw) {
     customName,
     icon: BRAND_ICON_IDS.includes(r.icon) ? r.icon : DEFAULT_BRANDING.icon,
     header: r.header !== false,
+    iconInVertex: r.iconInVertex !== false,
     systemSplash: r.systemSplash !== false,
     splashSize: r.splashSize === undefined ? DEFAULT_BRANDING.splashSize : clampSize(r.splashSize),
     darkBg: HEX_COLOR.test(r.darkBg || "") ? r.darkBg.toLowerCase() : "",
@@ -152,6 +156,12 @@ export function iconLabel(id) {
 export function appIconSrc(icon) {
   const id = BRAND_ICON_IDS.includes(icon) ? icon : "original";
   return `assets/branding/icons/${id}.png`;
+}
+
+/** Logo for the Vertex Settings box/card: the selected app icon
+ *  while "Use icon in Vertex settings" is on, else the stock logo. */
+export function vertexIconSrc(b = getBranding()) {
+  return b.iconInVertex ? appIconSrc(b.icon) : "logo-dark.png";
 }
 
 /** Header wordmark image for an icon in a theme, or "" when the icon
@@ -223,10 +233,18 @@ export function applyBranding() {
     document.querySelectorAll(".p-tb-mark").forEach((el) => {
       el.src = markSrc;
     });
-    // Android top bar: the big logo + name the user picked, always
-    // the theme logo (not the square app-icon art).
+    // Android top bar: selected app icon + name, so picking an icon
+    // in Theme settings changes the app logo here too (stock icon
+    // keeps the theme logo art).
     document.querySelectorAll(".android-brand .mark").forEach((el) => {
-      el.src = themeLogo;
+      el.src = markSrc;
+    });
+    // Vertex Settings box/card + About mark follow the selected icon.
+    document.querySelectorAll(".stg-vertex-box .stg-app-mark, .stg-vertex-card .stg-app-mark").forEach((el) => {
+      el.src = vertexIconSrc(b);
+    });
+    document.querySelectorAll(".stg-about-mark").forEach((el) => {
+      el.src = markSrc;
     });
     document.querySelectorAll(".brand-wordmark, .p-tb-wordmark").forEach((el) => {
       if (headerSrc) {

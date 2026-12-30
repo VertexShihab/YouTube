@@ -215,7 +215,10 @@ export function thumbImg(video, thumb, { portrait = false, eager = false, priori
     `<img src="${escapeHtml(src)}"` +
     (srcset ? ` srcset="${srcset}" sizes="${sizes}"` : "") +
     (fallbacks.length ? ` data-thumb-fallback="${escapeHtml(fallbacks.join("|"))}"` : "") +
-    ` alt="" loading="${eager || priority || (typeof document !== "undefined" && document.documentElement.classList.contains("android")) ? "eager" : "lazy"}"` +
+    // Lazy except the first screenful: eager-everything on Android
+    // made every feed page download/decode dozens of thumbnails at
+    // once on a low-end phone — scroll lag and slow first paint.
+    ` alt="" loading="${eager || priority ? "eager" : "lazy"}"` +
     (priority ? ` fetchpriority="high"` : "") +
     ` decoding="async" referrerpolicy="no-referrer" />`
   );
@@ -336,7 +339,7 @@ export function isLiveVideo(video) {
 export function renderVideoCard(video, opts = {}) {
   registerCardVideo(video);
   const v = video || {};
-  const thumb = bestThumbnail(v.thumbnails, 720) || v.thumb || "";
+  const thumb = bestThumbnail(v.thumbnails, isAndroid() ? 480 : 720) || v.thumb || "";
   const live = isLiveVideo(v);
   const dur = live ? "LIVE" : v.durationSecs ? formatDuration(v.durationSecs) : "";
   const meta =
@@ -1428,6 +1431,7 @@ export function wireHoverPreview(root, { api, onSave } = {}) {
       return card && root.contains(card) ? card : null;
     };
     root.addEventListener("pointerover", (e) => {
+      if (e.pointerType && e.pointerType !== "mouse") return; // touch: no hover prefetch competing with the tap load
       const card = cardOf(e);
       if (!card || card.contains(e.relatedTarget)) return;
       onCardEnter(card, hoverBackends.get(root));
@@ -1442,6 +1446,7 @@ export function wireHoverPreview(root, { api, onSave } = {}) {
       if (card) prefetchIntent(card, hoverBackends.get(root));
     });
     root.addEventListener("pointerdown", (e) => {
+      if (e.pointerType && e.pointerType !== "mouse") return;
       const card = cardOf(e);
       if (card) prefetchIntent(card, hoverBackends.get(root), true);
     });
@@ -2204,7 +2209,7 @@ export async function mountHome(root, deps = {}) {
         if (disposed || gen !== renderGen || states.get(chipIndex) !== st) return;
         const added = ingestShortsSupply(st, feed);
         if (added) {
-          const html = renderFeedShelves([], { rhythm: st.rhythm, flush: false, eagerAll: true });
+          const html = renderFeedShelves([], { rhythm: st.rhythm, flush: false, eagerAll: !isAndroid() });
           if (html) {
             st.html = (st.html || "") + html;
             if (activeChip === chipIndex && feedEl()) {
@@ -2256,7 +2261,7 @@ export async function mountHome(root, deps = {}) {
   // buffered for the next normals; see planFeedBlocks flush).
   function flushBuffers(st, chipIndex) {
     syncSeen(st);
-    const flushed = renderFeedShelves([], { rhythm: st.rhythm, flush: true, eagerAll: true });
+    const flushed = renderFeedShelves([], { rhythm: st.rhythm, flush: true, eagerAll: !isAndroid() });
     if (!flushed) return "";
     st.html = (st.html || "") + flushed;
     if (activeChip === chipIndex && feedEl()) {
@@ -2346,7 +2351,7 @@ export async function mountHome(root, deps = {}) {
       if (!st.continuation) exhaustCurrentSeed(st);
       const flush = !st.continuation && seedSourcesLeft(st, sources) === 0;
       const html = renderFeedShelves(merged.shelves, {
-        rhythm: st.rhythm, flush, eagerAll: true,
+        rhythm: st.rhythm, flush, eagerAll: !isAndroid(),
       });
       for (const k of st.rhythm.seen) st.seen.add(k);
       if (html) st.html = (st.html || "") + html; // model HTML, never read back from the bounded DOM
@@ -2736,7 +2741,7 @@ export async function mountHome(root, deps = {}) {
           noteUserScroll(states.get(activeChip));
           loadMore();
         },
-        { root: root.closest("#view") || null, rootMargin: "2400px 0px" }
+        { root: root.closest("#view") || null, rootMargin: isAndroid() ? "900px 0px" : "2400px 0px" }
       );
       observer.observe(sentinel);
       renderCleanups.push(() => observer.disconnect());
@@ -2782,7 +2787,7 @@ export async function mountHome(root, deps = {}) {
           // Seen must cover Continue Watching too, whichever chip
           // is showing when the fresh page lands.
           markSeen(st.rhythm, st, continueIds());
-          const html = renderFeedShelves(shelves, { rhythm: st.rhythm, flush: false, eagerAll: true });
+          const html = renderFeedShelves(shelves, { rhythm: st.rhythm, flush: false, eagerAll: !isAndroid() });
           if (html) {
             st.html = (st.html || "") + html;
             if (activeChip === defaultIndex && feedEl()) {
@@ -3118,8 +3123,10 @@ const CARD_SELECTOR = ".yt-card[data-video-id], .yt-short-card[data-video-id], .
  * opts: { scroller, maxCards, marginPx, viewportHeight() }
  */
 export function boundFeedDom(feed, opts = {}) {
-  const maxCards = opts.maxCards || VIRTUAL_MAX_CARDS;
-  const marginPx = opts.marginPx || VIRTUAL_MARGIN_PX;
+  // Phone 1-column: 480 materialised cards is ~6,500 DOM nodes.
+  // 80 cards / 1200px margin keeps scroll smooth on low-end.
+  const maxCards = opts.maxCards || (isAndroid() ? 80 : VIRTUAL_MAX_CARDS);
+  const marginPx = opts.marginPx || (isAndroid() ? 1200 : VIRTUAL_MARGIN_PX);
   const detached = new Map(); // spacer element -> card element
   let destroyed = false;
   let raf = 0;

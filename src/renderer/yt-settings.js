@@ -16,6 +16,7 @@
 
 import {
   escapeHtml, isIncognito, setIncognito, state as ytState, setDeArrow,
+  getQualityChoices, setQualityChoice,
   getProxySetting, setProxySetting, PROXY_TYPES,
   buildDataExport, parseDataImport, applyDataImport, getStartupMarks,
 } from "./yt-state.js";
@@ -25,13 +26,15 @@ import { getAccentMode, getCustomAccent, setAccentMode, applyDefaultTint } from 
 import { THEME_PRESETS, getAppliedPresetId, applyThemePreset, clearThemePreset } from "./themes.js";
 import {
   APP_NAMES, BRAND_ICONS, HEADER_ICON_IDS, SPLASH_SIZE_MIN, SPLASH_SIZE_MAX,
-  getBranding, saveBranding, applyBranding, appName, iconLabel, appIconSrc, promptRestart,
+  getBranding, saveBranding, applyBranding, appName, iconLabel, appIconSrc, vertexIconSrc, syncNativeIcon, promptRestart,
 } from "./branding.js";
 import { playSplash } from "./splash.js";
 import {
   renderRvxPlayerPage, renderRvxMiniPlayerPage, renderRvxShortsPage, renderRvxHidePage,
-  wireRvxPage, RVX_SETTINGS_INDEX,
+  renderRvxSwipePage, renderRvxSponsorPage, renderRvxDislikePage,
+  wireRvxPage, RVX_SETTINGS_INDEX, subpageRow,
 } from "./yt-rvx-settings.js";
+import { getRvx } from "./rvx-prefs.js";
 import {
   registerLayer,
   toast,
@@ -72,10 +75,13 @@ export const QUALITY_CHOICES = [
 const PAGES = [
   { key: "appearance", label: "Appearance", iconName: "droplet", hint: "Theme, presets, accent and font" },
   { key: "branding", label: "Theme settings", iconName: "sun", hint: "RVX app icon, name, header and splash" },
-  { key: "player", label: "Player", iconName: "playOutline", hint: "Vertex Settings: player buttons, seekbar, gestures", group: "Vertex Settings" },
+  { key: "hide", label: "Feed", iconName: "shield", hint: "Vertex Settings: feed, comments, navigation and action buttons", group: "Vertex Settings" },
+  { key: "player", label: "Player", iconName: "playOutline", hint: "Vertex Settings: player buttons and seekbar", group: "Vertex Settings" },
   { key: "miniplayer", label: "Mini player", iconName: "pip", hint: "Vertex Settings: mini player style and controls", group: "Vertex Settings" },
   { key: "shorts", label: "Shorts", iconName: "bolt", hint: "Vertex Settings: Shorts player and feed", group: "Vertex Settings" },
-  { key: "hide", label: "Hide", iconName: "shield", hint: "Vertex Settings: feed, comments, navigation and action buttons", group: "Vertex Settings" },
+  { key: "swipe", label: "Swipe controls", iconName: "bolt", hint: "Vertex Settings: brightness and volume swipe", group: "Vertex Settings" },
+  { key: "dislike", label: "Return YouTube Dislike", iconName: "thumbDown", hint: "Vertex Settings: dislike count", group: "Vertex Settings" },
+  { key: "sponsorblock", label: "SponsorBlock", iconName: "shield", hint: "Vertex Settings: skip categories", group: "Vertex Settings" },
   { key: "general", label: "General", iconName: "gear", hint: "Sidebar, startup and reset" },
   { key: "playback", label: "Playback", iconName: "playOutline", hint: "Quality and SponsorBlock" },
   { key: "account", label: "Account", iconName: "user", hint: "Google sign-in" },
@@ -84,77 +90,107 @@ const PAGES = [
   { key: "about", label: "About", iconName: "info", hint: "Version, updates and links" },
 ];
 
-/** Page list for the open sheet. Android (the APK) shows a single
- *  list with Vertex Settings at the very top and the YouTube settings
- *  below it; Shortcuts is desktop-only (a phone has no keyboard).
- *  Desktop keeps the original order. Pure; tested. */
+/** Page list for the open sheet. Android (the APK) follows the
+ *  structure in the RVX video (8.mp4): the root screen is the
+ *  normal YouTube settings list (Account / General / Video and
+ *  audio preferences / Help and policy), with one dedicated
+ *  "Vertex Settings" box (the renamed RVX entry) that opens its
+ *  own screen holding Theme settings and the rest of this app's
+ *  extra settings as category cards. Every entry opens a page
+ *  this app really has; no dead rows. Desktop keeps its order. */
 export function settingsPagesFor(android = isAndroid()) {
   if (!android) return PAGES;
-  // RVX root order (settings.json): General, Feed, Player, Shorts,
-  // Video, SponsorBlock... mapped to the pages this app really has.
-  const order = [
-    ["general", "Vertex Settings", "General"],
-    ["hide", "Vertex Settings", "Feed"],
-    ["player", "Vertex Settings", "Player"],
-    ["shorts", "Vertex Settings", "Shorts"],
-    ["playback", "Vertex Settings", "Video"],
-    ["miniplayer", "Vertex Settings", "Miniplayer"],
-    ["branding", "Vertex Settings", "Theme settings"],
-    ["appearance", "YouTube settings", "Appearance"],
-    ["account", "YouTube settings", "Account"],
-    ["data", "YouTube settings", "Backup"],
-    ["about", "YouTube settings", "About"],
+  const entry = (key, level, group, label, variant = "") => ({
+    ...PAGES.find((p) => p.key === key), key, level, group, label, variant,
+    entry: `${level}:${key}`,
+  });
+  return [
+    // YouTube normal settings (root screen). Each page holds only
+    // its root items; the Vertex twin holds the rest, so nothing
+    // is listed twice under two labels.
+    entry("account", "youtube", "Account", "Account"),
+    entry("general", "youtube", "Account", "General", "root"),
+    entry("appearance", "youtube", "General", "Appearance"),
+    entry("playback", "youtube", "Video and audio preferences", "Playback", "root"),
+    entry("data", "youtube", "Video and audio preferences", "Background & downloads", "root"),
+    entry("about", "youtube", "Help and policy", "About"),
+    // Vertex Settings screen, RVX category order with our items:
+    // General (Theme settings is its subpage), Feed, Player
+    // (Miniplayer is its subpage), Shorts, Swipe controls, Video,
+    // Return YouTube Dislike, SponsorBlock. Backup closes the
+    // screen as a section with Export / Import action boxes.
+    entry("general", "vertex", "Vertex Settings", "General", "vertex"),
+    entry("hide", "vertex", "Vertex Settings", "Feed"),
+    entry("player", "vertex", "Vertex Settings", "Player"),
+    entry("shorts", "vertex", "Vertex Settings", "Shorts"),
+    entry("swipe", "vertex", "Vertex Settings", "Swipe controls"),
+    entry("playback", "vertex", "Vertex Settings", "Video", "vertex"),
+    entry("dislike", "vertex", "Vertex Settings", "Return YouTube Dislike"),
+    entry("sponsorblock", "vertex", "Vertex Settings", "SponsorBlock"),
   ];
-  return order.map(([key, group, label]) => ({ ...PAGES.find((p) => p.key === key), group, label }));
 }
 
 /** Search index over every settings row. */
 export const SETTINGS_INDEX = [
-  { page: "appearance", label: "Theme", hint: "auto dark light follow system" },
+  { page: "appearance", label: "Appearance", hint: "theme auto dark light follow system" },
   { page: "appearance", label: "Theme presets", hint: THEME_PRESETS.map((p) => p.name.toLowerCase()).join(" ") },
-  { page: "appearance", label: "Accent colour", hint: "poster red custom colour" },
+  { page: "appearance", label: "Accent", hint: "accent colour poster red custom colour" },
   { page: "appearance", label: "Font", hint: FONTS.map((f) => f.name.toLowerCase()).join(" ") },
   { page: "appearance", label: "Reduce motion", hint: "animation transitions" },
-  { page: "branding", label: "App icon", hint: "launcher icon rvx branding splash " + BRAND_ICONS.map((i) => i.label.toLowerCase()).join(" ") },
-  { page: "branding", label: "App name", hint: "youtube revanced extended rvx custom in-app name" },
-  { page: "branding", label: "Header", hint: "header logo branding wordmark" },
-  { page: "branding", label: "Use as system splash", hint: "splash animation app open boot screen" },
-  { page: "branding", label: "Splash animation size", hint: "splash size scale percent" },
-  { page: "branding", label: "Dark theme color", hint: "custom dark background colour" },
-  { page: "branding", label: "Light theme color", hint: "custom light background colour" },
+  { page: "branding", label: "Theme settings", hint: "app icon name header splash colours", sub: "general" },
+  { page: "branding", label: "App icon", hint: "launcher icon rvx branding splash " + BRAND_ICONS.map((i) => i.label.toLowerCase()).join(" "), sub: "general" },
+  { page: "branding", label: "App name", hint: "youtube revanced extended rvx custom in-app name", sub: "general" },
+  { page: "branding", label: "Show RVX header wordmark", hint: "header logo branding wordmark", sub: "general" },
+  { page: "branding", label: "Use icon in Vertex settings", hint: "vertex settings entry icon", sub: "general" },
+  { page: "branding", label: "Use as system splash", hint: "splash animation app open boot screen", sub: "general" },
+  { page: "branding", label: "Splash animation size", hint: "splash size scale percent slider", sub: "general" },
+  { page: "branding", label: "Preview splash", hint: "splash animation preview", sub: "general" },
+  { page: "branding", label: "Dark theme color", hint: "custom dark background colour", sub: "general" },
+  { page: "branding", label: "Light theme color", hint: "custom light background colour", sub: "general" },
+  { page: "general", label: "Start page", hint: "home subscriptions shorts tab opens", variant: "vertex" },
+  { page: "general", label: "Hide navigation labels", hint: "bottom navigation icons labels", variant: "vertex" },
+  { page: "general", label: "Hide Create button", hint: "top bar create video button", variant: "vertex" },
+  { page: "general", label: "Copy on long-press", hint: "hold title comment copy text", variant: "vertex" },
   { page: "general", label: "Collapse sidebar", hint: "rail icons" },
   { page: "general", label: "Start with Windows", hint: "autostart login" },
   { page: "general", label: "Close to tray", hint: "minimise background" },
-  { page: "general", label: "Reset settings", hint: "defaults restore" },
-  { page: "playback", label: "Preferred quality", hint: "auto adaptive network maximum 1080p 720p resolution cap" },
-  { page: "playback", label: "Skip SponsorBlock segments", hint: "sponsor skip auto" },
-  { page: "playback", label: "Downloads folder", hint: "offline files path change move folder" },
+  { page: "general", label: "Reset settings", hint: "defaults restore", variant: "vertex" },
+  { page: "general", label: "Incognito", hint: "private history searches resume not recorded", variant: "root" },
+  { page: "general", label: "Use a proxy", hint: "proxy http socks5 host port network", variant: "root" },
+  { page: "playback", label: "Preferred quality", hint: "auto adaptive network maximum 1080p 720p resolution cap", variant: "root" },
+  { page: "playback", label: "Quality on Wi-Fi", hint: "wifi preferred quality resolution", variant: "root" },
+  { page: "playback", label: "Quality on mobile data", hint: "mobile data preferred quality resolution save data", variant: "root" },
+  { page: "data", label: "Downloads folder", hint: "offline files path change move folder", variant: "root" },
+  { page: "playback", label: "DeArrow titles and thumbnails", hint: "clickbait titles thumbnails sponsorblock dearrow", variant: "vertex" },
+  { page: "playback", label: "Autoplay next video", hint: "auto next countdown", variant: "vertex" },
+  { page: "playback", label: "Thumbnail preview", hint: "seekbar frame preview hover drag", variant: "vertex" },
+  { page: "playback", label: "Picture-in-picture on minimize", hint: "auto pip minimise mini player window", variant: "vertex" },
+  { page: "playback", label: "Playback diagnostics", hint: "resolution codec bitrate dropped frames truth line player menu", variant: "vertex" },
+  { page: "playback", label: "Media keys and Windows overlay", hint: "media keys overlay smtc play pause next previous hardware", variant: "vertex" },
+  { page: "playback", label: "Keep screen on while playing", hint: "screen awake sleep wake lock display", variant: "vertex" },
+  { page: "playback", label: "Default playback speed", hint: "speed rate 1.5x faster slower custom", variant: "vertex" },
+  { page: "playback", label: "Default aspect ratio", hint: "fit stretch crop 16:9 4:3 21:9", variant: "vertex" },
+  { page: "playback", label: "Preferred audio language", hint: "always original dub hindi bengali english voice", variant: "vertex" },
+  { page: "playback", label: "Subtitle size", hint: "captions subtitle size preview", variant: "vertex" },
+  { page: "playback", label: "Subtitle colour", hint: "captions subtitle colour color preview", variant: "vertex" },
+  { page: "playback", label: "Subtitle outline", hint: "captions subtitle outline shadow preview", variant: "vertex" },
+  { page: "playback", label: "Subtitle backdrop", hint: "captions subtitle backdrop box preview", variant: "vertex" },
+  { page: "playback", label: "Subtitle position", hint: "captions subtitle position preview", variant: "vertex" },
   { page: "account", label: "Sign in with Google", hint: "account channel" },
   { page: "account", label: "Sign out", hint: "account" },
   { page: "account", label: "Channel", hint: "switch channel account brand" },
-  { page: "data", label: "Export backup", hint: "settings preferences json save" },
-  { page: "data", label: "Import backup", hint: "settings preferences json restore" },
-  { page: "data", label: "Export diagnostics log", hint: "log errors playback report" },
-  { page: "data", label: "Storage", hint: "size downloads cache app data disk space" },
-  { page: "data", label: "Clear cache", hint: "cache clear free space temporary" },
+  { page: "data", label: "Export backup", hint: "backup settings preferences json save export", backup: "export" },
+  { page: "data", label: "Import backup", hint: "backup settings preferences json restore import", backup: "import" },
+  { page: "data", label: "Export subscriptions and history", hint: "data json queue playlists export backup", variant: "backup" },
+  { page: "data", label: "Import subscriptions and history", hint: "data json queue playlists import backup", variant: "backup" },
+  { page: "data", label: "Export diagnostics log", hint: "log errors playback report diagnostics", variant: "backup" },
+  { page: "data", label: "Storage", hint: "size downloads cache app data disk space", variant: "root" },
+  { page: "data", label: "Clear cache", hint: "cache clear free space temporary", variant: "root" },
   { page: "shortcuts", label: "Keyboard shortcuts", hint: "ctrl keys" },
-  { page: "general", label: "Incognito", hint: "private history searches resume not recorded" },
-  { page: "general", label: "Proxy", hint: "http socks5 host port network" },
-  { page: "playback", label: "DeArrow", hint: "clickbait titles thumbnails sponsorblock" },
-  { page: "playback", label: "Autoplay next video", hint: "auto next countdown" },
-  { page: "playback", label: "Thumbnail preview", hint: "seekbar frame preview" },
-  { page: "playback", label: "Picture-in-picture on minimize", hint: "auto pip minimise mini player window" },
-  { page: "playback", label: "Playback diagnostics", hint: "resolution codec bitrate dropped frames truth line player menu" },
-  { page: "playback", label: "Media keys and Windows overlay", hint: "media keys overlay smtc play pause next previous hardware" },
-  { page: "playback", label: "Keep screen on while playing", hint: "screen awake sleep wake lock display" },
-  { page: "playback", label: "Default playback speed", hint: "speed rate 1.5x faster slower" },
-  { page: "playback", label: "Default aspect ratio", hint: "fit stretch crop 16:9 4:3 21:9" },
-  { page: "playback", label: "Preferred audio language", hint: "always original dub hindi bengali english voice" },
-  { page: "playback", label: "Subtitle style", hint: "captions size colour outline backdrop position preview" },
-  { page: "data", label: "Export subscriptions and history", hint: "data json queue playlists import" },
-  { page: "data", label: "Import subscriptions and history", hint: "data json queue playlists export" },
-  { page: "about", label: "Check for updates", hint: "version github release whats new" },
+  { page: "about", label: "Check for updates", hint: "version github release whats new update" },
   { page: "about", label: "About", hint: "version github releases tauri rust" },
+  { page: "about", label: "GitHub", hint: "source code issues github" },
+  { page: "about", label: "Releases", hint: "download installer apk whats new releases" },
   ...RVX_SETTINGS_INDEX,
 ];
 
@@ -166,6 +202,7 @@ const row = (title, hint, control, cls = "") =>
 const toggleRow = (id, title, hint, on) =>
   `<label class="stg-row stg-row-toggle"><span class="pf-sw-text"><b>${escapeHtml(title)}</b>` +
   (hint ? `<em>${escapeHtml(hint)}</em>` : "") +
+  `<em class="stg-state">${on ? "On" : "Off"}</em>` +
   `</span><span class="stg-ctl"><span class="pf-sw stg-sw"><input type="checkbox" id="${id}"${on ? " checked" : ""} /><span class="track"></span></span></span></label>`;
 
 const section = (title, inner, note = "") =>
@@ -255,84 +292,97 @@ export function renderAccountSection(status, account) {
   );
 }
 
-/** The playback section: default quality, SponsorBlock, and the
- *  player toggles that also live in the player settings popup
- *  (autoplay-next, thumbnail preview). */
+/** The playback section. Android splits it: the root Playback page
+ *  holds quality only, Vertex Video holds the player toggles.
+ *  Desktop shows both in one section. The SponsorBlock master lives
+ *  only on the SponsorBlock page. */
 export function renderPlaybackSection(maxHeight, sponsorBlock, extra = {}) {
   const pref = normalizeQualityPref(maxHeight);
-  // A stored cap outside the list (hand-edited / imported backup)
-  // still renders selected; without its own option the select would
-  // show Auto while playback capped at the stored height.
   const choices = QUALITY_CHOICES.some((q) => q.value === pref)
     ? QUALITY_CHOICES
     : [...QUALITY_CHOICES, { value: pref, label: `${pref}p` }].sort((a, b) => b.value - a.value);
   const opts = choices.map(
     (q) => `<option value="${q.value}"${q.value === pref ? " selected" : ""}>${escapeHtml(q.label)}</option>`
   ).join("");
-  return section(
-    "Playback",
+  const qualityOpts = (sel) =>
+    `<option value="-1"${sel == null || Number(sel) < 0 ? " selected" : ""}>Same as preferred</option>` +
+    QUALITY_CHOICES.map(
+      (q) => `<option value="${q.value}"${Number(sel) === q.value ? " selected" : ""}>${escapeHtml(q.label)}</option>`
+    ).join("");
+  const qualityRows =
     row(
       "Preferred quality",
       "Auto follows your network and switches quality as it changes, up to 1080p. A set quality is a maximum: playback adapts under it and never goes above it. You can still change quality on the watch page.",
       `<select id="yt-setting-quality" class="yt-stg-select" aria-label="Preferred quality">${opts}</select>`
     ) +
-      `<div class="stg-divider"></div>` +
-      toggleRow(
-        "yt-setting-sb",
-        "Skip SponsorBlock segments",
-        "Sponsor, intro and outro segments are skipped automatically, with a pill on the player. The video ID is sent to SponsorBlock to look up segments.",
-        sponsorBlock
-      ) +
-      `<div class="stg-divider"></div>` +
-      toggleRow(
-        "yt-setting-dearrow",
-        "DeArrow titles and thumbnails",
-        "Replaces clickbait titles and thumbnails with community ones. Off by default. The video ID is sent to SponsorBlock (DeArrow) for each card shown.",
-        !!extra.dearrow
-      ) +
-      `<div class="stg-divider"></div>` +
-      toggleRow(
-        "yt-setting-autoplay-next",
-        "Autoplay next video",
-        "When a video ends, the next one in Up next starts after a short countdown you can cancel.",
-        extra.autoplayNext !== false
-      ) +
-      `<div class="stg-divider"></div>` +
-      toggleRow(
-        "yt-setting-preview",
-        "Thumbnail preview",
-        "Show a frame preview while hovering or dragging the seekbar.",
-        extra.seekPreview !== false
-      ) +
-      `<div class="stg-divider"></div>` +
+    `<div class="stg-divider"></div>` +
+    row(
+      "Quality on Wi-Fi",
+      "Preferred quality while on Wi-Fi. Same as preferred uses the choice above.",
+      `<select id="yt-setting-quality-wifi" class="yt-stg-select" aria-label="Quality on Wi-Fi">${qualityOpts(extra.qualityWifi)}</select>`
+    ) +
+    `<div class="stg-divider"></div>` +
+    row(
+      "Quality on mobile data",
+      "Preferred quality while on mobile data, to save data. Same as preferred uses the choice above.",
+      `<select id="yt-setting-quality-mobile" class="yt-stg-select" aria-label="Quality on mobile data">${qualityOpts(extra.qualityMobile)}</select>`
+    );
+  const android = isAndroid();
+  const toggleRows = [
+    toggleRow(
+      "yt-setting-dearrow",
+      "DeArrow titles and thumbnails",
+      "Replaces clickbait titles and thumbnails with community ones. Off by default. The video ID is sent to SponsorBlock (DeArrow) for each card shown.",
+      !!extra.dearrow
+    ),
+    toggleRow(
+      "yt-setting-autoplay-next",
+      "Autoplay next video",
+      "When a video ends, the next one in Up next starts after a short countdown you can cancel.",
+      extra.autoplayNext !== false
+    ),
+    toggleRow(
+      "yt-setting-preview",
+      "Thumbnail preview",
+      android
+        ? "Show a frame preview while dragging the seekbar. On by default."
+        : "Show a frame preview while hovering or dragging the seekbar. On by default.",
+      extra.seekPreview !== false
+    ),
+    // Minimize-to-PiP and the Windows media overlay are desktop
+    // window behaviours; on Android they would be dead toggles.
+    ...(android ? [] : [
       toggleRow(
         "yt-setting-auto-pip",
         "Picture-in-picture on minimize",
         "Minimizing the window while a video plays pops it into the always-on-top mini player. Restoring the window brings it back.",
         extra.autoPip !== false
-      ) +
-      `<div class="stg-divider"></div>` +
-      toggleRow(
-        "yt-setting-playback-diagnostics",
-        "Playback diagnostics",
-        "Show the resolution, codec, bitrate and dropped frames line in the player settings. Off by default.",
-        extra.playbackDiagnostics === true
-      ) +
-      `<div class="stg-divider"></div>` +
+      ),
+    ]),
+    toggleRow(
+      "yt-setting-playback-diagnostics",
+      "Playback diagnostics",
+      "Show the resolution, codec, bitrate and dropped frames line in the player settings. Off by default.",
+      extra.playbackDiagnostics === true
+    ),
+    ...(android ? [] : [
       toggleRow(
         "yt-setting-media-keys",
         "Media keys and Windows overlay",
         "Keyboard media keys and the Windows volume overlay control playback and show the video title. On by default.",
         extra.mediaKeys !== false
-      ) +
-      `<div class="stg-divider"></div>` +
-      toggleRow(
-        "yt-setting-keep-screen-on",
-        "Keep screen on while playing",
-        "The display stays awake while a video is playing. Pausing, ending or closing the video lets it sleep again. On by default.",
-        extra.keepScreenOn !== false
-      )
-  );
+      ),
+    ]),
+    toggleRow(
+      "yt-setting-keep-screen-on",
+      "Keep screen on while playing",
+      "The display stays awake while a video is playing. Pausing, ending or closing the video lets it sleep again. On by default.",
+      extra.keepScreenOn !== false
+    ),
+  ].join(`<div class="stg-divider"></div>`);
+  if (extra.variant === "root") return section("Playback", qualityRows);
+  if (extra.variant === "vertex") return section("Video", toggleRows);
+  return section("Playback", qualityRows + `<div class="stg-divider"></div>` + toggleRows);
 }
 
 /** The downloads section (feature 5): where offline files are
@@ -399,6 +449,7 @@ export function renderStorageSection(storage, failed = false) {
 /** The About section: this app only — name, version, updates,
  *  what it does, tech, links, collapsed startup diagnostics. */
 export function renderAboutSection(report, appVersion, extra = {}) {
+  const android = extra.android ?? isAndroid();
   const features = [
     ["Home, Shorts, Subscriptions, Library", "Your signed-in feed, unlimited Shorts, playlists, history and downloads."],
     ["Player", "VP9 quality with H.264 fallback, SponsorBlock, subtitles and auto-captions, chapters, queue, mini player and picture-in-picture."],
@@ -406,18 +457,21 @@ export function renderAboutSection(report, appVersion, extra = {}) {
   ];
   const info = [
     ["Built with", "Tauri and Rust"],
-    ["Platform", "Windows"],
+    ["Platform", android ? "Android" : "Windows"],
     ["Updates", "GitHub releases, checked on launch"],
   ];
+  const infoRows = info.map(([k, v]) => row(k, v, "")).join(`<div class="stg-divider"></div>`);
   return (
     `<section class="stg-section"><div class="stg-section-head"><h3>About</h3></div>` +
     `<div class="stg-card">` +
     `<div class="stg-row stg-about-brand"><img class="stg-about-mark" src="logo-dark.png" alt="" />` +
-    `<span class="pf-sw-text"><b>${escapeHtml(appName())}</b><em>${appVersion ? `Version ${escapeHtml(appVersion)}` : "Desktop client"}</em></span></div>` +
+    `<span class="pf-sw-text"><b>${escapeHtml(appName())}</b><em>${appVersion ? `Version ${escapeHtml(appVersion)}` : android ? "Android client" : "Desktop client"}</em></span></div>` +
     `<div class="stg-divider"></div>` +
     row(
-      "A desktop YouTube client for Windows",
-      "Watch videos and Shorts in a native app shell with your own account, feed and history. Not affiliated with YouTube or Google.",
+      android ? "A YouTube client for Android" : "A desktop YouTube client for Windows",
+      android
+        ? "Watch videos and Shorts in a native app shell with your own account, feed and history. Not affiliated with YouTube or Google."
+        : "Watch videos and Shorts in a native app shell with your own account, feed and history. Not affiliated with YouTube or Google.",
       ""
     ) +
     `<div class="stg-divider"></div>` +
@@ -430,20 +484,16 @@ export function renderAboutSection(report, appVersion, extra = {}) {
     `<div class="stg-card">` +
     features.map(([t, h], i) => (i ? `<div class="stg-divider"></div>` : "") + row(t, h, "")).join("") +
     `</div>` +
-    `<div class="stg-card">` +
-    `<table class="yt-probe-table">` +
-    info.map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(v)}</td></tr>`).join("") +
-    `</table>` +
+    `<div class="stg-card">` + infoRows +
     `<div class="stg-divider"></div>` +
     row("GitHub", "Source code and issues.", `<a class="btn" href="https://github.com/VertexShihab/YouTube" target="_blank" rel="noreferrer">Open GitHub</a>`) +
     `<div class="stg-divider"></div>` +
-    row("Releases", "Download the latest installer and read what's new.", `<a class="btn" href="https://github.com/VertexShihab/YouTube/releases" target="_blank" rel="noreferrer">Open releases</a>`) +
+    row("Releases", android ? "Download the latest APK and read what's new." : "Download the latest installer and read what's new.", `<a class="btn" href="https://github.com/VertexShihab/YouTube/releases" target="_blank" rel="noreferrer">Open releases</a>`) +
     `</div>` +
     ((extra.startupMarks || []).length
       ? `<div class="stg-card yt-startup-marks"><details><summary class="stg-row"><span class="pf-sw-text"><b>Diagnostics</b><em>Startup timing, milliseconds from launch.</em></span></summary>` +
-        `<table class="yt-probe-table">` +
-        extra.startupMarks.map((m) => `<tr><th>${escapeHtml(m.name)}</th><td>${escapeHtml(String(m.ms))} ms</td></tr>`).join("") +
-        `</table></details></div>`
+        extra.startupMarks.map((m) => row(m.name, `${m.ms} ms`, "")).join("") +
+        `</details></div>`
       : "") +
     `</section>`
   );
@@ -473,7 +523,7 @@ export function renderProxySection(proxy) {
     "Proxy",
     toggleRow("yt-proxy-enabled", "Use a proxy", "Route YouTube traffic through a proxy server.", !!p.enabled) +
       `<div class="stg-divider"></div>` +
-      `<div class="stg-row yt-proxy-row"><span class="pf-sw-text"><b>Proxy server</b><em>Host, port and type. Saved on this computer and applied by the app backend.</em></span>` +
+      `<div class="stg-row yt-proxy-row${p.enabled ? "" : " stg-dimmed"}"><span class="pf-sw-text"><b>Proxy server</b><em>Host, port and type. Saved on this device and applied by the app backend.</em></span>` +
       `<span class="stg-ctl yt-proxy-ctl">` +
       `<select id="yt-proxy-type" class="yt-stg-select" aria-label="Proxy type">${typeOpts}</select>` +
       `<input id="yt-proxy-host" class="yt-stg-input" type="text" placeholder="127.0.0.1" value="${escapeHtml(p.host || "")}" aria-label="Proxy host" autocomplete="off" spellcheck="false" />` +
@@ -577,7 +627,7 @@ export function renderAppearancePage() {
       "Theme",
       row(
         "Appearance",
-        `Auto follows Windows. Currently ${resolvedTheme()}.`,
+        `${isAndroid() ? "Auto follows your phone." : "Auto follows Windows."} Currently ${resolvedTheme()}.`,
         `<span class="pf-seg stg-seg">${seg("auto", "Auto")}${seg("dark", "Dark")}${seg("light", "Light")}</span>`
       ) +
         `<div class="stg-divider"></div>` +
@@ -588,7 +638,7 @@ export function renderAppearancePage() {
       "Accent colour",
       `<div class="stg-row stack stg-accent"><span class="pf-sw-text"><b>Accent</b><em>Poster follows the thumbnail of the video on screen. Picking a colour by hand clears the preset.</em></span>` +
         `<span class="stg-ctl"><span class="ac-modes">${accentChip("poster", "Poster", "")}${accentChip("red", "YouTube red", "#ff3048")}${accentChip("custom", "Custom", custom)}</span>` +
-        `<input type="color" id="yt-accent-custom" value="${custom}" aria-label="Custom accent colour" /></span></div>`
+        `<span class="stg-color-ctl"><input type="color" class="brd-color" id="yt-accent-custom" value="${custom}" aria-label="Custom accent colour" /><em>${escapeHtml(custom)}</em></span></span></div>`
     ) +
     `<section class="stg-section"><div class="stg-section-head"><h3>Font</h3></div><div class="thm-grid">${fontCards}</div></section>`
   );
@@ -600,42 +650,53 @@ export function renderBrandingPage() {
   const b = getBranding();
   const theme = resolvedTheme();
   const name = appName(b);
-  const iconCards = BRAND_ICONS.map((ic) => {
+  const android = isAndroid();
+  // RVX layout (8.mp4): App icon is one dedicated option box showing
+  // the selected icon name; tapping it opens the icon list, one row
+  // per icon with its name (not a bare grid). The Appearance
+  // auto/dark/light segment lives only on the Appearance page.
+  const iconRows = BRAND_ICONS.map((ic) => {
     const on = b.icon === ic.id;
     return (
-      `<button type="button" class="brd-icon-card${on ? " on" : ""}" data-brand-icon-pick="${ic.id}" aria-pressed="${on}" aria-label="${escapeHtml(ic.label)}">` +
+      `<button type="button" class="brd-icon-row${on ? " on" : ""}" data-brand-icon-pick="${ic.id}" aria-pressed="${on}">` +
       `<img src="${appIconSrc(ic.id)}" alt="" loading="lazy" />` +
-      `<span>${escapeHtml(ic.label)}</span></button>`
+      `<span class="brd-icon-name">${escapeHtml(ic.label)}</span>` +
+      (on ? `<span class="brd-icon-check" aria-hidden="true">✓</span>` : "") +
+      `</button>`
     );
   }).join("");
-  const nameChips = APP_NAMES.map((n) => {
+  // App name: one dedicated box per name, green check on the pick.
+  const nameRows = APP_NAMES.map((n) => {
     const on = b.nameId === n.id;
-    return `<button type="button" class="ac-chip${on ? " on" : ""}" data-brand-name="${n.id}" aria-pressed="${on}">${escapeHtml(n.label)}</button>`;
+    return `<button type="button" class="brd-name-option${on ? " on" : ""}" data-brand-name="${n.id}" aria-pressed="${on}">` +
+      `<span class="brd-icon-name">${escapeHtml(n.label)}</span>` +
+      (on ? `<span class="brd-icon-check" aria-hidden="true">✓</span>` : "") + `</button>`;
   }).join("");
   const hasHeader = HEADER_ICON_IDS.includes(b.icon);
   const size = b.splashSize;
   const darkValue = b.darkBg || "#0f0f0f";
   const lightValue = b.lightBg || "#ffffff";
-  const currentTheme = getTheme();
-  const seg = (value, label) =>
-    `<button type="button" class="pf-seg-btn${currentTheme === value ? " on" : ""}" data-theme-choice="${value}" aria-pressed="${currentTheme === value}">${label}</button>`;
+  const colorRow = (title, hint, id, value, resetId, hasCustom) =>
+    `<div class="stg-row stg-color-row"><span class="pf-sw-text"><b>${title}</b>` +
+    `<em class="stg-select-value">${escapeHtml(hasCustom ? value : "Theme default")}</em><em class="stg-hint">${hint}</em></span>` +
+    `<span class="stg-ctl stg-color-ctl"><input type="color" class="brd-color" id="${id}" value="${value}" aria-label="${title} background color" />` +
+    `<button type="button" class="btn small" id="${resetId}"${hasCustom ? "" : " disabled"}>Reset</button></span></div>`;
   return (
-    section(
-      "Theme",
-      row(
-        "Appearance",
-        `Auto follows Windows. Currently ${theme}. The full theme preset gallery (15 looks) is on the Appearance page.`,
-        `<span class="pf-seg stg-seg">${seg("auto", "Auto")}${seg("dark", "Dark")}${seg("light", "Light")}</span>`
-      )
-    ) +
-    `<section class="stg-section"><div class="stg-section-head"><h3>App icon</h3></div>` +
-    `<div class="stg-card"><div class="brd-icon-grid">${iconCards}</div></div>` +
-    `<p class="stg-section-note">RVX icon pack. The chosen icon is used in the sidebar, the player bar and on Android as the launcher icon; its dedicated splash animation plays when the app opens.</p></section>` +
+    `<section class="stg-section"><div class="stg-section-head"><h3>App Theme</h3></div>` +
+    `<div class="stg-card">` +
+    `<button type="button" class="brd-icon-box" id="yt-brand-icon-box" aria-expanded="false">` +
+    `<img src="${appIconSrc(b.icon)}" alt="" />` +
+    `<span class="pf-sw-text"><b>App icon</b><em>${escapeHtml(iconLabel(b.icon))}</em></span>` +
+    `<span class="brd-icon-chev" aria-hidden="true">›</span></button>` +
+    `<div class="brd-icon-list" id="yt-brand-icon-list" hidden>${iconRows}</div>` +
+    `</div>` +
+    `<p class="stg-section-note">RVX icon pack. The chosen icon is used in the top bar, the Vertex Settings entry and on Android as the launcher icon; its dedicated splash animation plays when the app opens.</p></section>` +
     section(
       "App name",
-      `<div class="brd-name-row">${nameChips}</div>` +
-        `<div class="brd-custom-row"><input type="text" id="yt-brand-custom-name" maxlength="24" placeholder="Custom app name" aria-label="Custom app name" value="${escapeHtml(b.customName)}"${b.nameId === "custom" ? "" : " disabled"} />` +
-        `<span class="pf-sw-text"><em>Shown as “${escapeHtml(name)}”.</em></span></div>`
+      nameRows +
+        `<div class="stg-row brd-custom-row${b.nameId === "custom" ? "" : " stg-dimmed"}"><span class="pf-sw-text"><b>Custom app name</b>` +
+        `<em>Shown as “${escapeHtml(name)}”.</em></span>` +
+        `<span class="stg-ctl"><input type="text" id="yt-brand-custom-name" maxlength="24" placeholder="Custom app name" aria-label="Custom app name" value="${escapeHtml(b.customName)}"${b.nameId === "custom" ? "" : " disabled"} /></span></div>`
     ) +
     section(
       "Header",
@@ -643,10 +704,19 @@ export function renderBrandingPage() {
         "yt-setting-brand-header",
         "Show RVX header wordmark",
         hasHeader
-          ? `Uses the ${iconLabel(b.icon)} wordmark (${theme} theme) in the sidebar and the player bar instead of the plain app name.`
+          ? android
+            ? `Uses the ${iconLabel(b.icon)} wordmark (${theme} theme) in the top bar instead of the plain app name.`
+            : `Uses the ${iconLabel(b.icon)} wordmark (${theme} theme) in the sidebar and the player bar instead of the plain app name.`
           : "The selected icon has no RVX wordmark — the app name is shown next to the icon.",
         b.header
-      )
+      ) +
+        `<div class="stg-divider"></div>` +
+        toggleRow(
+          "yt-setting-brand-icon-vertex",
+          "Use icon in Vertex settings",
+          "Use the selected app icon for the Vertex Settings entry and its app card.",
+          b.iconInVertex
+        )
     ) +
     section(
       "Splash screen",
@@ -657,32 +727,33 @@ export function renderBrandingPage() {
         b.systemSplash
       ) +
         `<div class="stg-divider"></div>` +
-        row(
-          "Splash animation size",
-          `Scales the splash art (${SPLASH_SIZE_MIN}%–${SPLASH_SIZE_MAX}%).`,
-          `<span class="brd-size-ctl"><input type="range" id="yt-setting-splash-size" min="${SPLASH_SIZE_MIN}" max="${SPLASH_SIZE_MAX}" step="5" value="${size}" aria-label="Splash animation size" /><output id="yt-splash-size-out">${size}%</output></span>`
-        ) +
+        `<div class="stg-row stg-slider-row${b.systemSplash ? "" : " stg-dimmed"}"><span class="pf-sw-text"><b>Splash animation size</b>` +
+        `<em>Scales the splash art (${SPLASH_SIZE_MIN}%–${SPLASH_SIZE_MAX}%).</em></span>` +
+        `<output class="stg-slider-value" id="yt-splash-size-out">${size}%</output>` +
+        `<span class="stg-slider-ctl">` +
+        `<button type="button" class="stg-step-btn" data-splash-step="-1" aria-label="Decrease splash animation size">−</button>` +
+        `<span class="stg-slider-min">${SPLASH_SIZE_MIN}%</span>` +
+        `<input type="range" id="yt-setting-splash-size" min="${SPLASH_SIZE_MIN}" max="${SPLASH_SIZE_MAX}" step="5" value="${size}" aria-label="Splash animation size" />` +
+        `<span class="stg-slider-max">${SPLASH_SIZE_MAX}%</span>` +
+        `<button type="button" class="stg-step-btn" data-splash-step="1" aria-label="Increase splash animation size">+</button>` +
+        `</span></div>` +
         `<div class="stg-divider"></div>` +
-        `<div class="brd-preview-row"><button type="button" class="btn small" id="yt-brand-preview-splash">Preview splash</button></div>`
+        `<div class="stg-row brd-preview-row"><span class="pf-sw-text"><b>Preview splash</b>` +
+        `<em>Plays the selected icon's splash animation now.</em></span>` +
+        `<span class="stg-ctl"><button type="button" class="btn small" id="yt-brand-preview-splash">Preview</button></span></div>`
     ) +
     section(
       "Theme colors",
-      row(
-        "Dark theme color",
-        "Overrides the dark background colour. Reset to follow the theme preset again.",
-        `<span class="brd-size-ctl"><input type="color" class="brd-color" id="yt-brand-dark-bg" value="${darkValue}" aria-label="Dark theme background color" /><button type="button" class="btn small" id="yt-brand-dark-bg-reset"${b.darkBg ? "" : " disabled"}>Reset</button></span>`
-      ) +
+      colorRow("Dark theme color", "Overrides the dark background colour. Reset to follow the theme preset again.",
+        "yt-brand-dark-bg", darkValue, "yt-brand-dark-bg-reset", !!b.darkBg) +
         `<div class="stg-divider"></div>` +
-        row(
-          "Light theme color",
-          "Overrides the light background colour. Reset to follow the theme preset again.",
-          `<span class="brd-size-ctl"><input type="color" class="brd-color" id="yt-brand-light-bg" value="${lightValue}" aria-label="Light theme background color" /><button type="button" class="btn small" id="yt-brand-light-bg-reset"${b.lightBg ? "" : " disabled"}>Reset</button></span>`
-        )
+        colorRow("Light theme color", "Overrides the light background colour. Reset to follow the theme preset again.",
+          "yt-brand-light-bg", lightValue, "yt-brand-light-bg-reset", !!b.lightBg)
     )
   );
 }
 
-function renderGeneralPage(deps) {
+function renderGeneralPage(deps, variant = "") {
   const collapsed = document.documentElement.classList.contains("sidebar-collapsed");
   const desktopRows = isAndroid() ? "" :
     toggleRow("yt-setting-collapse", "Collapse sidebar", "Shows the 68px icon rail instead of labels.", collapsed) +
@@ -691,8 +762,32 @@ function renderGeneralPage(deps) {
       `<div class="stg-divider"></div>` +
       toggleRow("yt-setting-tray", "Close to tray", "Closing the window keeps YouTube running in the tray.", getPref(PREF_KEYS.closeToTray)) +
       `<div class="stg-divider"></div>`;
-  return section(
+  const rvx = getRvx();
+  const rvxToggle = (key, title, hint) =>
+    `<label class="stg-row stg-row-toggle"><span class="pf-sw-text"><b>${title}</b><em>${hint}</em><em class="stg-state">${rvx[key] ? "On" : "Off"}</em></span>` +
+    `<span class="stg-ctl"><span class="pf-sw stg-sw"><input type="checkbox" data-rvx-toggle="${key}"${rvx[key] ? " checked" : ""} /><span class="track"></span></span></span></label>`;
+  const themeLink = variant === "vertex"
+    ? `<section class="stg-section"><div class="stg-card">` +
+      subpageRow("branding", "general", "Theme settings", "App icon, app name, header, splash and theme colors.") +
+      `</div></section>`
+    : "";
+  return themeLink + section(
     "General",
+    row(
+      "Start page",
+      "The tab the app opens on. Applies on the next app open.",
+      `<select class="yt-stg-select" data-rvx-select="startPage" aria-label="Start page">` +
+        [["home", "Home"], ["subscriptions", "Subscriptions"], ["shorts", "Shorts"]]
+          .map(([v, l]) => `<option value="${v}"${rvx.startPage === v ? " selected" : ""}>${l}</option>`).join("") +
+        `</select>`
+    ) +
+      `<div class="stg-divider"></div>` +
+      rvxToggle("hideNavLabels", "Hide navigation labels", "Shows only icons in the bottom navigation bar.") +
+      `<div class="stg-divider"></div>` +
+      rvxToggle("hideCreateBtn", "Hide Create button", "Hides the video (Create) button in the top bar.") +
+      `<div class="stg-divider"></div>` +
+      rvxToggle("copyLongPress", "Copy on long-press", "Hold a video title or a comment to copy its text.") +
+      `<div class="stg-divider"></div>` +
     desktopRows +
       row(
         "Reset settings",
@@ -743,10 +838,9 @@ export function renderShortcutsPage() {
 
 /** The My data section: storage + clear cache, backup
  *  export/import, diagnostics export. */
-export function renderMyDataSection(counts = { errors: 0, attempts: 0 }, storage = null, storageFailed = false) {
-  return (
-    renderStorageSection(storage, storageFailed) +
-    section(
+export function renderMyDataSection(counts = { errors: 0, attempts: 0 }, storage = null, storageFailed = false, variant = "") {
+  if (variant === "root") return renderStorageSection(storage, storageFailed);
+  const backupSection = variant === "backup" ? "" : section(
       "Backup",
       row(
         "Export backup",
@@ -760,7 +854,10 @@ export function renderMyDataSection(counts = { errors: 0, attempts: 0 }, storage
           `<button type="button" class="btn" id="yt-data-import">Import</button>` +
             `<input type="file" id="yt-data-file" accept="application/json,.json" hidden />`
         )
-    ) +
+    );
+  return (
+    (variant === "backup" ? "" : renderStorageSection(storage, storageFailed)) +
+    backupSection +
     section(
       "Subscriptions and history",
       row(
@@ -875,29 +972,7 @@ async function openSettingsInner(deps, startPage) {
     `<label class="stg-search"><span class="stg-search-ico">${icon("search", 15)}</span>` +
     `<input class="stg-search-input" type="search" placeholder="Search settings" aria-label="Search settings" />` +
     `<button type="button" class="stg-search-clear" aria-label="Clear search" hidden>${icon("close", 13)}</button></label>` +
-    `<div class="stg-nav-scroll">` +
-    // RVX-style root: app card first (icon, name, version), then the
-    // category card list. The settings items are this app's own;
-    // only the layout follows RVX.
-    (mobile
-      ? `<div class="stg-app-card"><img class="stg-app-mark" src="logo-dark.png" alt="" />` +
-        `<span class="stg-app-text"><b>YouTube</b>` +
-        `<em>${appVersion ? `Version ${escapeHtml(appVersion)}` : "Vertex Settings"}</em></span></div>`
-      : "") +
-    pages.map((p, i) => {
-      const prev = pages[i - 1];
-      const group = p.group && p.group !== prev?.group
-        ? `<div class="stg-nav-group">${escapeHtml(p.group)}</div>`
-        : "";
-      return (
-        group +
-        `<button type="button" class="stg-nav-row" data-settings-page="${p.key}">` +
-        `<span class="stg-nav-ico">${icon(p.iconName, 17)}</span><span class="stg-nav-label">${p.label}</span>` +
-        (mobile ? `<span class="stg-nav-chev">${icon("chevronRight", 16)}</span>` : "") +
-        `</button>`
-      );
-    }).join("") +
-    `</div></div>` +
+    `<div class="stg-nav-scroll"></div></div>` +
     `<div class="stg-head"><button type="button" class="stg-head-back" data-settings-back aria-label="Back" hidden>${icon("chevronLeft", 18)}</button>` +
     `<span class="stg-crumb-root">Settings</span>` +
     `<span class="stg-crumb-chev">${icon("chevronRight", 14)}</span>` +
@@ -915,6 +990,143 @@ async function openSettingsInner(deps, startPage) {
   const crumb = overlay.querySelector(".stg-crumb-page");
   const backBtn = overlay.querySelector("[data-settings-back]");
   let currentPage = pages.some((p) => p.key === startPage) ? startPage : (mobile ? null : "appearance");
+  // Android hierarchy: "root" (YouTube normal settings + the
+  // Vertex Settings box) -> "vertex" (category cards) -> page.
+  let mobileLevel = "root";
+  let pageFromVertex = false;
+  let currentVariant = "";
+  let subpageReturn = null;
+  const navScroll = overlay.querySelector(".stg-nav-scroll");
+  // An imported backup applies now, not at the next launch: every
+  // key the file carried is pushed through the same live paths its
+  // own control uses. Keys the file did not carry keep their values.
+  const applyImportedSettings = async (settings) => {
+    const has = (key) => Object.prototype.hasOwnProperty.call(settings, key);
+    if (has("youtube.theme") && ["auto", "dark", "light"].includes(settings["youtube.theme"])) {
+      setTheme(settings["youtube.theme"]);
+    }
+    if (has("youtube.font")) setFont(settings["youtube.font"]);
+    if (has("youtube.accent-mode") || has("youtube.accent-custom") || has("youtube.theme-preset")) {
+      setAccentMode(getAccentMode(), getCustomAccent());
+      const presetId = settings["youtube.theme-preset"];
+      if (presetId && getAppliedPresetId() === presetId) applyThemePreset(presetId);
+      else if (!presetId) clearThemePreset();
+    }
+    if (has("youtube.sidebar-state")) {
+      deps.onSidebarToggle?.(settings["youtube.sidebar-state"] === "collapsed");
+    }
+    if (has("yt.max-height")) deps.setMaxHeight?.(normalizeQualityPref(settings["yt.max-height"]));
+    if (has("yt.sponsorblock")) deps.setSponsorBlock?.(settings["yt.sponsorblock"] !== "off");
+    if (has("yt.dearrow")) {
+      setDeArrow(settings["yt.dearrow"] === "on");
+      deps.onDeArrowToggle?.(settings["yt.dearrow"] === "on");
+    }
+    if (has(PREF_KEYS.reduceMotion)) {
+      applyReduceMotion();
+      syncReduceMotionClass();
+    }
+    if (has(PREF_KEYS.autostart)) {
+      try { await window.desktop?.setAutostart?.(getPref(PREF_KEYS.autostart)); } catch { /* boot re-applies */ }
+    }
+    if (has(PREF_KEYS.closeToTray)) {
+      try { await window.desktop?.setCloseToTray?.(getPref(PREF_KEYS.closeToTray)); } catch { /* boot re-applies */ }
+    }
+    if (has("yt.proxy.v1")) {
+      try { await api.setProxy?.(getProxySetting()); } catch { /* restart applies */ }
+    }
+    window.dispatchEvent(new CustomEvent(MEDIA_PREFS_EVENT));
+    window.dispatchEvent(new CustomEvent("yt:player-prefs"));
+  };
+  const doExportBackup = () => {
+    try {
+      exportBackup();
+      toast("Backup exported");
+    } catch {
+      toast("Could not export the backup");
+    }
+  };
+  const doImportBackupFile = async (file) => {
+    if (!file) return false;
+    let parsed;
+    try {
+      parsed = parseBackup(JSON.parse(await file.text()));
+    } catch (e) {
+      toast(e instanceof SyntaxError ? "That file is not a YouTube backup." : e?.message || "That file is not a YouTube backup.");
+      return false;
+    }
+    const ok = await confirmModal({
+      title: "Import backup?",
+      body: "Settings and preferences from the backup replace the current ones. Sign-in and downloads stay as they are.",
+      confirmLabel: "Import",
+    });
+    if (!ok) return false;
+    const count = applyBackup(parsed);
+    await applyImportedSettings(parsed.settings);
+    deps.onBackupImported?.();
+    toast(
+      `Backup imported (${count} settings)` +
+        (getProxySetting().enabled && parsed.settings["yt.proxy.v1"] ? " — restart YouTube to apply the proxy" : "")
+    );
+    return true;
+  };
+  const navRow = (p) =>
+    `<button type="button" class="stg-nav-row${p.level === "youtube" ? " stg-yt-row" : ""}" data-settings-page="${p.key}" data-settings-entry="${p.entry || p.key}" data-settings-variant="${p.variant || ""}">` +
+    `<span class="stg-nav-ico">${icon(p.iconName, 20)}</span><span class="stg-nav-label">${p.label}</span>` +
+    (p.level === "vertex" ? `<span class="stg-nav-chev">${icon("chevronRight", 16)}</span>` : "") +
+    `</button>`;
+  const renderNav = () => {
+    if (!mobile) {
+      navScroll.innerHTML = pages.map((p) =>
+        `<button type="button" class="stg-nav-row" data-settings-page="${p.key}">` +
+        `<span class="stg-nav-ico">${icon(p.iconName, 17)}</span><span class="stg-nav-label">${p.label}</span></button>`
+      ).join("");
+    } else if (mobileLevel === "vertex") {
+      const vertex = pages.filter((p) => p.level === "vertex");
+      navScroll.innerHTML =
+        `<div class="stg-app-card stg-vertex-card"><img class="stg-app-mark" src="${vertexIconSrc()}" alt="" />` +
+        `<b>Vertex Settings</b>` +
+        `<em>${appVersion ? `Version ${escapeHtml(appVersion)}` : "Theme, player and feed settings"}</em></div>` +
+        vertex.map(navRow).join("") +
+        `<div class="stg-nav-group">Backup</div>` +
+        `<button type="button" class="stg-nav-row stg-backup-row" data-backup-action="export">` +
+        `<span class="pf-sw-text"><b>Export backup</b><em>Settings and preferences as one JSON file. Sign-in and downloads are not included.</em></span></button>` +
+        `<button type="button" class="stg-nav-row stg-backup-row" data-backup-action="import">` +
+        `<span class="pf-sw-text"><b>Import backup</b><em>Restores settings and preferences from a backup file. Sign-in and downloads stay as they are.</em></span></button>` +
+        `<input type="file" id="yt-vertex-backup-file" accept="application/json,.json" hidden />` +
+        `<button type="button" class="stg-nav-row stg-backup-row" data-backup-page>` +
+        `<span class="pf-sw-text"><b>Subscriptions, history and diagnostics</b><em>Export or import subscriptions and history, or save a diagnostics log.</em></span>` +
+        `<span class="stg-nav-chev">${icon("chevronRight", 16)}</span></button>`;
+    } else {
+      const root = pages.filter((p) => p.level === "youtube");
+      navScroll.innerHTML =
+        `<button type="button" class="stg-vertex-box" data-settings-vertex>` +
+        `<img class="stg-app-mark" src="${vertexIconSrc()}" alt="" />` +
+        `<span class="stg-app-text"><b>Vertex Settings</b></span>` +
+        `<span class="stg-nav-chev">${icon("chevronRight", 18)}</span></button>` +
+        root.map((p, i) => {
+          const prev = root[i - 1];
+          const group = p.group !== prev?.group
+            ? `<div class="stg-nav-group stg-yt-group">${escapeHtml(p.group)}</div>` : "";
+          return group + navRow(p);
+        }).join("");
+    }
+    navScroll.querySelectorAll("[data-settings-page]").forEach((btn) =>
+      btn.addEventListener("click", () => showPage(btn.dataset.settingsPage, {
+        entry: btn.dataset.settingsEntry, variant: btn.dataset.settingsVariant || "",
+      }))
+    );
+    navScroll.querySelector("[data-settings-vertex]")?.addEventListener("click", showVertex);
+    navScroll.querySelector('[data-backup-action="export"]')?.addEventListener("click", doExportBackup);
+    const vertexFile = navScroll.querySelector("#yt-vertex-backup-file");
+    navScroll.querySelector('[data-backup-action="import"]')?.addEventListener("click", () => vertexFile?.click());
+    vertexFile?.addEventListener("change", async () => {
+      const file = vertexFile.files?.[0];
+      vertexFile.value = "";
+      await doImportBackupFile(file);
+    });
+    navScroll.querySelector("[data-backup-page]")?.addEventListener("click", () =>
+      showPage("data", { entry: "vertex:data", variant: "backup", label: "Backup" }));
+  };
 
   let unregister = () => {};
   let closeTimer = null;
@@ -979,7 +1191,7 @@ async function openSettingsInner(deps, startPage) {
     }
   });
 
-  const pageHtml = (key) => {
+  const pageHtml = (key, variant = "") => {
     switch (key) {
       case "appearance":
         return renderAppearancePage();
@@ -993,7 +1205,18 @@ async function openSettingsInner(deps, startPage) {
         return renderRvxShortsPage();
       case "hide":
         return renderRvxHidePage();
+      case "swipe":
+        return renderRvxSwipePage();
+      case "dislike":
+        return renderRvxDislikePage();
+      case "sponsorblock": {
+        let muted = [];
+        try { muted = JSON.parse(localStorage.getItem("youtube.player.prefs") || "{}").sbMuted || []; } catch { /* ignore */ }
+        return renderRvxSponsorPage(ytState.sponsorBlock !== false, Array.isArray(muted) ? muted : []);
+      }
       case "general":
+        if (variant === "root") return renderPrivacySection(isIncognito()) + renderProxySection(getProxySetting());
+        if (variant === "vertex") return renderGeneralPage(deps, "vertex");
         return renderGeneralPage(deps) + renderPrivacySection(isIncognito()) + renderProxySection(getProxySetting());
       case "playback":
         let playerPrefs = {};
@@ -1001,6 +1224,7 @@ async function openSettingsInner(deps, startPage) {
         let autoplayNext = true;
         try { autoplayNext = !["off", "0"].includes(localStorage.getItem("yt.autoplay-next")); } catch { /* ignore */ }
         return renderPlaybackSection(state.maxHeight ?? 0, state.sponsorBlock !== false, {
+          variant,
           autoplayNext,
           seekPreview: playerPrefs.seekPreview,
           autoPip: playerPrefs.autoPip,
@@ -1008,11 +1232,15 @@ async function openSettingsInner(deps, startPage) {
           mediaKeys: mediaKeysEnabled(localStorage),
           keepScreenOn: keepScreenOnEnabled(localStorage),
           dearrow: ytState.dearrow,
-        }) + renderPlayerPrefsSection() + renderDownloadsSection(dataDir);
+          qualityWifi: getQualityChoices().wifi,
+          qualityMobile: getQualityChoices().mobile,
+        }) + (variant === "root" ? "" : renderPlayerPrefsSection()) +
+          (variant ? "" : renderDownloadsSection(dataDir));
       case "account":
         return renderAccountSection(status, account);
       case "data":
-        return renderMyDataSection(diagnosticsCounts(), storage, storageFailed);
+        return (variant === "root" ? renderDownloadsSection(dataDir) : "") +
+          renderMyDataSection(diagnosticsCounts(), storage, storageFailed, variant);
       case "shortcuts":
         return renderShortcutsPage();
       case "about":
@@ -1022,21 +1250,50 @@ async function openSettingsInner(deps, startPage) {
     }
   };
 
-  // Android root screen: the category list (Vertex Settings first).
+  const crumbRoot = overlay.querySelector(".stg-crumb-root");
+  // Android root screen: YouTube normal settings + Vertex box.
   const showRoot = () => {
     currentPage = null;
+    mobileLevel = "root";
+    pageFromVertex = false;
+    currentVariant = "";
+    subpageReturn = null;
     crumb.textContent = "";
+    if (crumbRoot) crumbRoot.textContent = "Settings";
     overlay.classList.add("stg-mobile-root");
-    overlay.classList.remove("stg-mobile-page");
+    overlay.classList.remove("stg-mobile-page", "stg-mobile-vertex");
     if (backBtn) backBtn.hidden = true;
-    overlay.querySelectorAll("[data-settings-page]").forEach((btn) => btn.classList.remove("on"));
+    renderNav();
+    column.innerHTML = "";
+  };
+
+  // Vertex Settings screen: search pill, app card, category cards.
+  const showVertex = () => {
+    currentPage = null;
+    mobileLevel = "vertex";
+    currentVariant = "";
+    subpageReturn = null;
+    crumb.textContent = "";
+    if (crumbRoot) crumbRoot.textContent = "Vertex Settings";
+    overlay.classList.add("stg-mobile-root", "stg-mobile-vertex");
+    overlay.classList.remove("stg-mobile-page");
+    if (backBtn) backBtn.hidden = false;
+    renderNav();
     column.innerHTML = "";
   };
 
   const showPage = (key, opts = {}) => {
+    const prevKey = currentPage;
     currentPage = key;
-    const page = pages.find((p) => p.key === key);
-    crumb.textContent = page ? page.label : "";
+    if (opts.variant !== undefined) currentVariant = opts.variant;
+    else if (key !== prevKey) currentVariant = "";
+    if (opts.subpageReturn !== undefined) subpageReturn = opts.subpageReturn;
+    else if (key !== prevKey) subpageReturn = null;
+    const page = pages.find((p) => (p.entry || p.key) === opts.entry) ||
+      pages.find((p) => p.key === key) || PAGES.find((p) => p.key === key);
+    if (mobile && opts.entry) pageFromVertex = String(opts.entry).startsWith("vertex:");
+    crumb.textContent = opts.label || (page ? page.label : "");
+    if (crumbRoot) crumbRoot.textContent = pageFromVertex && mobile ? "Vertex Settings" : "Settings";
     if (mobile) {
       overlay.classList.remove("stg-mobile-root");
       overlay.classList.add("stg-mobile-page");
@@ -1064,8 +1321,8 @@ async function openSettingsInner(deps, startPage) {
     }
     column.innerHTML =
       `<div class="stg-page-head"><span class="stg-page-ico">${icon(page?.iconName || "gear", 20)}</span>` +
-      `<span class="stg-page-text"><h2>${escapeHtml(page?.label || "")}</h2><p>${escapeHtml(page?.hint || "")}</p></span></div>` +
-      pageHtml(key);
+      `<span class="stg-page-text"><h2>${escapeHtml(opts.label || page?.label || "")}</h2><p>${escapeHtml(page?.hint || "")}</p></span></div>` +
+      pageHtml(key, currentVariant);
     body.scrollTop = opts.keepScroll ? (opts.scrollTop ?? body.scrollTop) : 0;
     wirePage();
     if (focusKey) {
@@ -1086,7 +1343,7 @@ async function openSettingsInner(deps, startPage) {
       "Subtitle style": "Subtitle size",
       Proxy: "Use a proxy",
     }[label] || label;
-    const candidates = column.querySelectorAll(".stg-row, .stg-section-head, .stg-link-row");
+    const candidates = column.querySelectorAll(".stg-row, .stg-section-head, .stg-link-row, .brd-name-option, .brd-icon-box");
     const hit = [...candidates].find((el) => {
       const title = el.querySelector("b, h3")?.textContent?.trim() || "";
       return title === wanted || title.startsWith(wanted);
@@ -1121,7 +1378,83 @@ async function openSettingsInner(deps, startPage) {
     }
   };
 
+  // RVX select dialog (Android): tapping a select row opens an
+  // option list with a green check on the current value + Cancel.
+  // The native select stays in the DOM as the value store, so every
+  // existing change handler keeps working unchanged.
+  const openSelectDialog = (select, title) => {
+    overlay.querySelector(".stg-select-backdrop")?.remove();
+    const backdrop = document.createElement("div");
+    backdrop.className = "stg-select-backdrop";
+    const options = [...select.options].filter((o) => !o.disabled);
+    backdrop.innerHTML =
+      `<div class="stg-select-dialog" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">` +
+      `<h3>${escapeHtml(title)}</h3><div class="stg-select-options">` +
+      options.map((o) =>
+        `<button type="button" class="stg-select-option${o.value === select.value ? " on" : ""}" data-select-value="${escapeHtml(o.value)}">` +
+        `<span>${escapeHtml(o.textContent)}</span>` +
+        (o.value === select.value ? `<span class="stg-select-check" aria-hidden="true">✓</span>` : "") +
+        `</button>`).join("") +
+      `</div><button type="button" class="stg-select-cancel">Cancel</button></div>`;
+    overlay.append(backdrop);
+    const closeDialog = () => backdrop.remove();
+    backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeDialog(); });
+    backdrop.querySelector(".stg-select-cancel")?.addEventListener("click", closeDialog);
+    backdrop.querySelectorAll("[data-select-value]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        select.value = btn.dataset.selectValue;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        closeDialog();
+      })
+    );
+    backdrop.querySelector(".stg-select-option.on, .stg-select-option")?.focus();
+  };
+  const enhanceAndroidRows = () => {
+    if (!mobile) return;
+    // Toggle subtitle states the current value.
+    column.querySelectorAll(".stg-row-toggle input[type='checkbox']").forEach((el) =>
+      el.addEventListener("change", () => {
+        const state = el.closest?.(".stg-row")?.querySelector(".stg-state");
+        if (state) state.textContent = el.checked ? "On" : "Off";
+      })
+    );
+    column.querySelectorAll("select.yt-stg-select").forEach((select) => {
+      const rowEl = select.closest(".stg-row");
+      if (!rowEl || rowEl.dataset.selectEnhanced) return;
+      // Rows with extra controls (custom speed, proxy) keep the
+      // native select; a dialog would fight their inputs.
+      if (rowEl.querySelector("input, button")) return;
+      rowEl.dataset.selectEnhanced = "1";
+      rowEl.classList.add("stg-select-row");
+      const title = rowEl.querySelector("b")?.textContent?.trim() || select.getAttribute("aria-label") || "Select";
+      let value = rowEl.querySelector(".stg-select-value");
+      if (!value) {
+        value = document.createElement("em");
+        value.className = "stg-select-value";
+        rowEl.querySelector("b")?.after(value);
+      }
+      const paint = () => { value.textContent = select.selectedOptions?.[0]?.textContent || select.value; };
+      paint();
+      select.addEventListener("change", paint);
+      select.classList.add("stg-select-native-hidden");
+      const chev = document.createElement("span");
+      chev.className = "stg-select-chev";
+      chev.setAttribute("aria-hidden", "true");
+      chev.textContent = "›";
+      select.after(chev);
+      rowEl.addEventListener("click", () => { if (!select.disabled) openSelectDialog(select, title); });
+    });
+  };
+
   const wirePage = () => {
+    // Subpage links (Theme settings in General, Miniplayer in Player).
+    column.querySelectorAll("[data-settings-subpage]").forEach((btn) =>
+      btn.addEventListener("click", () => showPage(btn.dataset.settingsSubpage, {
+        entry: `vertex:${btn.dataset.settingsSubpage}`,
+        subpageReturn: btn.dataset.subpageReturn || null,
+        variant: "",
+      }))
+    );
     // Appearance
     column.querySelectorAll("[data-theme-choice]").forEach((btn) =>
       btn.addEventListener("click", () => {
@@ -1179,16 +1512,32 @@ async function openSettingsInner(deps, startPage) {
     // Vertex Settings (Player / Mini player / Shorts / Hide): every
     // data-rvx-* control saves to youtube.rvx and applies live.
     wireRvxPage(column);
+    enhanceAndroidRows();
+    // Parent toggles dim their children: re-render so the dimmed
+    // state matches (registered after wireRvxPage, so the save
+    // lands before the re-render reads it back).
+    for (const key of ["speedOverlay", "swipeControls", "hideShorts"]) {
+      column.querySelector(`[data-rvx-toggle="${key}"]`)?.addEventListener("change", () =>
+        showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop }));
+    }
 
     // Theme settings (RVX branding). Icon / name / header changes apply
     // immediately and raise the restart prompt; skipping it keeps the
     // change stored so the next app open applies everything on its own.
     const rerenderBranding = () => showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
+    column.querySelector("#yt-brand-icon-box")?.addEventListener("click", (e) => {
+      const list = column.querySelector("#yt-brand-icon-list");
+      if (!list) return;
+      list.hidden = !list.hidden;
+      e.currentTarget.setAttribute("aria-expanded", String(!list.hidden));
+      e.currentTarget.classList.toggle("open", !list.hidden);
+    });
     column.querySelectorAll("[data-brand-icon-pick]").forEach((btn) =>
       btn.addEventListener("click", async () => {
         if (btn.classList.contains("on")) return;
         const icon = btn.dataset.brandIconPick;
         saveBranding({ icon });
+        syncNativeIcon();
         rerenderBranding();
         await promptRestart(`App icon set to “${iconLabel(icon)}”.`);
       })
@@ -1223,8 +1572,13 @@ async function openSettingsInner(deps, startPage) {
       rerenderBranding();
       await promptRestart(e.target.checked ? "Header wordmark turned on." : "Header wordmark turned off.");
     });
+    column.querySelector("#yt-setting-brand-icon-vertex")?.addEventListener("change", (e) => {
+      saveBranding({ iconInVertex: e.target.checked });
+      toast(e.target.checked ? "Vertex Settings uses the selected app icon" : "Vertex Settings uses the stock logo");
+    });
     column.querySelector("#yt-setting-system-splash")?.addEventListener("change", (e) => {
       saveBranding({ systemSplash: e.target.checked });
+      rerenderBranding();
       toast(
         e.target.checked
           ? "The selected icon's splash plays when the app opens"
@@ -1236,6 +1590,14 @@ async function openSettingsInner(deps, startPage) {
       const out = column.querySelector("#yt-splash-size-out");
       if (out) out.textContent = `${next.splashSize}%`;
     });
+    column.querySelectorAll("[data-splash-step]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const input = column.querySelector("#yt-setting-splash-size");
+        if (!input) return;
+        input.value = String(Number(input.value) + Number(btn.dataset.splashStep) * 5);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })
+    );
     column.querySelector("#yt-brand-preview-splash")?.addEventListener("click", () => {
       playSplash({ mode: "preview" });
     });
@@ -1321,11 +1683,34 @@ async function openSettingsInner(deps, startPage) {
     wirePlayerPrefsSection(column);
     column.querySelector("#yt-setting-quality")?.addEventListener("change", (e) => {
       // 0 is Auto, a real choice — not a missing value.
-      deps.setMaxHeight?.(normalizeQualityPref(e.target.value));
+      setQualityChoice("pref", normalizeQualityPref(e.target.value));
     });
-    column.querySelector("#yt-setting-sb")?.addEventListener("change", (e) => {
+    column.querySelector("#yt-setting-quality-wifi")?.addEventListener("change", (e) => {
+      setQualityChoice("wifi", Number(e.target.value));
+    });
+    column.querySelector("#yt-setting-quality-mobile")?.addEventListener("change", (e) => {
+      setQualityChoice("mobile", Number(e.target.value));
+    });
+    // SponsorBlock category page: master + categories share the
+    // player menu store so both places agree.
+    column.querySelector("[data-sb-master]")?.addEventListener("change", (e) => {
       deps.setSponsorBlock?.(e.target.checked);
+      showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     });
+    column.querySelectorAll("[data-sb-category]").forEach((el) =>
+      el.addEventListener("change", () => {
+        let prefs = {};
+        try { prefs = JSON.parse(localStorage.getItem("youtube.player.prefs") || "{}"); } catch { /* ignore */ }
+        const muted = new Set(Array.isArray(prefs.sbMuted) ? prefs.sbMuted : []);
+        if (el.checked) muted.delete(el.dataset.sbCategory);
+        else muted.add(el.dataset.sbCategory);
+        prefs.sbMuted = [...muted];
+        try { localStorage.setItem("youtube.player.prefs", JSON.stringify(prefs)); } catch { /* ignore */ }
+        const state = el.closest?.(".stg-row")?.querySelector(".stg-state");
+        if (state) state.textContent = el.checked ? "On" : "Off";
+        window.dispatchEvent(new CustomEvent("yt:player-prefs"));
+      })
+    );
     column.querySelector("#yt-setting-dearrow")?.addEventListener("change", (e) => {
       setDeArrow(e.target.checked);
       toast(e.target.checked ? "DeArrow on — titles and thumbnails will be replaced" : "DeArrow off");
@@ -1475,83 +1860,17 @@ async function openSettingsInner(deps, startPage) {
       }
     });
 
-    // My data
-    // An imported backup applies now, not at the next launch:
-    // every key the file carried is pushed through the same live
-    // paths its own control uses. Keys the file did not carry
-    // keep their current values.
-    const applyImportedSettings = async (settings) => {
-      const has = (key) => Object.prototype.hasOwnProperty.call(settings, key);
-      if (has("youtube.theme") && ["auto", "dark", "light"].includes(settings["youtube.theme"])) {
-        setTheme(settings["youtube.theme"]);
-      }
-      if (has("youtube.font")) setFont(settings["youtube.font"]);
-      if (has("youtube.accent-mode") || has("youtube.accent-custom") || has("youtube.theme-preset")) {
-        setAccentMode(getAccentMode(), getCustomAccent());
-        const presetId = settings["youtube.theme-preset"];
-        if (presetId && getAppliedPresetId() === presetId) applyThemePreset(presetId);
-        else if (!presetId) clearThemePreset();
-      }
-      if (has("youtube.sidebar-state")) {
-        deps.onSidebarToggle?.(settings["youtube.sidebar-state"] === "collapsed");
-      }
-      if (has("yt.max-height")) deps.setMaxHeight?.(normalizeQualityPref(settings["yt.max-height"]));
-      if (has("yt.sponsorblock")) deps.setSponsorBlock?.(settings["yt.sponsorblock"] !== "off");
-      if (has("yt.dearrow")) {
-        setDeArrow(settings["yt.dearrow"] === "on");
-        deps.onDeArrowToggle?.(settings["yt.dearrow"] === "on");
-      }
-      if (has(PREF_KEYS.reduceMotion)) {
-        applyReduceMotion();
-        syncReduceMotionClass();
-      }
-      if (has(PREF_KEYS.autostart)) {
-        try { await window.desktop?.setAutostart?.(getPref(PREF_KEYS.autostart)); } catch { /* boot re-applies */ }
-      }
-      if (has(PREF_KEYS.closeToTray)) {
-        try { await window.desktop?.setCloseToTray?.(getPref(PREF_KEYS.closeToTray)); } catch { /* boot re-applies */ }
-      }
-      if (has("yt.proxy.v1")) {
-        try { await api.setProxy?.(getProxySetting()); } catch { /* restart applies */ }
-      }
-      window.dispatchEvent(new CustomEvent(MEDIA_PREFS_EVENT));
-      window.dispatchEvent(new CustomEvent("yt:player-prefs"));
-    };
-    column.querySelector("#yt-data-export")?.addEventListener("click", () => {
-      try {
-        exportBackup();
-        toast("Backup exported");
-      } catch {
-        toast("Could not export the backup");
-      }
-    });
+    // My data (desktop Backup section; Android uses the Vertex
+    // screen action boxes, same helpers).
+    column.querySelector("#yt-data-export")?.addEventListener("click", doExportBackup);
     const fileInput = column.querySelector("#yt-data-file");
     column.querySelector("#yt-data-import")?.addEventListener("click", () => fileInput?.click());
     fileInput?.addEventListener("change", async () => {
       const file = fileInput.files?.[0];
       fileInput.value = "";
-      if (!file) return;
-      let parsed;
-      try {
-        parsed = parseBackup(JSON.parse(await file.text()));
-      } catch (e) {
-        toast(e instanceof SyntaxError ? "That file is not a YouTube backup." : e?.message || "That file is not a YouTube backup.");
-        return;
+      if (await doImportBackupFile(file)) {
+        showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
       }
-      const ok = await confirmModal({
-        title: "Import backup?",
-        body: "Settings and preferences from the backup replace the current ones. Sign-in and downloads stay as they are.",
-        confirmLabel: "Import",
-      });
-      if (!ok) return;
-      const count = applyBackup(parsed);
-      await applyImportedSettings(parsed.settings);
-      deps.onBackupImported?.();
-      toast(
-        `Backup imported (${count} settings)` +
-          (getProxySetting().enabled && parsed.settings["yt.proxy.v1"] ? " — restart YouTube to apply the proxy" : "")
-      );
-      showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
     });
     column.querySelector("#yt-data-diagnostics")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
@@ -1687,7 +2006,7 @@ async function openSettingsInner(deps, startPage) {
     column.querySelector("#yt-sign-out")?.addEventListener("click", async () => {
       const ok = await confirmModal({
         title: "Sign out?",
-        body: "Your feed, subscriptions and history will need sign-in again. Downloads stay on this computer.",
+        body: "Your feed, subscriptions and history will need sign-in again. Downloads stay on this device.",
         confirmLabel: "Sign out",
       });
       if (!ok) return;
@@ -1710,42 +2029,77 @@ async function openSettingsInner(deps, startPage) {
     });
   };
 
-  overlay.querySelectorAll("[data-settings-page]").forEach((btn) =>
-    btn.addEventListener("click", () => showPage(btn.dataset.settingsPage))
-  );
   backBtn?.addEventListener("click", () => {
     overlay.querySelector(".stg-search-input").value = "";
     overlay.querySelector(".stg-search-clear").hidden = true;
-    overlay.querySelectorAll(".stg-nav-scroll > *").forEach((el) => { el.hidden = false; });
-    showRoot();
+    if (subpageReturn && currentPage !== null) {
+      const ret = subpageReturn;
+      showPage(ret, {
+        entry: `vertex:${ret}`,
+        variant: ret === "general" || ret === "playback" ? "vertex" : "",
+        subpageReturn: null,
+      });
+    }
+    else if (mobileLevel === "vertex" && currentPage === null) showRoot();
+    else if (pageFromVertex) showVertex();
+    else showRoot();
   });
-  // Mobile search filters the category list in place (there is no
-  // second column to show results in on the root screen).
-  const filterMobileNav = (query) => {
-    const q = query.toLowerCase();
-    let group = null;
-    let has = false;
-    const flush = () => { if (group) group.hidden = !has; };
-    overlay.querySelectorAll(".stg-nav-scroll > *").forEach((el) => {
-      if (el.classList.contains("stg-nav-group")) { flush(); group = el; has = false; return; }
-      const label = (el.querySelector(".stg-nav-label")?.textContent || "").toLowerCase();
-      const hit = !q || label.includes(q);
-      el.hidden = !hit;
-      if (hit) has = true;
-    });
-    flush();
-  };
 
-  // Settings search: filters the index, rows jump to their page
-  // and land on the row itself (highlightRow).
+  // Settings search over every setting item (not just categories):
+  // result rows are dedicated boxes; tapping one opens its page and
+  // highlights the row itself.
   const searchInput = overlay.querySelector(".stg-search-input");
   const searchClear = overlay.querySelector(".stg-search-clear");
   let searchReturnScroll = null;
+  const DESKTOP_ONLY_LABELS = new Set([
+    "Collapse sidebar", "Start with Windows", "Close to tray",
+    "Media keys and Windows overlay", "Picture-in-picture on minimize",
+    "Hide download button", "Hide Library in navigation",
+    "Hide History in navigation", "Hide Downloads in navigation",
+  ]);
+  const resultCategory = (r) => {
+    if (r.backup) return "Vertex Settings · Backup";
+    if (r.sub === "general") return "Vertex Settings · General · Theme settings";
+    if (r.sub === "player") return "Vertex Settings · Player · Miniplayer";
+    const entry = pages.find((p) => p.key === r.page && (p.variant || "") === (r.variant || "")) ||
+      pages.find((p) => p.key === r.page);
+    if (entry?.level === "vertex") return `Vertex Settings · ${entry.label}`;
+    if (entry) return `Settings · ${entry.label}`;
+    return PAGES.find((p) => p.key === r.page)?.label || r.page;
+  };
+  const jumpToResult = (r) => {
+    searchInput.value = "";
+    searchClear.hidden = true;
+    searchReturnScroll = null;
+    if (!mobile) {
+      showPage(r.page, { highlight: r.label, variant: "", subpageReturn: null });
+      return;
+    }
+    if (r.backup) {
+      showVertex();
+      const hit = navScroll.querySelector(`[data-backup-action="${r.backup}"]`);
+      if (hit) {
+        hit.scrollIntoView({ block: "center" });
+        hit.classList.add("stg-flash");
+        setTimeout(() => hit.classList.remove("stg-flash"), 1700);
+      }
+      return;
+    }
+    const entry = pages.find((p) => p.key === r.page && (p.variant || "") === (r.variant || "")) ||
+      pages.find((p) => p.key === r.page);
+    showPage(r.page, {
+      entry: r.sub ? `vertex:${r.page}` : entry?.entry || `vertex:${r.page}`,
+      variant: r.variant || "",
+      subpageReturn: r.sub || null,
+      label: r.page === "data" && r.variant === "backup" ? "Backup" : undefined,
+      highlight: r.label,
+    });
+  };
   const clearSearch = () => {
     searchInput.value = "";
     searchClear.hidden = true;
     if (mobile) {
-      filterMobileNav("");
+      renderNav();
       return;
     }
     const scrollTop = searchReturnScroll ?? body.scrollTop;
@@ -1764,16 +2118,33 @@ async function openSettingsInner(deps, startPage) {
   searchInput.addEventListener("input", () => {
     const q = searchInput.value.trim();
     searchClear.hidden = !q;
-    if (mobile) {
-      filterMobileNav(q);
-      return;
-    }
     if (!q) {
       clearSearch();
       return;
     }
+    const seen = new Set();
+    const results = matchSettings(SETTINGS_INDEX, q).filter((r) => {
+      if (mobile && (r.page === "shortcuts" || DESKTOP_ONLY_LABELS.has(r.label))) return false;
+      const id = `${r.page}:${r.label}`;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    if (mobile) {
+      navScroll.innerHTML =
+        `<div class="stg-search-count">${results.length} result${results.length === 1 ? "" : "s"} for “${escapeHtml(q)}”</div>` +
+        (results.length
+          ? results.map((r, i) =>
+              `<button type="button" class="stg-search-result" data-search-result="${i}">` +
+              `<span class="pf-sw-text"><b>${escapeHtml(r.label)}</b><em>${escapeHtml(resultCategory(r))}</em></span>` +
+              `<span class="stg-nav-chev">${icon("chevronRight", 16)}</span></button>`).join("")
+          : `<div class="stg-empty"><span class="stg-empty-ico">${icon("search", 24)}</span><p>No settings match “${escapeHtml(q)}”.</p><p class="stg-empty-hint">Try “theme”, “quality” or “sponsor”.</p></div>`);
+      navScroll.querySelectorAll("[data-search-result]").forEach((btn) =>
+        btn.addEventListener("click", () => jumpToResult(results[Number(btn.dataset.searchResult)]))
+      );
+      return;
+    }
     if (searchReturnScroll === null) searchReturnScroll = body.scrollTop;
-    const results = matchSettings(SETTINGS_INDEX, q);
     crumb.textContent = "Search";
     overlay.querySelectorAll("[data-settings-page]").forEach((btn) => btn.classList.remove("on"));
     column.innerHTML =
@@ -1783,19 +2154,14 @@ async function openSettingsInner(deps, startPage) {
             .map(
               (r, i) =>
                 `${i ? `<div class="stg-divider"></div>` : ""}` +
-                `<button type="button" class="stg-link-row" data-search-jump="${r.page}" data-search-label="${escapeHtml(r.label)}">` +
+                `<button type="button" class="stg-link-row" data-search-result="${i}">` +
                 `<span class="pf-sw-text"><b>${escapeHtml(r.label)}</b><em>${escapeHtml(PAGES.find((p) => p.key === r.page)?.label || r.page)}</em></span>` +
                 `<span class="stg-link-chev">${icon("chevronRight", 15)}</span></button>`
             )
             .join("")}</div>`
         : `<div class="stg-empty"><span class="stg-empty-ico">${icon("search", 24)}</span><p>No settings match “${escapeHtml(q)}”.</p><p class="stg-empty-hint">Try “theme”, “quality” or “tray”.</p></div>`);
-    column.querySelectorAll("[data-search-jump]").forEach((btn) =>
-      btn.addEventListener("click", () => {
-        searchInput.value = "";
-        searchClear.hidden = true;
-        searchReturnScroll = null;
-        showPage(btn.dataset.searchJump, { highlight: btn.dataset.searchLabel });
-      })
+    column.querySelectorAll("[data-search-result]").forEach((btn) =>
+      btn.addEventListener("click", () => jumpToResult(results[Number(btn.dataset.searchResult)]))
     );
   });
   searchClear.addEventListener("click", () => {
@@ -1803,6 +2169,7 @@ async function openSettingsInner(deps, startPage) {
     searchInput.focus();
   });
 
+  renderNav();
   if (currentPage === null) showRoot();
   else showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
   overlay.querySelector(".stg-sheet").focus();

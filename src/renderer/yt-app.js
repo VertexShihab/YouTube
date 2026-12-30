@@ -111,6 +111,14 @@ function setNavActive(hash) {
     const target = a.getAttribute("data-nav") || "";
     const active = target === "#/" ? hash === "#/" || hash === "" : hash.startsWith(target);
     a.classList.toggle("active", active);
+    /* RVX bottom nav: selected tab filled, the rest outline. The You
+       tab keeps the profile photo when signed in (paintAccount). */
+    if (a.closest("#android-nav") && a.dataset.iconActive) {
+      const ico = a.querySelector(".nav-ico");
+      if (ico && !ico.querySelector("img.nav-avatar")) {
+        ico.innerHTML = icon(active ? a.dataset.iconActive : a.dataset.icon, 24);
+      }
+    }
   });
 }
 
@@ -162,7 +170,7 @@ function paintAccount() {
   if (youIco) {
     youIco.innerHTML = signedIn && info?.photo
       ? `<img class="nav-avatar" src="${escapeHtml(profilePhotoUrl(info.photo))}" alt="" referrerpolicy="no-referrer" />`
-      : icon("user", 20);
+      : icon(youIco.closest("a")?.classList.contains("active") ? "user" : "userOutline", 24);
   }
   account.title = signedIn ? info?.name || "Account" : "Sign in";
   account.setAttribute("aria-label", account.title);
@@ -768,7 +776,7 @@ function wireShell() {
 
   document.querySelectorAll("#nav a[data-icon], #android-nav a[data-icon]").forEach((a) => {
     const ico = a.querySelector(".nav-ico");
-    if (ico) ico.innerHTML = icon(a.dataset.icon, 20);
+    if (ico) ico.innerHTML = icon(a.dataset.icon, a.closest("#android-nav") ? 24 : 20);
   });
   const setIco = (id, name, size = 18) => {
     const n = document.getElementById(id);
@@ -779,6 +787,13 @@ function wireShell() {
   setIco("nav-reload", "refresh");
   setIco("settings-ico", "gear", 20);
   setIco("android-settings-ico", "gear", 20);
+  setIco("android-create-ico", "createVideo", 24);
+  // RVX create button: this app has no in-app uploader, so it opens
+  // YouTube's upload page in the system browser (real action, not a
+  // dead button).
+  document.getElementById("android-create-btn")?.addEventListener("click", () => {
+    window.desktop?.openExternal?.("https://www.youtube.com/upload")?.catch?.(() => {});
+  });
   const winMin = document.getElementById("win-min");
   if (winMin) winMin.innerHTML = winGlyph("minimize");
   const winMax = document.getElementById("win-max");
@@ -1195,9 +1210,13 @@ window.addEventListener("hashchange", () => {
   popstatePending = false;
   route({ viaPopstate });
 });
+let scrollSaveAt = 0;
 view.addEventListener(
   "scroll",
   () => {
+    const now = Date.now();
+    if (now - scrollSaveAt < 250) return; // throttle: per-event save janks low-end scroll
+    scrollSaveAt = now;
     if (!routing && !restoringScroll) scrollStore.save(lastHash, view.scrollTop);
   },
   { passive: true }
@@ -1214,7 +1233,7 @@ function wireScrollBlur() {
   view.addEventListener(
     "scroll",
     () => {
-      document.body.classList.add("is-scrolling");
+      if (!document.body.classList.contains("is-scrolling")) document.body.classList.add("is-scrolling");
       clearTimeout(viewTimer);
       viewTimer = setTimeout(() => document.body.classList.remove("is-scrolling"), 140);
       /* Integrated title bar (AniFam Round 90): no fill at rest, the
@@ -1247,6 +1266,40 @@ function wireScrollBlur() {
 
 // Platform first (one IPC call): the APK gets html.android before the
 // first route paints, so no desktop shell flashes on cold start.
+// Start page (Vertex Settings): a cold open with no deep link
+// lands on the chosen tab instead of Home.
+if (!location.hash || location.hash === "#/" || location.hash === "#") {
+  const start = getRvx().startPage;
+  if (start === "subscriptions") history.replaceState(null, "", "#/subscriptions");
+  else if (start === "shorts") history.replaceState(null, "", "#/shorts");
+}
+
+// Copy on long-press (Vertex Settings): hold a video title or a
+// comment for half a second to copy its text.
+{
+  let copyTimer = 0;
+  document.addEventListener("pointerdown", (e) => {
+    if (!getRvx().copyLongPress) return;
+    const el = e.target?.closest?.(".yt-card-title, .yt-short-title, .cmt-item .cmt-body, .cmt-item p");
+    if (!el) return;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(async () => {
+      const text = (el.textContent || "").trim();
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        toast("Copied");
+      } catch { /* clipboard unavailable */ }
+    }, 550);
+  }, { passive: true });
+  for (const ev of ["pointerup", "pointercancel", "pointermove"]) {
+    document.addEventListener(ev, () => clearTimeout(copyTimer), { passive: true });
+  }
+  document.addEventListener("contextmenu", (e) => {
+    if (getRvx().copyLongPress && e.target?.closest?.(".yt-card-title, .yt-short-title, .cmt-item")) e.preventDefault();
+  });
+}
+
 initPlatform().then(() => {
   // Launcher icon alias (Android): re-sent once the platform is
   // confirmed, so a first launch without the cached hint still applies

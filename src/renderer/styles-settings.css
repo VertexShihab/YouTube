@@ -1066,3 +1066,25 @@ body.reduce-motion .stg .btn:active { transform: none; }
   outline: 2px solid color-mix(in srgb, var(--stg-mark) 65%, transparent);
   outline-offset: 2px;
 }
+
+/* RVX row pattern shared bits. Desktop keeps its compact rows: the
+   toggle state / select current-value subtitles and the slider
+   min/max/step controls are Android-only (styles-android.css). */
+.stg-state, .stg-select-value { display: none; }
+.stg-dimmed { opacity: 0.45; }
+.stg-slider-ctl { display: flex; align-items: center; gap: 10px; }
+.stg-slider-ctl input[type="range"] { width: 150px; accent-color: var(--accent); }
+.stg-slider-min, .stg-slider-max, .stg-slider-ctl .stg-step-btn { display: none; }
+.stg-slider-value {
+  min-width: 44px; text-align: right; font-size: 13px;
+  font-variant-numeric: tabular-nums; color: var(--muted);
+}
+.stg-color-ctl { display: flex; align-items: center; gap: 10px; }
+.stg-color-ctl .brd-color {
+  width: 34px; height: 34px; border-radius: 50%; padding: 0;
+  border: 2px solid var(--line); overflow: hidden;
+}
+.stg-color-ctl .brd-color::-webkit-color-swatch-wrapper { padding: 0; }
+.stg-color-ctl .brd-color::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.stg-color-ctl em { font-style: normal; font-size: 12.5px; color: var(--muted); }
+.stg-subpage-row .pf-sw-text em { font-size: 12.5px; color: var(--muted); font-style: normal; }

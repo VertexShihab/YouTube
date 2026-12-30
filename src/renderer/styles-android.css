@@ -18,7 +18,20 @@ html.android #view,
 html.android #main {
   background: var(--bg);
 }
+/* Dragging past either end must not move the shell: no rubber-band,
+   no pull-to-refresh, no overscroll stretch on the page or on the
+   one scroller (#view). styles-glass.css sets #view to
+   overscroll-behavior: contain, which still allows the local
+   overscroll effect in the Android WebView — the whole shell
+   (top bar + bottom nav) visibly shifted while pulling. Only the
+   content inside #view scrolls; the bars never move. The native
+   side matches this with WebView overScrollMode = NEVER
+   (scripts/android-postinit.cjs, SignInPlugin.load). */
+html.android,
 html.android body { overscroll-behavior: none; }
+html.android #view { overscroll-behavior: none !important; }
+html.android #topbar,
+html.android #android-nav { transform: none; }
 
 /* ---------- shell: no sidebar, Android app bar, bottom navigation ---------- */
 html.android #sidebar { display: none !important; }
@@ -37,6 +50,7 @@ html.android:not([data-route="watch"]):not([data-route="shorts"]) #view {
 /* Top app bar: brand on the left, search + account on the right. The
    window's status bar area is padded with the top safe-area inset. */
 html.android #topbar {
+  flex: 0 0 auto;
   height: calc(56px + max(env(safe-area-inset-top, 0px), 28px));
   padding: calc(max(env(safe-area-inset-top, 0px), 28px)) calc(8px + env(safe-area-inset-right, 0px)) 0 calc(14px + env(safe-area-inset-left, 0px));
   background: var(--bg);
@@ -80,6 +94,7 @@ html.android #searchform {
   border-radius: 50%;
 }
 html.android #searchform .search-toggle { width: 40px; height: 40px; }
+html.android #searchform .search-toggle svg { width: 24px; height: 24px; }
 html.android #searchform.open {
   position: absolute;
   left: calc(8px + env(safe-area-inset-left, 0px));
@@ -158,14 +173,23 @@ html.android #android-nav a {
   line-height: 1.1;
   -webkit-tap-highlight-color: transparent;
 }
-html.android #android-nav a .nav-ico { display: grid; place-items: center; height: 26px; }
-html.android #android-nav a .nav-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Icon box is exactly the 24px glyph width: the sidebar's 20px
+   .nav-ico width let the svg overflow 2px right of the label centre. */
+html.android #android-nav a .nav-ico { display: grid; place-items: center; width: 24px; height: 26px; line-height: 0; }
+html.android #android-nav a .nav-ico svg { display: block; width: 24px; height: 24px; }
+html.android #android-nav a .nav-label { width: 100%; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html.android #android-nav a.active { color: var(--text-strong); font-weight: 700; }
 html.android #android-nav .nav-avatar { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; }
 html.android #android-nav a.active .nav-avatar { box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 3.5px var(--text-strong); }
 html.android #android-nav a { font-size: 10px; }
-#android-settings-btn { display: none; }
-html.android #android-settings-btn { display: grid; place-items: center; color: var(--text-strong); text-decoration: none; }
+#android-settings-btn, #android-create-btn { display: none; }
+/* RVX top bar: brand left, create + search right only. Settings gear
+   and profile avatar are not in the top bar (You tab holds both). */
+html.android #android-create-btn { display: grid; place-items: center; width: 40px; height: 40px; color: var(--text-strong); }
+html.android #android-create-btn svg { width: 24px; height: 24px; display: block; }
+html.android #android-create-ico { display: grid; place-items: center; line-height: 0; }
+html.android #android-settings-btn,
+html.android #topbar .top-right-cluster { display: none !important; }
 html.android #android-nav a.active .nav-ico {
   color: var(--text-strong);
   position: relative;
@@ -222,9 +246,9 @@ html.android .yt-card-thumb { border-radius: 12px; width: 100%; background: var(
 html.android .yt-card-body { gap: 10px; }
 html.android .yt-card .yt-avatar,
 html.android .yt-card .yt-initial {
-  flex: 0 0 36px;
-  width: 36px;
-  height: 36px;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
 }
 html.android .yt-card-title {
   font-size: 15px;
@@ -420,9 +444,9 @@ html.android .wp-side {
   position: static;
   max-height: none;
   overflow: visible;
-  padding: 14px 12px 0;
-  margin-top: 16px;
-  border-top: 1px solid var(--line);
+  padding: 4px 12px 0;
+  margin-top: 8px;
+  border-top: 0;
   box-sizing: border-box;
 }
 html.android .wp-slot {
@@ -442,8 +466,8 @@ html.android #player-root.watch-page {
 html.android .wp-title {
   order: 1;
   grid-column: 1 / -1;
-  margin: 14px 12px 0;
-  font-size: 17px;
+  margin: 12px 12px 0;
+  font-size: 18px;
   font-weight: 700;
   line-height: 1.3;
   letter-spacing: -0.1px;
@@ -457,42 +481,116 @@ html.android .wp-meta {
 }
 /* Flatten the channel row so its children place in the grid directly. */
 html.android .yt-watch-channel-row { display: contents; }
+/* Concept B action row: Like|Dislike joined pill, then Download,
+   Save, Share, More pills scrolling sideways (real YouTube order
+   the user picked). Edge padding matches the title/channel inset;
+   the last pill peeks at the edge so the scroll reads at a glance. */
 html.android .yt-watch-actions {
-  order: 3;
+  order: 4;
   grid-column: 1 / -1;
-  margin: 12px 0 0;
-  padding: 0 12px;
+  margin: 4px 0 -6px;
+  /* Extra vertical padding: the sideways scroll clips vertically,
+     and the like pop/burst needs room above and below the pill. */
+  padding: 10px 12px 14px;
   display: flex;
   flex-wrap: nowrap;
+  align-items: center;
   gap: 8px;
   overflow-x: auto;
+  overflow-y: visible;
   scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 12px;
 }
 html.android .yt-watch-actions::-webkit-scrollbar { display: none; }
 html.android .yt-watch-actions .wp-pill {
   flex: 0 0 auto;
   white-space: nowrap;
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-height: 36px;
   box-sizing: border-box;
-  padding: 8px 13px;
+  padding: 0 14px;
   border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--raised);
-  color: var(--text);
-  font-size: 13px;
+  border: 0;
+  background: var(--ov-2);
+  color: var(--text-strong);
+  font-size: 13.5px;
   font-weight: 600;
+  letter-spacing: 0.1px;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 140ms var(--ease), transform 90ms var(--ease);
+}
+html.android .yt-watch-actions .wp-pill:active { transform: scale(0.96); background: var(--ov-3, var(--ov-2)); }
+html.android .yt-watch-actions .wp-pill-label { display: inline; }
+html.android .yt-watch-actions .yt-like-count,
+html.android .yt-watch-actions .yt-dislike-count {
+  font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
 }
 html.android .yt-watch-actions .wp-pill.on {
   background: var(--solid);
   color: var(--solid-ink);
-  border-color: transparent;
 }
-html.android .yt-watch-actions .wp-pill-ico svg { width: 16px; height: 16px; }
+html.android .yt-watch-actions .wp-pill-ico { display: inline-flex; line-height: 0; }
+html.android .yt-watch-actions .wp-pill-ico svg { width: 19px; height: 19px; }
+/* Joined Like|Dislike: one pill surface, hairline divider, the two
+   halves keep their own pressed state and tap targets. */
+html.android .yt-like-dislike {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 999px;
+  background: var(--ov-2);
+  /* Visible, not hidden: the like burst/pop must escape the pill. */
+  overflow: visible;
+}
+html.android .yt-like-dislike .wp-pill {
+  background: transparent;
+  border-radius: 0;
+  min-height: 36px;
+}
+html.android .yt-like-dislike #yt-like { padding: 0 12px 0 14px; border-radius: 999px 0 0 999px; }
+html.android .yt-like-dislike #yt-dislike { padding: 0 14px 0 12px; border-radius: 0 999px 999px 0; }
+html.android .yt-like-dislike .wp-pill-label { display: none; }
+html.android .yt-like-divider {
+  flex: 0 0 1px;
+  align-self: center;
+  width: 1px;
+  height: 18px;
+  background: rgb(128 128 128 / 0.38);
+}
+html.android .yt-like-dislike .wp-pill.on { background: var(--solid); color: var(--solid-ink); }
+html.android .yt-like-dislike .wp-pill:active { transform: none; background: var(--ov-3, var(--ov-2)); }
+html.android .yt-like-dislike .wp-pill.on:active { background: var(--solid); }
+html.android #yt-watch-more { display: inline-flex; }
+/* More menu: bottom sheet above the nav, dedicated rows. */
+html.android .yt-watch-more-menu {
+  position: fixed;
+  left: 8px; right: 8px;
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  z-index: 130;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  border-radius: 20px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 0.42);
+}
+html.android .yt-watch-more-menu button {
+  display: flex; align-items: center; gap: 14px;
+  min-height: 52px; padding: 0 14px;
+  border: 0; border-radius: 14px;
+  background: transparent; color: var(--text-strong);
+  font: inherit; font-size: 15px; font-weight: 600; text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+html.android .yt-watch-more-menu button:active { background: var(--ov-2); }
 html.android .yt-channel-link {
-  order: 4;
+  order: 3;
   grid-column: 1 / 2;
   margin: 14px 0 0 12px;
   min-width: 0;
@@ -504,14 +602,14 @@ html.android .yt-channel-link {
 }
 html.android .yt-channel-link .yt-avatar,
 html.android .yt-channel-link .yt-initial {
-  flex: 0 0 36px;
-  width: 36px;
-  height: 36px;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
 }
 html.android .yt-channel-name { font-size: 14px; font-weight: 600; color: var(--text-strong); }
 html.android .yt-channel-subs { font-size: 12px; color: var(--muted); }
 html.android #yt-subscribe {
-  order: 5;
+  order: 3;
   grid-column: 2 / 3;
   margin: 14px 12px 0 0;
   align-self: center;
@@ -560,15 +658,17 @@ html.android .yt-queue-panel { margin-bottom: 16px; }
 html.android .yt-upnext-head { align-items: center; margin-bottom: 6px; }
 html.android .wp-rec {
   gap: 10px;
-  margin: 0 0 10px;
-  padding: 6px 0;
+  margin: 0 0 18px;
+  padding: 0;
   align-items: flex-start;
+  flex-direction: column;
 }
 html.android .wp-rec-thumb {
-  width: 160px;
-  height: 90px;
-  flex: 0 0 160px;
-  border-radius: 10px;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  flex: none;
+  border-radius: 12px;
 }
 html.android .wp-rec-title { font-size: 14px; font-weight: 600; line-height: 1.3; margin-bottom: 3px; }
 html.android .wp-rec-meta { font-size: 12px; line-height: 1.4; }
@@ -598,6 +698,8 @@ html.android #player-root .controls {
   pointer-events: none;
 }
 html.android #player-root .controls > .pbtn { pointer-events: auto; }
+html.android #player-root #p-back10,
+html.android #player-root #p-fwd10,
 html.android #player-root #p-aspect,
 html.android #player-root .vol-wrap,
 html.android #player-root .controls .grow,
@@ -638,59 +740,161 @@ html.android #player-root #p-back10 { left: calc(50% - 66px); }
 html.android #player-root #p-fwd10 { left: calc(50% + 66px); }
 html.android #player-root #p-back10 svg,
 html.android #player-root #p-fwd10 svg { width: 34px; height: 34px; }
-html.android #player-root #p-prev { left: calc(50% - 118px); }
-html.android #player-root #p-next { left: calc(50% + 118px); }
+html.android #player-root #p-prev { left: calc(50% - 104px); }
+html.android #player-root #p-next { left: calc(50% + 104px); }
 html.android #player-root #p-prev svg,
 html.android #player-root #p-next svg { width: 28px; height: 28px; }
 /* YouTube only offers previous/next when the queue has one. */
 html.android #player-root #p-prev:disabled,
 html.android #player-root #p-next:disabled { display: none !important; }
 
-/* Bottom: seekbar on its own line, times bottom-left, fullscreen bottom-right. */
+/* Bottom (RVX): time + fullscreen row above a seekbar that runs
+   edge to edge along the very bottom of the picture — no inset,
+   the fill/thumb reach both screen edges. */
 html.android #player-root .seek-row {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  left: 0;
+  right: 0;
+  bottom: 0;
   margin: 0;
   padding: 0;
   display: grid;
   grid-template-columns: auto auto 1fr;
-  grid-template-rows: 22px auto;
+  grid-template-rows: 40px 14px;
   gap: 0;
   align-items: center;
   pointer-events: auto;
 }
-html.android #player-root .seek-track { grid-column: 1 / -1; grid-row: 1; width: auto; }
+html.android #player-root .seek-track {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  width: 100%;
+  height: 14px;
+}
+html.android #player-root .seek-track::before,
+html.android #player-root .seek-buffer,
+html.android #player-root .seek-fill {
+  top: auto;
+  bottom: 0;
+  height: 3px;
+  border-radius: 0;
+}
+html.android #player-root .seek-thumb {
+  top: auto;
+  bottom: -5px;
+  width: 13px;
+  height: 13px;
+  transform: scale(1);
+}
 html.android #player-root #p-cur {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 1;
   min-width: 0;
-  padding-left: 2px;
-  color: #f2f0f5;
-  font-size: 12.5px;
-  font-weight: 600;
+  padding-left: 14px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  text-shadow: 0 1px 4px rgba(0,0,0,.8);
 }
 html.android #player-root #p-dur {
   grid-column: 2;
-  grid-row: 2;
+  grid-row: 1;
   min-width: 0;
   text-align: left;
-  color: #f2f0f5;
-  font-size: 12.5px;
-  font-weight: 600;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  text-shadow: 0 1px 4px rgba(0,0,0,.8);
 }
 html.android #player-root #p-dur::before { content: " / "; white-space: pre; }
 html.android #player-root #p-full {
   top: auto;
   left: auto;
-  right: 6px;
-  bottom: calc(4px + env(safe-area-inset-bottom, 0px));
+  right: 8px;
+  bottom: 12px;
   transform: none;
   width: 44px;
   height: 44px;
 }
 html.android #player-root #p-full svg { width: 26px; height: 26px; }
+
+/* Fullscreen: down button + title/handle top-left, CC + settings
+   top-right. Clean bottom: nothing below the seekbar — no action
+   row, no "More videos" — but the seekbar itself sits a little
+   above the bottom edge (RVX), with a small gap under it. The
+   exit-fullscreen button (#p-full) stays with the seekbar: just
+   above it at the right, on the same row as the time, not up
+   with CC/settings. */
+html.android #player-root.watch-page.is-fullscreen .player-sub {
+  top: 0;
+  padding: calc(6px + env(safe-area-inset-top, 0px)) calc(6px + env(safe-area-inset-right, 0px)) 6px calc(6px + env(safe-area-inset-left, 0px));
+}
+html.android #player-root.is-fullscreen .player-sub .player-title {
+  display: block;
+  min-width: 0;
+  margin-left: 6px;
+}
+html.android #player-root.is-fullscreen .player-title strong {
+  display: block;
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.android #player-root.is-fullscreen .player-title span {
+  display: block;
+  color: rgba(255,255,255,.75);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.android #player-root.is-fullscreen .seek-row {
+  left: calc(14px + env(safe-area-inset-left, 0px));
+  right: calc(14px + env(safe-area-inset-right, 0px));
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+}
+html.android #player-root.is-fullscreen #p-cur { padding-left: 0; }
+html.android #player-root.is-fullscreen #p-full {
+  top: auto;
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  /* Seekbar line sits 18px above the bottom; the 44px button is
+     centred on the 40px time row just above the 14px track. */
+  bottom: calc(30px + env(safe-area-inset-bottom, 0px));
+  width: 44px;
+  height: 44px;
+}
+html.android #player-root.is-fullscreen #p-full svg { width: 26px; height: 26px; }
+/* Desktop aspect button, Android fullscreen only: immediately
+   left of exit fullscreen, same row above the seekbar. Portrait
+   keeps it hidden (the #p-aspect rule above). */
+html.android #player-root.is-fullscreen #p-aspect {
+  display: grid !important;
+  place-items: center;
+  top: auto;
+  left: auto;
+  right: calc(52px + env(safe-area-inset-right, 0px));
+  bottom: calc(30px + env(safe-area-inset-bottom, 0px));
+  transform: none;
+  width: 44px;
+  height: 44px;
+}
+html.android #player-root.is-fullscreen #p-aspect svg { width: 26px; height: 26px; }
+/* Portrait player is short: the settings popup is a bottom sheet
+   over the page, not a 96px sliver inside the picture. */
+html.android #player-root:not(.is-fullscreen) .p-menu {
+  position: fixed;
+  left: calc(12px + env(safe-area-inset-left, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  top: auto;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  width: auto;
+  max-width: none;
+  max-height: min(70dvh, 560px);
+  z-index: 80;
+}
 html.android #player-root .p-skip { right: 12px; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
 html.android #player-root .p-toast { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
 
@@ -773,28 +977,9 @@ html.android .stg-nav {
 }
 html.android .stg-mobile-root .stg-nav { display: flex; }
 html.android .stg-mobile-root .stg-body { display: none; }
-html.android .stg-search { height: 44px; border-radius: 22px; padding: 0 14px; flex: none; }
+html.android .stg-search { height: 44px; border-radius: 999px; padding: 0 14px; flex: none; }
 html.android .stg-search-input { font-size: 15px; }
 html.android .stg-nav-scroll { margin-top: 10px; }
-html.android .stg-nav-group {
-  padding: 18px 12px 6px;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.1px;
-  color: var(--text);
-}
-html.android .stg-nav-group:first-child { padding-top: 8px; }
-html.android .stg-nav-row {
-  height: 54px;
-  gap: 14px;
-  padding: 0 12px;
-  border-radius: 12px;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text);
-}
-html.android .stg-nav-row .stg-nav-ico { width: 24px; color: var(--muted); }
-html.android .stg-nav-row.on .stg-nav-ico { color: var(--stg-mark); }
 html.android .stg-body { padding: 0; }
 html.android .stg-column {
   width: auto;
@@ -804,8 +989,6 @@ html.android .stg-column {
 }
 /* The header already names the page (back arrow + title). */
 html.android .stg-page-head { display: none; }
-html.android .stg-section + .stg-section { margin-top: 22px; }
-html.android .stg-card { padding: 4px 14px; border-radius: 14px; }
 
 /* beta.3 phone-test fixes */
 /* One brand only: the big mark + "YouTube" word. The small RVX
@@ -835,51 +1018,302 @@ html.android .toast {
 }
 
 /* Settings UI/UX layout follows RVX (items stay this app's own):
-   search pill, app card, category card list with chevrons, small
-   green section headers, green switches. RVX brand green from its
-   settings.json: light #456900, dark #94DB00. */
+   search pill, app card, category cards with chevrons (no subtitle),
+   small green section headers outside the boxes, every setting its
+   own dedicated box with a gap, green switches. RVX brand green
+   from its settings.json: light #456900, dark #94DB00. */
 html.android { --rvx-accent: #456900; }
 html.android[data-theme="dark"] { --rvx-accent: #94db00; }
+
+/* Mobile: no visible scrollbars anywhere (beta.7 phone test). */
+html.android * { scrollbar-width: none !important; }
+html.android *::-webkit-scrollbar { width: 0 !important; height: 0 !important; display: none !important; }
+
+html.android .android-brand .mark { width: 28px; height: 28px; border-radius: 8px; object-fit: cover; }
+
+/* Root screen: Vertex Settings box, then the normal list as
+   dedicated boxes under small green group headers. */
+html.android .stg-mobile-root:not(.stg-mobile-vertex) .stg-search { display: none; }
+html.android .stg-vertex-box {
+  display: flex; align-items: center; gap: 14px; width: 100%;
+  margin: 6px 0 10px; padding: 18px 16px; border: 0; cursor: pointer;
+  border-radius: 18px; background: var(--raised, var(--card));
+  color: var(--text); text-align: left; font: inherit;
+}
+html.android .stg-vertex-box .stg-app-text { flex: 1; }
 html.android .stg-app-card {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 16px;
-  margin: 6px 0 4px;
-  border-radius: 18px;
+  display: flex; align-items: center; gap: 14px;
+  padding: 16px; margin: 6px 0 4px; border-radius: 18px;
   background: var(--raised, var(--card));
 }
 html.android .stg-app-mark { width: 44px; height: 44px; border-radius: 12px; object-fit: cover; }
 html.android .stg-app-text { display: grid; gap: 2px; }
 html.android .stg-app-text b { font-size: 17px; font-weight: 700; color: var(--text); }
 html.android .stg-app-text em { font-size: 12.5px; font-style: normal; color: var(--muted); }
+html.android .stg-vertex-card {
+  flex-direction: column; text-align: center; gap: 4px;
+  padding: 24px 16px 20px; margin-bottom: 14px;
+}
+html.android .stg-vertex-card .stg-app-mark { width: 56px; height: 56px; border-radius: 16px; }
+html.android .stg-vertex-card b { font-size: 20px; font-weight: 700; color: var(--text); }
+html.android .stg-vertex-card em { font-size: 12.5px; font-style: normal; color: var(--muted); }
 html.android .stg-nav-group {
-  padding: 20px 14px 8px;
-  font-size: 12.5px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  color: var(--rvx-accent);
+  padding: 20px 14px 8px; font-size: 12.5px; font-weight: 700;
+  letter-spacing: 0.4px; color: var(--rvx-accent); text-transform: none;
 }
 html.android .stg-nav-row {
-  height: 58px;
-  margin-bottom: 6px;
-  padding: 0 14px;
-  border-radius: 16px;
-  background: var(--raised, var(--card));
+  height: 58px; margin-bottom: 6px; padding: 0 14px;
+  border-radius: 16px; background: var(--raised, var(--card));
+  font-size: 15px; font-weight: 600; color: var(--text);
 }
 html.android .stg-nav-row:active { background: var(--stg-hover); }
-html.android .stg-nav-chev { display: grid; place-items: center; color: var(--faint); flex: none; }
-html.android .stg-section-head h3 {
-  font-size: 12.5px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  color: var(--rvx-accent);
+html.android .stg-nav-row .stg-nav-ico { width: 24px; color: var(--muted); }
+html.android .stg-nav-chev { display: grid; place-items: center; color: var(--faint); flex: none; font-size: 20px; }
+/* Backup section action boxes: title + subtitle, full box tap. */
+html.android .stg-backup-row {
+  height: auto; min-height: 62px; padding: 12px 16px; gap: 14px;
+  width: 100%; border: 0; cursor: pointer; text-align: left; font: inherit;
 }
-html.android .stg-card { border-radius: 18px; background: var(--raised, var(--card)); border-color: transparent; }
-html.android .stg-row { min-height: 56px; }
+html.android .stg-backup-row .pf-sw-text { flex: 1; min-width: 0; display: grid; gap: 3px; }
+html.android .stg-backup-row .pf-sw-text b { font-size: 15px; font-weight: 600; }
+html.android .stg-backup-row .pf-sw-text em { font-size: 12.5px; font-style: normal; color: var(--muted); line-height: 1.45; }
+
+/* Search results: one dedicated box per setting item. */
+html.android .stg-search-count { padding: 14px 14px 8px; font-size: 12.5px; font-weight: 700; color: var(--rvx-accent); }
+html.android .stg-search-result {
+  display: flex; align-items: center; gap: 14px; width: 100%;
+  min-height: 62px; margin-bottom: 6px; padding: 12px 16px;
+  border: 0; border-radius: 16px; background: var(--raised, var(--card));
+  color: var(--text); text-align: left; font: inherit; cursor: pointer;
+}
+html.android .stg-search-result .pf-sw-text { flex: 1; min-width: 0; display: grid; gap: 3px; }
+html.android .stg-search-result .pf-sw-text b { font-size: 15px; font-weight: 600; }
+html.android .stg-search-result .pf-sw-text em { font-size: 12.5px; font-style: normal; color: var(--muted); }
+
+/* Every settings page: small green header outside, dedicated box
+   per setting with a gap (dividers are desktop-only markup). */
+html.android .stg-section { margin-top: 18px; }
+html.android .stg-section-head { padding: 0 4px 8px; }
+html.android .stg-section-head h3 {
+  font-size: 12.5px; font-weight: 700; letter-spacing: 0.4px; color: var(--rvx-accent);
+}
+html.android .stg-section-note { padding: 8px 4px 0; font-size: 12.5px; color: var(--muted); }
+html.android .stg-card {
+  padding: 0; background: transparent; border-color: transparent;
+  display: grid; gap: 6px;
+}
+html.android .stg-divider { display: none; }
+html.android .stg-row {
+  min-height: 62px; padding: 12px 16px; gap: 14px;
+  border-radius: 16px; background: var(--raised, var(--card));
+}
+html.android .stg-row.stack { align-items: stretch; }
+html.android .stg-row .pf-sw-text b { font-size: 15px; font-weight: 600; }
+html.android .stg-row .pf-sw-text em { font-size: 12.5px; color: var(--muted); }
+html.android .stg-row .pf-sw-text em.stg-state,
+html.android .stg-row .pf-sw-text em.stg-select-value {
+  display: block; font-style: normal; font-weight: 700; color: var(--rvx-accent);
+}
+html.android .stg-row-toggle { margin: 0; }
+html.android .stg-row:has(.yt-pp-custom-speed) {
+  flex-direction: column; align-items: stretch;
+}
+html.android .stg-row:has(.yt-pp-custom-speed) .stg-ctl {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+}
 html.android .stg-sw input:checked + .track { background: var(--rvx-accent); border-color: var(--rvx-accent); }
 html.android[data-theme="dark"] .stg-sw input:checked + .track::after { background: #142100; }
+html.android .stg-link-row {
+  min-height: 62px; padding: 12px 16px; border-radius: 16px;
+  background: var(--raised, var(--card));
+}
+html.android .stg-link-chev { font-size: 22px; }
 
-/* Mobile: no visible scrollbars anywhere (beta.7 phone test). */
-html.android * { scrollbar-width: none !important; }
-html.android *::-webkit-scrollbar { width: 0 !important; height: 0 !important; display: none !important; }
+/* Select row: subtitle is the current value, tap opens the dialog. */
+html.android .stg-select-row { cursor: pointer; }
+html.android .stg-select-native-hidden { display: none; }
+html.android .stg-select-chev { font-size: 22px; color: var(--faint); }
+html.android .stg-ctl select,
+html.android .stg-row select {
+  min-height: 40px; padding: 0 12px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--bg-2, var(--card));
+  color: var(--text); font: inherit; font-size: 14px;
+}
+html.android .stg-row input[type="text"],
+html.android .stg-row input[type="number"] {
+  min-height: 40px; padding: 0 12px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--bg-2, var(--card));
+  color: var(--text); font: inherit;
+}
+html.android .stg-select-backdrop {
+  position: absolute; inset: 0; z-index: 30;
+  display: grid; place-items: center; padding: 24px;
+  background: rgba(0, 0, 0, 0.55);
+}
+html.android .stg-select-dialog {
+  width: 100%; max-width: 340px; max-height: 76dvh; overflow-y: auto;
+  padding: 18px 14px 10px; border-radius: 20px; background: var(--bg-2, var(--card));
+}
+html.android .stg-select-dialog h3 { margin: 0 6px 12px; font-size: 17px; font-weight: 700; color: var(--text); }
+html.android .stg-select-options { display: grid; gap: 6px; }
+html.android .stg-select-option {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  min-height: 54px; padding: 10px 14px; border: 0; border-radius: 14px;
+  background: var(--raised, var(--card)); color: var(--text);
+  font: inherit; font-size: 15px; font-weight: 600; text-align: left; cursor: pointer;
+}
+html.android .stg-select-option span:first-child { flex: 1; }
+html.android .stg-select-check { color: var(--rvx-accent); font-size: 19px; font-weight: 800; }
+html.android .stg-select-cancel {
+  width: 100%; min-height: 50px; margin-top: 10px; border: 0;
+  border-radius: 14px; background: transparent; color: var(--rvx-accent);
+  font: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
+}
+
+/* Slider: one big box, centred value, min/max with -/+ steppers. */
+html.android .stg-slider-row {
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  gap: 4px; align-items: stretch;
+}
+html.android .stg-slider-value {
+  text-align: center; font-size: 16px; font-weight: 800;
+  color: var(--rvx-accent); font-variant-numeric: tabular-nums;
+}
+html.android .stg-slider-ctl { display: flex; align-items: center; gap: 8px; }
+html.android .stg-slider-min, html.android .stg-slider-max {
+  display: block; font-size: 12px; font-weight: 600; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+html.android .stg-slider-ctl .stg-step-btn {
+  display: grid; place-items: center; flex: none;
+  width: 38px; height: 38px; border: 0; border-radius: 50%;
+  background: var(--bg-2, var(--card)); color: var(--rvx-accent);
+  font: inherit; font-size: 20px; font-weight: 700; cursor: pointer;
+}
+html.android .stg-slider-ctl input[type="range"] {
+  flex: 1; min-width: 0; accent-color: var(--rvx-accent); height: 38px;
+}
+
+/* Theme page boxes: icon box/list, name options, colour circle. */
+html.android .brd-icon-box {
+  min-height: 62px; padding: 12px 16px; border-radius: 16px;
+  background: var(--raised, var(--card));
+}
+html.android .brd-icon-box .pf-sw-text b { font-size: 15px; font-weight: 600; }
+html.android .brd-icon-box .pf-sw-text em { font-size: 12.5px; color: var(--muted); font-style: normal; }
+html.android .brd-icon-list { gap: 6px; padding: 0; }
+html.android .brd-icon-row, html.android .brd-name-option {
+  min-height: 60px; padding: 10px 16px; border-radius: 16px;
+  background: var(--raised, var(--card));
+}
+html.android .brd-icon-row.on, html.android .brd-name-option.on {
+  outline: 2px solid var(--rvx-accent); outline-offset: -2px;
+}
+html.android .brd-icon-check { color: var(--rvx-accent); }
+html.android .ac-chip { min-height: 40px; border-radius: 999px; padding: 0 14px; }
+html.android .ac-chip.on { background: var(--rvx-accent); color: #fff; }
+html.android[data-theme="dark"] .ac-chip.on { color: #142100; }
+
+/* Preset/font grids: each card its own box, no container box. */
+html.android .thm-grid { padding: 0; background: transparent; gap: 8px; }
+html.android .thm-card { border-radius: 16px; background: var(--raised, var(--card)); }
+html.android .stg-sub-preview-row {
+  padding: 12px 16px; border-radius: 16px; background: var(--raised, var(--card));
+}
+html.android .stg-mobile-page .stg-crumb-root,
+html.android .stg-mobile-page .stg-crumb-chev { display: none; }
+html.android .stg-crumb-root, html.android .stg-crumb-page {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 19px; font-weight: 700;
+}
+html.android .stg-head { gap: 6px; }
+
+/* Low-end phone performance: glass blur is the most expensive
+   paint on Android WebView (full-screen backdrop blur every
+   frame while scrolling). Android gets flat surfaces instead —
+   same layout/colours, no blur, lighter shadows. */
+html.android *, html.android *::before, html.android *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html.android .yt-card, html.android .stg-box, html.android .rvx-box {
+  box-shadow: none;
+}
+
+/* ---------- Player settings sheet (RVX rows) ---------- */
+html.android .p-menu {
+  background: var(--card);
+  border-radius: 24px;
+  padding: 8px 20px 16px;
+  overflow-y: auto;
+}
+html.android #player-root.is-fullscreen .p-menu {
+  top: 12px; right: 12px; bottom: 12px;
+  width: min(380px, 46vw); max-height: none;
+}
+.pm-rvx-head {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 40px; position: relative;
+}
+.pm-rvx-grab {
+  position: absolute; left: 50%; top: 2px; transform: translateX(-50%);
+  width: 44px; height: 4px; border-radius: 2px; background: var(--ov-3, #888);
+  opacity: .55;
+}
+.pm-rvx-title { flex: 1; font-size: 17px; font-weight: 600; color: var(--text); }
+.pm-rvx-back {
+  display: grid; place-items: center; width: 36px; height: 36px; margin-left: -8px;
+  border: 0; border-radius: 50%; background: transparent; color: var(--text); cursor: pointer;
+}
+.pm-rvx-row {
+  display: flex; align-items: center; gap: 18px; width: 100%;
+  min-height: 62px; padding: 8px 0; border: 0; background: transparent;
+  color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.pm-rvx-row:active { opacity: .65; }
+.pm-rvx-row.disabled { opacity: .4; pointer-events: none; }
+.pm-rvx-ico { display: grid; place-items: center; width: 26px; flex: none; color: var(--text); }
+.pm-rvx-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pm-rvx-label { font-size: 16.5px; font-weight: 500; line-height: 1.3; }
+.pm-rvx-sub { font-size: 13px; color: var(--muted); line-height: 1.3; }
+.pm-rvx-value { font-size: 15px; color: var(--muted); white-space: nowrap; }
+.pm-rvx-chev { display: grid; place-items: center; color: var(--muted); flex: none; }
+.pm-rvx-pick.on .pm-rvx-chev { color: var(--text); }
+.pm-rvx-empty { padding: 18px 0 24px; }
+.pm-rvx-custom { padding: 10px 0 4px; }
+.pm-switch {
+  position: relative; width: 46px; height: 28px; flex: none;
+  border-radius: 999px; background: var(--ov-3, #777);
+  transition: background-color .18s ease;
+}
+.pm-switch i {
+  position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
+  border-radius: 50%; background: #fff; transition: transform .18s ease;
+}
+.pm-switch.on { background: var(--text); }
+.pm-switch.on i { transform: translateX(18px); background: var(--card); }
+
+/* Lock screen overlay: blocks every touch except unlock. */
+.p-lock-overlay {
+  position: absolute; inset: 0; z-index: 90;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  background: rgba(0,0,0,.28);
+}
+.p-lock-overlay[hidden] { display: none; }
+.p-lock-btn {
+  display: grid; place-items: center; width: 64px; height: 64px;
+  border: 0; border-radius: 50%; background: rgba(20,20,20,.72); color: #fff; cursor: pointer;
+}
+.p-lock-label { color: #fff; font-size: 14px; font-weight: 500; text-shadow: 0 1px 6px rgba(0,0,0,.8); }
+
+/* Ambient mode glow (default off; layer hidden + empty until on). */
+.p-ambient-glow {
+  position: absolute; inset: -48px; z-index: 0;
+  background-size: cover; background-position: center;
+  filter: blur(48px) saturate(1.5); opacity: .6; pointer-events: none;
+}
+.p-ambient-glow[hidden] { display: none; }
+#player-root.ambient-on #video { position: relative; z-index: 1; background: transparent; }
+
+html.android #player-root.is-fullscreen .pm-rvx-row { min-height: 50px; }
+html.android #player-root.is-fullscreen .pm-rvx-head { min-height: 30px; }

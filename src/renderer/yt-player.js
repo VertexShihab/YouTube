@@ -56,6 +56,7 @@ import { icon } from "./icons.js";
 import { startPlaybackAttempt, markPlaybackPlaying, notePlayback } from "./diagnostics.js";
 import { MseVideoEngine, mseEligible, mseSupported } from "./yt-mse.js";
 import { readPlayerPrefs, preferredAudioLanguage, pickPreferredAudioTrack, PLAYER_PREFS_EVENT } from "./yt-player-prefs.js";
+import { isAndroid } from "./yt-platform.js";
 
 /** Aliases for tests. */
 export const formatTime = formatDuration;
@@ -98,6 +99,16 @@ export function streamCodecRank(stream) {
   // washed out, so an SDR encode at the same height always wins.
   if (stream?.hdr) return 4;
   const mime = String(stream?.mime || "");
+  // Android phones (low-end especially): H.264 has a hardware
+  // decoder, VP9/AV1 often fall back to software decode in the
+  // WebView — dropped frames and a laggy player. H.264 first
+  // there; desktop keeps VP9 first (sharper per bit).
+  if (isAndroid()) {
+    if (mime.includes("avc1")) return 0;
+    if (mime.includes("vp9") || mime.includes("vp09")) return 1;
+    if (mime.includes("av01")) return 2;
+    return 3;
+  }
   if (mime.includes("vp9") || mime.includes("vp09")) return 0;
   if (mime.includes("avc1")) return 1;
   if (mime.includes("av01")) return 2;

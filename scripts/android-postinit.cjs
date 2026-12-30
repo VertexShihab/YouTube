@@ -377,6 +377,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebView
 import app.tauri.annotation.Command
@@ -402,8 +403,26 @@ class SessionArgs {
 class SignInPlugin(private val activity: Activity) : Plugin(activity) {
     override fun load(webView: WebView) {
         super.load(webView)
+        // No overscroll stretch/glow: dragging past the top or
+        // bottom edge stretched the whole page, top bar and
+        // bottom nav included. The shell stays put; only the
+        // feed content scrolls (CSS overscroll-behavior: none
+        // in styles-android.css is the matching half).
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
         val settings = webView.settings
         settings.javaScriptEnabled = true
+        // Video tap -> async stream resolve -> play(): by then the
+        // tap gesture is gone, and Android WebView's default
+        // mediaPlaybackRequiresUserGesture=true rejects play()
+        // with NotAllowedError, so the video never starts.
+        // Windows gets --autoplay-policy=no-user-gesture-required;
+        // this is the Android half.
+        settings.mediaPlaybackRequiresUserGesture = false
+        // Page is https://tauri.localhost, media proxy is
+        // http://127.0.0.1 — explicit mixed-content allow so the
+        // loopback stream is never blocked as mixed content.
+        settings.mixedContentMode =
+            android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
         // Real device in the UA, not a hard-coded model: Google's
@@ -473,4 +492,217 @@ class SignInPlugin(private val activity: Activity) : Plugin(activity) {
   console.log('android-postinit: wrote SignInPlugin.kt in package ' + pkg);
 } else {
   console.warn('android-postinit: MainActivity.kt not found — SignInPlugin.kt skipped');
+}
+
+// 7. Player popup native half: PlaybackPlugin.kt (system PiP +
+// On-the-go foreground service) and the manifest entries they need
+// (supportsPictureInPicture, configChanges so PiP/rotation do not
+// recreate the Activity, foreground-service permissions + service).
+const findPlaybackKt = (dir, name) => {
+  if (!fs.existsSync(dir)) return null;
+  for (const entry of fs.readdirSync(dir)) {
+    const p = path.join(dir, entry);
+    if (fs.statSync(p).isDirectory()) {
+      const hit = findPlaybackKt(p, name);
+      if (hit) return hit;
+    } else if (entry === name) return p;
+  }
+  return null;
+};
+const mainForPlayback = findPlaybackKt(path.join(gen, 'app', 'src', 'main', 'java'), 'MainActivity.kt');
+if (mainForPlayback) {
+  const src = fs.readFileSync(mainForPlayback, 'utf8');
+  const pkg = (src.match(/^package\s+([\w.]+)/m) || [])[1] || 'net.youtube.desktop';
+  const kt =
+`package ${pkg}
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PictureInPictureParams
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.util.Rational
+import android.webkit.WebView
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+
+@InvokeArg
+class OnTheGoArgs {
+    var on: Boolean = false
+    var title: String = "YouTube"
+}
+
+// Foreground service that keeps the process (and background audio)
+// alive while On-the-go is on. The notification is the visible
+// half Android requires for a media-playback foreground service.
+class OnTheGoService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val title = intent?.getStringExtra("title") ?: "YouTube"
+        val channelId = "on-the-go"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
+            if (manager.getNotificationChannel(channelId) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(channelId, "Background playback", NotificationManager.IMPORTANCE_LOW)
+                )
+            }
+        }
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, channelId)
+        } else {
+            @Suppress("DEPRECATION") Notification.Builder(this)
+        }
+        val notification = builder
+            .setContentTitle(title)
+            .setContentText("Playing in the background")
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(4711, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(4711, notification)
+        }
+        return START_STICKY
+    }
+}
+
+// Generated by scripts/android-postinit.cjs (player popup PiP +
+// On-the-go). enterPip puts the Activity into the system
+// picture-in-picture window; setOnTheGo starts/stops the
+// foreground service and resumes the WebView so media keeps
+// playing with the app in the background.
+@TauriPlugin
+class PlaybackPlugin(private val activity: Activity) : Plugin(activity) {
+    private var webView: WebView? = null
+
+    override fun load(webView: WebView) {
+        super.load(webView)
+        this.webView = webView
+    }
+
+    @Command
+    fun enterPip(invoke: Invoke) {
+        val res = JSObject()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                activity.runOnUiThread {
+                    val ok = activity.enterPictureInPictureMode(params)
+                    res.put("supported", true)
+                    res.put("entered", ok)
+                    invoke.resolve(res)
+                }
+            } else {
+                res.put("supported", false)
+                invoke.resolve(res)
+            }
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: "could not enter picture-in-picture")
+        }
+    }
+
+    @Command
+    fun setOnTheGo(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(OnTheGoArgs::class.java)
+            val intent = Intent(activity, OnTheGoService::class.java)
+            intent.putExtra("title", args.title)
+            if (args.on) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    activity.startForegroundService(intent)
+                } else {
+                    activity.startService(intent)
+                }
+                activity.runOnUiThread {
+                    webView?.onResume()
+                    webView?.resumeTimers()
+                }
+            } else {
+                activity.stopService(intent)
+            }
+            val res = JSObject()
+            res.put("supported", true)
+            res.put("on", args.on)
+            invoke.resolve(res)
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: "could not change background playback")
+        }
+    }
+}
+`;
+  fs.writeFileSync(path.join(path.dirname(mainForPlayback), 'PlaybackPlugin.kt'), kt);
+  console.log('android-postinit: wrote PlaybackPlugin.kt in package ' + pkg);
+
+  const manifestPath = path.join(gen, 'app', 'src', 'main', 'AndroidManifest.xml');
+  let manifest = fs.readFileSync(manifestPath, 'utf8');
+  let mChanged = 0;
+  for (const perm of [
+    'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+    'android.permission.POST_NOTIFICATIONS',
+  ]) {
+    if (!manifest.includes(perm)) {
+      manifest = manifest.replace(
+        /(<manifest\b[^>]*>)/,
+        '$1\n    <uses-permission android:name="' + perm + '" />'
+      );
+      mChanged++;
+    }
+  }
+  if (!manifest.includes('OnTheGoService')) {
+    manifest = manifest.replace(
+      '</application>',
+      '        <service\n' +
+      '            android:name=".OnTheGoService"\n' +
+      '            android:exported="false"\n' +
+      '            android:foregroundServiceType="mediaPlayback" />\n' +
+      '    </application>'
+    );
+    mChanged++;
+  }
+  // PiP needs supportsPictureInPicture on the Activity, and
+  // configChanges so entering PiP / rotating does not recreate it
+  // (a recreate would restart the WebView and kill playback).
+  if (!manifest.includes('supportsPictureInPicture')) {
+    manifest = manifest.replace(
+      /(<activity\b[^>]*android:name="\.MainActivity")/,
+      '$1\n            android:supportsPictureInPicture="true"\n            android:resizeableActivity="true"'
+    );
+    mChanged++;
+  }
+  if (!/android:configChanges="[^"]*screenSize/.test(manifest)) {
+    if (manifest.includes('android:configChanges=')) {
+      manifest = manifest.replace(
+        /android:configChanges="([^"]*)"/,
+        (m, v) => 'android:configChanges="' + v + '|orientation|screenSize|smallestScreenSize|screenLayout"'
+      );
+    } else {
+      manifest = manifest.replace(
+        /(<activity\b[^>]*android:name="\.MainActivity")/,
+        '$1\n            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"'
+      );
+    }
+    mChanged++;
+  }
+  if (mChanged) {
+    fs.writeFileSync(manifestPath, manifest);
+    console.log('android-postinit: patched AndroidManifest.xml for PiP/On-the-go (' + mChanged + ' changes)');
+  }
+} else {
+  console.warn('android-postinit: MainActivity.kt not found — PlaybackPlugin.kt skipped');
 }

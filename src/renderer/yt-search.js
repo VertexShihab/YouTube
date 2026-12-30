@@ -63,7 +63,7 @@ export function renderVideoRow(video, opts = {}) {
   const dur = live ? "LIVE" : v.durationSecs ? formatDuration(v.durationSecs) : "";
   const meta = [viewsLabel(v), v.publishedTime || ""].filter(Boolean).join(" · ");
   return (
-    `<a class="yt-row-item" href="#/watch/${escapeHtml(v.id)}" data-video-id="${escapeHtml(v.id)}" data-result-kind="videos">` +
+    `<a class="yt-row-item" href="#/watch/${escapeHtml(v.id)}" data-video-id="${escapeHtml(v.id)}" data-result-kind="videos"${v.isShort ? ' data-is-short="1"' : ""}>` +
     `<div class="yt-card-thumb">` +
     (thumbImg(v, thumb, { portrait: !!v.isShort, eager: !!opts.eager, priority: !!opts.priority }) || `<div class="yt-card-thumb-empty"></div>`) +
     (dur ? `<span class="yt-card-dur${live ? " live" : ""}">${escapeHtml(dur)}</span>` : "") +

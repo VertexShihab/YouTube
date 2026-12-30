@@ -83,7 +83,7 @@ test("my data includes storage and settings search finds the rows", () => {
   const labels = settings.SETTINGS_INDEX.map((r) => `${r.page}:${r.label}`);
   assert.ok(labels.includes("data:Storage"));
   assert.ok(labels.includes("data:Clear cache"));
-  assert.ok(labels.includes("playback:Downloads folder"));
+  assert.ok(labels.includes("data:Downloads folder"));
 });
 
 test("playback section: media keys + keep screen on toggles, default on", () => {

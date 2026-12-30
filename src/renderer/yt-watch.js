@@ -20,7 +20,8 @@
 // `linkifyDescription` and the loading-shell renders are pure and
 // unit tested with Node.
 
-import { escapeHtml, formatDuration, formatViews, bestThumbnail, state, youtubeQueue, isIncognito } from "./yt-state.js";
+import { escapeHtml, formatDuration, formatViews, bestThumbnail, state, youtubeQueue, isIncognito, fetchDislikeCount } from "./yt-state.js";
+import { getRvx } from "./rvx-prefs.js";
 import { icon } from "./icons.js";
 import { qualityOptions, normalizeChapters, chapterAt } from "./yt-player.js";
 import { mountComments } from "./yt-comments.js";
@@ -61,11 +62,17 @@ export function renderWatchActions(details) {
   return (
     `<button type="button" class="wp-pill yt-subscribe-pill${d.isSubscribed ? " on" : ""}" id="yt-subscribe" data-channel-id="${escapeHtml(d.channelId || "")}" aria-pressed="${!!d.isSubscribed}">${d.isSubscribed ? "Subscribed" : "Subscribe"}</button>` +
     `<div class="wp-actions yt-watch-actions">` +
-    `<button type="button"${on(d.isLiked)} id="yt-like" data-video-id="${escapeHtml(d.id || "")}" data-like-count="${likeKnown ? Number(d.likeCount) : ""}" title="Like" aria-pressed="${!!d.isLiked}"><span class="wp-pill-ico">${icon("thumbUp", 16)}</span><span class="wp-pill-label">Like</span><span class="yt-like-count"${likeKnown ? "" : " hidden"}>${likeCountText}</span></button>` +
-    `<button type="button"${on(d.isDisliked)} id="yt-dislike" title="Dislike" aria-pressed="${!!d.isDisliked}"><span class="wp-pill-ico">${icon("thumbDown", 16)}</span><span class="wp-pill-label">Dislike</span></button>` +
-    pill("yt-share", "share", "Share", `title="Copy link"`) +
-    pill("yt-save", "bookmark", "Save", `data-video-id="${escapeHtml(d.id || "")}" title="Save to playlist" aria-haspopup="dialog"`) +
+    // Concept B (approved): Like|Dislike share one joined pill on
+    // Android, then Download, Save, Share, More scroll beside it.
+    `<span class="yt-like-dislike" role="group" aria-label="Like or dislike">` +
+    `<button type="button"${on(d.isLiked)} id="yt-like" data-video-id="${escapeHtml(d.id || "")}" data-like-count="${likeKnown ? Number(d.likeCount) : ""}" title="Like" aria-pressed="${!!d.isLiked}"><span class="wp-pill-ico">${icon("thumbUp", 18)}</span><span class="wp-pill-label">Like</span><span class="yt-like-count"${likeKnown ? "" : " hidden"}>${likeCountText}</span></button>` +
+    `<span class="yt-like-divider" aria-hidden="true"></span>` +
+    `<button type="button"${on(d.isDisliked)} id="yt-dislike" title="Dislike" aria-pressed="${!!d.isDisliked}"><span class="wp-pill-ico">${icon("thumbDown", 18)}</span><span class="wp-pill-label">Dislike</span><span class="yt-dislike-count" hidden></span></button>` +
+    `</span>` +
     pill("yt-download", "download", "Download", `data-video-id="${escapeHtml(d.id || "")}"`) +
+    pill("yt-save", "bookmark", "Save", `data-video-id="${escapeHtml(d.id || "")}" title="Save to playlist" aria-haspopup="dialog" aria-expanded="false"`) +
+    pill("yt-share", "shareArrow", "Share", `title="Copy link"`) +
+    pill("yt-watch-more", "moreH", "More", `title="More actions" aria-haspopup="menu" aria-expanded="false"`) +
     `</div>`
   );
 }
@@ -587,10 +594,10 @@ export function renderWatchActionsReserve() {
     `<div class="wp-actions yt-watch-actions yt-reserve" aria-hidden="true">` +
     // Like reserve carries a count-width placeholder so the row
     // does not widen when "Like 342K" replaces it.
-    `<span class="wp-pill yt-reserve" aria-hidden="true"><span class="wp-pill-ico">${icon("thumbUp", 16)}</span><span class="wp-pill-label">Like</span><span class="yt-like-count">342K</span></span>` +
-    reservePill("thumbDown", "Dislike") +
-    reservePill("share", "Share") + reservePill("bookmark", "Save") +
-    reservePill("download", "Download") +
+    `<span class="yt-like-dislike" aria-hidden="true"><span class="wp-pill yt-reserve"><span class="wp-pill-ico">${icon("thumbUp", 18)}</span><span class="wp-pill-label">Like</span><span class="yt-like-count">342K</span></span><span class="yt-like-divider"></span>` +
+    reservePill("thumbDown", "Dislike") + `</span>` +
+    reservePill("download", "Download") + reservePill("bookmark", "Save") +
+    reservePill("shareArrow", "Share") + reservePill("moreH", "More") +
     `</div>`
   );
 }
@@ -1824,6 +1831,14 @@ export function wireActions(root, { api, details, videoId, streams = [], subtitl
   const subBtn = root.querySelector("#yt-subscribe");
   const saveBtn = root.querySelector("#yt-save");
   let liked = !!details.isLiked, disliked = !!details.isDisliked;
+  // Return YouTube Dislike count (Vertex Settings): fetched once,
+  // shown beside the label; failure keeps the plain label.
+  if (dislikeBtn && videoId && getRvx().returnDislike) {
+    fetchDislikeCount(videoId).then((n) => {
+      const el = dislikeBtn.querySelector(".yt-dislike-count");
+      if (el && n !== null) { el.hidden = false; el.textContent = formatViews(n); }
+    }).catch(() => {});
+  }
   let subscribed = !!details.isSubscribed, saved = false;
   // null = YouTube did not serve a count; toggling must not
   // invent "1" for a video whose real count is unknown.
@@ -1961,6 +1976,58 @@ export function wireActions(root, { api, details, videoId, streams = [], subtitl
       onStarted: () => paint(dlBtn, true, "Downloading…"),
     });
   });
+  const moreBtn = root.querySelector("#yt-watch-more");
+  moreBtn?.addEventListener("click", () => {
+    const open = root.querySelector(".yt-watch-more-menu");
+    if (open?._ytClose) { open._ytClose(); return; }
+    openWatchMoreMenu(root, moreBtn, { details, videoId });
+  });
+}
+
+/** Android "More" pill menu: only actions that really work here —
+ *  copy link/title and open the video on YouTube. */
+function openWatchMoreMenu(root, moreBtn, { details, videoId }) {
+  const menu = document.createElement("div");
+  menu.className = "yt-watch-more-menu";
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", "More actions");
+  menu.innerHTML =
+    `<button type="button" role="menuitem" data-more="link">${icon("shareArrow", 18)}<span>Copy link</span></button>` +
+    `<button type="button" role="menuitem" data-more="title">${icon("edit", 18)}<span>Copy title</span></button>` +
+    `<button type="button" role="menuitem" data-more="open">${icon("share", 18)}<span>Open in YouTube</span></button>`;
+  moreBtn.parentElement.appendChild(menu);
+  moreBtn.setAttribute("aria-expanded", "true");
+  let unregister = () => {};
+  const close = () => {
+    unregister();
+    menu.remove();
+    moreBtn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", onOutside, true);
+  };
+  menu._ytClose = close;
+  const onOutside = (e) => {
+    if (!menu.contains(e.target) && e.target !== moreBtn && !moreBtn.contains(e.target)) close();
+  };
+  unregister = registerLayer(close);
+  document.addEventListener("pointerdown", onOutside, true);
+  menu.querySelectorAll("[data-more]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const url = `https://www.youtube.com/watch?v=${videoId}`;
+      close();
+      try {
+        if (btn.dataset.more === "link") {
+          await navigator.clipboard.writeText(url);
+          shellToast("Link copied");
+        } else if (btn.dataset.more === "title") {
+          await navigator.clipboard.writeText(details.title || "");
+          shellToast("Title copied");
+        } else {
+          await window.desktop?.openExternal?.(url);
+        }
+      } catch { shellToast(url); }
+    });
+  });
+  menu.querySelector("button")?.focus();
 }
 
 /** Queue panel wiring: reorder/remove/clear/repeat/shuffle, and

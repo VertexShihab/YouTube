@@ -199,3 +199,14 @@ html.rvx-mini-classic #p-mini-pip {
   text-transform: uppercase;
   color: var(--muted);
 }
+
+/* ---------- Nav labels / Create / per-page Shorts hide ---------- */
+html.android.rvx-hide-nav-labels #android-nav .nav-label { display: none !important; }
+html.android.rvx-hide-create #android-create-btn { display: none !important; }
+html.rvx-hide-shorts-home[data-route="home"] .yt-shorts-shelf,
+html.rvx-hide-shorts-home[data-route="home"] .yt-short-card,
+html.rvx-hide-shorts-subs[data-route="subscriptions"] a[href^="#/shorts/"],
+html.rvx-hide-shorts-search[data-route="search"] a[href^="#/shorts/"],
+html.rvx-hide-shorts-search[data-route="search"] .yt-row-item[data-is-short="1"] {
+  display: none !important;
+}

@@ -144,47 +144,76 @@ test("Android player: fullscreen rotates the phone via setOrientation", () => {
   assert.match(postinit, /activity\.runOnUiThread \{/);
 });
 
-test("Android settings: Vertex Settings on top, YouTube settings below", () => {
+test("Android settings: YouTube normal root, Vertex Settings box inside", () => {
   const android = settings.settingsPagesFor(true);
-  const groups = [...new Set(android.map((p) => p.group))];
-  assert.deepEqual(groups, ["Vertex Settings", "YouTube settings"]);
-  assert.deepEqual(
-    android.filter((p) => p.group === "Vertex Settings").map((p) => p.key),
-    ["general", "hide", "player", "shorts", "playback", "miniplayer", "branding"],
-  );
-  assert.equal(android[0].key, "general");
-  assert.ok(android.findIndex((p) => p.group === "YouTube settings") > android.findIndex((p) => p.group === "Vertex Settings"));
-  assert.ok(android.some((p) => p.key === "appearance" && p.group === "YouTube settings"));
+  const root = android.filter((p) => p.level === "youtube");
+  const vertex = android.filter((p) => p.level === "vertex");
+  // Root screen: normal YouTube settings sections, in video order.
+  assert.deepEqual([...new Set(root.map((p) => p.group))],
+    ["Account", "General", "Video and audio preferences", "Help and policy"]);
+  assert.deepEqual(root.map((p) => p.key),
+    ["account", "general", "appearance", "playback", "data", "about"]);
+  // Vertex Settings screen: RVX category order. Theme settings is a
+  // subpage of General, Miniplayer a subpage of Player, and Backup
+  // closes the screen as a section (not categories).
+  assert.deepEqual(vertex.map((p) => p.key),
+    ["general", "hide", "player", "shorts", "swipe", "playback", "dislike", "sponsorblock"]);
+  assert.deepEqual(vertex.map((p) => p.label),
+    ["General", "Feed", "Player", "Shorts", "Swipe controls", "Video", "Return YouTube Dislike", "SponsorBlock"]);
+  // Root/Vertex twins split by variant: no duplicated page content.
+  assert.equal(root.find((p) => p.key === "general").variant, "root");
+  assert.equal(vertex.find((p) => p.key === "general").variant, "vertex");
+  assert.equal(root.find((p) => p.key === "playback").variant, "root");
+  assert.equal(vertex.find((p) => p.key === "playback").variant, "vertex");
+  assert.equal(root.find((p) => p.key === "data").variant, "root");
+  assert.ok(!vertex.some((p) => p.key === "data"));
   assert.ok(!android.some((p) => p.key === "shortcuts"), "no keyboard shortcuts page on a phone");
-  // Desktop keeps its own order (Appearance first, Shortcuts kept).
   const desktop = settings.settingsPagesFor(false);
   assert.equal(desktop[0].key, "appearance");
   assert.ok(desktop.some((p) => p.key === "shortcuts"));
   const settingsJs = readFileSync(new URL("./yt-settings.js", import.meta.url), "utf8");
-  assert.match(settingsJs, /overlay\.className = "stg-overlay" \+ \(mobile \? " stg-mobile" : ""\)/);
-  assert.match(settingsJs, /overlay\.classList\.add\("stg-mobile-root"\)/);
-  assert.match(settingsJs, /if \(mobile\) \{\r?\n\s+filterMobileNav\(q\);/);
+  assert.match(settingsJs, /data-settings-vertex/);
+  assert.match(settingsJs, /stg-mobile-vertex/);
+  assert.doesNotMatch(settingsJs, /filterMobileNav/);
+  assert.match(settingsJs, /stg-search-result/);
+  assert.match(settingsJs, /data-backup-action="export"/);
+  assert.match(settingsJs, /data-settings-subpage/);
+  assert.match(settingsJs, /stg-select-dialog/);
   const css = readFileSync(new URL("./styles-android.css", import.meta.url), "utf8");
   assert.match(css, /html\.android \.stg-mobile-root \.stg-nav \{ display: flex; \}/);
-  assert.match(css, /html\.android \.stg-mobile-page \.stg \{/);
+  assert.match(css, /html\.android \.stg-vertex-box \{/);
 });
 
 test("Android player: RVX/YouTube layout — centre transport, times bottom-left, fullscreen bottom-right", () => {
   const css = readFileSync(new URL("./styles-android.css", import.meta.url), "utf8");
-  // Centre transport: prev · rewind10 · play · forward10 · next.
+  // Centre transport (RVX screenshot): prev · play · next only.
   assert.match(css, /html\.android #player-root #p-play \{ left: 50%; width: 68px; height: 68px; \}/);
-  assert.match(css, /html\.android #player-root #p-back10 \{ left: calc\(50% - 66px\); \}/);
-  assert.match(css, /html\.android #player-root #p-fwd10 \{ left: calc\(50% \+ 66px\); \}/);
-  assert.match(css, /html\.android #player-root #p-prev \{ left: calc\(50% - 118px\); \}/);
-  assert.match(css, /html\.android #player-root #p-next \{ left: calc\(50% \+ 118px\); \}/);
-  // Times bottom-left ("1:35 / 10:05"), fullscreen bottom-right; aspect button gone from the top bar.
+  assert.match(css, /html\.android #player-root #p-back10,\r?\nhtml\.android #player-root #p-fwd10,/);
+  assert.match(css, /html\.android #player-root #p-prev \{ left: calc\(50% - 104px\); \}/);
+  assert.match(css, /html\.android #player-root #p-next \{ left: calc\(50% \+ 104px\); \}/);
+  // Edge-to-edge seekbar at the very bottom, time row above it,
+  // fullscreen above the bar at the right.
+  assert.match(css, /html\.android #player-root \.seek-row \{[^}]*left: 0;[^}]*right: 0;[^}]*bottom: 0;/);
   assert.match(css, /html\.android #player-root #p-dur::before \{ content: " \/ "; white-space: pre; \}/);
-  assert.match(css, /html\.android #player-root #p-full \{[^}]*right: 6px;[^}]*bottom: calc\(4px \+ env\(safe-area-inset-bottom, 0px\)\);/);
+  assert.match(css, /html\.android #player-root #p-full \{[^}]*right: 8px;[^}]*bottom: 12px;/);
+  // Fullscreen: title shows, seekbar a little above the bottom edge
+  // with nothing below it, exit fullscreen just above the seekbar
+  // at the right on the time row (not up with CC/settings).
+  assert.match(css, /html\.android #player-root\.is-fullscreen \.player-sub \.player-title \{/);
+  assert.match(css, /html\.android #player-root\.is-fullscreen \.seek-row \{[^}]*bottom: calc\(18px \+ env\(safe-area-inset-bottom, 0px\)\);/);
+  assert.match(css, /html\.android #player-root\.is-fullscreen #p-full \{[^}]*top: auto;[^}]*bottom: calc\(30px \+ env\(safe-area-inset-bottom, 0px\)\);/);
+  assert.doesNotMatch(css, /p-fs-actions/);
   assert.match(css, /html\.android #player-root #p-aspect,\r?\n/);
-  // Aspect ratio moved into the gear sheet on Android; no keyboard guide there.
+  // Desktop aspect button: Android fullscreen only, immediately
+  // left of exit fullscreen; portrait and the gear sheet have none.
+  assert.match(css, /html\.android #player-root\.is-fullscreen #p-aspect \{[^}]*right: calc\(52px \+ env\(safe-area-inset-right, 0px\)\);[^}]*bottom: calc\(30px \+ env\(safe-area-inset-bottom, 0px\)\);/);
   const chromeJs = readFileSync(new URL("./yt-chrome.js", import.meta.url), "utf8");
-  assert.match(chromeJs, /const aspectField = isAndroid\(\)/);
-  assert.match(chromeJs, /group\("play", null, aspectField, speedField,/);
+  assert.match(chromeJs, /\$\("p-full"\)\.before\(p\.aspectBtn\)/);
+  assert.match(chromeJs, /cycleAspect\(1, isAndroid\(\) \? \["fit", "stretch", "crop"\] : null\)/);
+  assert.doesNotMatch(chromeJs, /field\("Aspect ratio"/);
+  assert.doesNotMatch(chromeJs, /"Thumbnail preview"/);
+  assert.doesNotMatch(chromeJs, /data-group": "sponsorblock"/);
+  assert.match(chromeJs, /group\("play", null, speedField, qualityField,/);
   assert.match(chromeJs, /isAndroid\(\) \? null : group\("keys", null, keysToggle\(\), P\.keysOpen \? keysGuide\(\) : null\)/);
 });
 

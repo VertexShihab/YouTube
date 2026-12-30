@@ -16,15 +16,16 @@ test("aspect cycles Fit/Stretch/Crop/presets and wraps", () => {
   assert.equal(chrome.aspectLabel("crop"), "Crop");
 });
 
-test("aspect button lives in the top cluster, download stays bottom", async () => {
+test("aspect button: desktop top cluster, Android fullscreen left of exit", async () => {
   const { readFileSync } = await import("node:fs");
   const chromeJs = readFileSync(new URL("./yt-chrome.js", import.meta.url), "utf8");
   const watchCss = readFileSync(new URL("./styles-watch.css", import.meta.url), "utf8");
   const indexHtml = readFileSync(new URL("./index.html", import.meta.url), "utf8");
-  // Aspect joins CC + settings in the top-right cluster, in that order.
+  // Desktop: aspect joins CC + settings in the top-right cluster.
   assert.match(chromeJs, /p\.topActions\.append\(p\.incognitoPill, p\.aspectBtn, \$\("p-subs"\), \$\("p-settings"\)\)/);
-  // It is no longer inserted into the bottom bar before fullscreen.
-  assert.doesNotMatch(chromeJs, /\$\("p-full"\)\.before\([^)]*aspectBtn/);
+  // Android: same desktop button, inserted before exit fullscreen
+  // and shown by CSS only in fullscreen.
+  assert.match(chromeJs, /if \(isAndroid\(\)\) \{[\s\S]*?\$\("p-full"\)\.before\(p\.aspectBtn\)/);
   assert.doesNotMatch(watchCss, /\.controls #p-aspect/);
   // Download stays a bottom-bar control.
   assert.match(indexHtml, /<div class="controls">[\s\S]*?id="p-dl"[\s\S]*?id="p-full"/);

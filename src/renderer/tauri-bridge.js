@@ -37,6 +37,9 @@
       brandingSetIcon: function () { return Promise.resolve({ supported: false }); },
       // Android fullscreen video orientation: phone-only, no-op elsewhere.
       setOrientation: function () { return Promise.resolve({ supported: false }); },
+      // Android PiP / On-the-go background audio: phone-only, no-op elsewhere.
+      enterPip: function () { return Promise.resolve({ supported: false }); },
+      setOnTheGo: function () { return Promise.resolve({ supported: false }); },
       windowIsMaximized: fail,
       windowToggleFullscreen: fail,
       socialLogin: fail,
@@ -175,6 +178,14 @@
     // "portrait" restores the app. Resolves { supported: false } on desktop.
     setOrientation: function (orientation) {
       return invoke('set_orientation', { orientation: String(orientation || 'auto') });
+    },
+    // Android system picture-in-picture (player popup PiP toggle).
+    enterPip: function () {
+      return invoke('enter_pip', {});
+    },
+    // On-the-go: media-playback foreground service for background audio.
+    setOnTheGo: function (on, title) {
+      return invoke('set_on_the_go', { on: !!on, title: String(title || 'YouTube') });
     },
     windowIsMaximized: function () {
       return invoke('window_is_maximized', {});

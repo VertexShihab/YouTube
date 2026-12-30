@@ -25,7 +25,7 @@ const MENU = [
   { hash: "#/library?tab=liked", iconName: "thumbUp", label: "Liked videos", hint: "Videos you liked", countKey: "liked" },
   { hash: "#/library?tab=yourVideos", iconName: "film", label: "Your videos", hint: "Videos from your channel", countKey: "yourVideos" },
   { hash: "#/subscriptions", iconName: "users", label: "Subscriptions", hint: "Channels you follow" },
-  { hash: "#/downloads", iconName: "download", label: "Downloads", hint: "Offline videos on this computer" },
+  { hash: "#/downloads", iconName: "download", label: "Downloads", hint: "Offline videos on this device" },
 ];
 
 const STATS = [
@@ -315,7 +315,7 @@ export async function mountProfile(root, deps = {}) {
     setBusy(true);
     const ok = await confirmModal({
       title: "Sign out?",
-      body: "Your feed, subscriptions and history will need sign-in again. Downloads stay on this computer.",
+      body: "Your feed, subscriptions and history will need sign-in again. Downloads stay on this device.",
       confirmLabel: "Sign out",
     });
     if (!ok) { setBusy(false); return; }

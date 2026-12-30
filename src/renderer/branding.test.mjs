@@ -176,7 +176,11 @@ test("Theme settings page: icon picker, name chips, splash controls, search entr
     assert.ok(html.includes(`assets/branding/icons/${ic.id}.png`), "icon img missing " + ic.id);
   }
   for (const n of branding.APP_NAMES) assert.ok(html.includes(`data-brand-name="${n.id}"`), "name chip " + n.id);
-  for (const t of ["auto", "dark", "light"]) assert.ok(html.includes(`data-theme-choice="${t}"`), "theme choice " + t);
+  // Appearance segment lives only on the Appearance page now.
+  assert.ok(!html.includes("data-theme-choice"), "no duplicate appearance segment");
+  assert.ok(html.includes('class="brd-name-option'), "app name dedicated boxes");
+  assert.ok(html.includes("data-splash-step"), "splash slider steppers");
+  assert.ok(html.includes("stg-slider-min"), "splash slider min/max");
   assert.ok(html.includes('id="yt-setting-system-splash" checked'), "system splash default on");
   assert.ok(html.includes('id="yt-setting-brand-header" checked'), "header default on");
   assert.ok(html.includes('id="yt-setting-splash-size"'));
@@ -186,7 +190,7 @@ test("Theme settings page: icon picker, name chips, splash controls, search entr
   assert.ok(html.includes('id="yt-brand-light-bg"'));
   assert.ok(!html.includes("undefined"));
   const labels = settings.SETTINGS_INDEX.map((r) => `${r.page}:${r.label}`);
-  for (const label of ["App icon", "App name", "Header", "Use as system splash", "Splash animation size", "Dark theme color", "Light theme color"]) {
+  for (const label of ["App icon", "App name", "Show RVX header wordmark", "Use as system splash", "Splash animation size", "Dark theme color", "Light theme color"]) {
     assert.ok(labels.includes("branding:" + label), "search entry " + label);
   }
 });

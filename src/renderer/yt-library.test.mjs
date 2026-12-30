@@ -213,14 +213,13 @@ test("renderAccountSection shows sign in when signed out and sign out when signe
   assert.ok(signedIn.includes("My Channel"));
 });
 
-test("renderPlaybackSection has quality select and SponsorBlock toggle", () => {
+test("renderPlaybackSection has quality select, SponsorBlock master lives on its own page", () => {
   const html = settings.renderPlaybackSection(720, true);
   assert.ok(html.includes('id="yt-setting-quality"'));
   assert.ok(html.includes('value="720" selected'));
-  assert.ok(html.includes('id="yt-setting-sb" checked'));
+  assert.ok(!html.includes('id="yt-setting-sb"'), "no duplicate SponsorBlock master");
   const off = settings.renderPlaybackSection(1080, false);
   assert.ok(off.includes('value="1080" selected'));
-  assert.ok(!off.includes('id="yt-setting-sb" checked'));
 });
 
 test("renderAboutSection is about this app only, no probe rows", () => {
@@ -305,14 +304,13 @@ test("renderAccountSection shows sign in when signed out and sign out when signe
   assert.ok(signedIn.includes("My Channel"));
 });
 
-test("renderPlaybackSection has quality select and SponsorBlock toggle", () => {
+test("renderPlaybackSection has quality select, SponsorBlock master lives on its own page", () => {
   const html = settings.renderPlaybackSection(720, true);
   assert.ok(html.includes('id="yt-setting-quality"'));
   assert.ok(html.includes('value="720" selected'));
-  assert.ok(html.includes('id="yt-setting-sb" checked'));
+  assert.ok(!html.includes('id="yt-setting-sb"'), "no duplicate SponsorBlock master");
   const off = settings.renderPlaybackSection(1080, false);
   assert.ok(off.includes('value="1080" selected'));
-  assert.ok(!off.includes('id="yt-setting-sb" checked'));
 });
 
 test("renderPlaylistPage has Play all to first video with list param", () => {

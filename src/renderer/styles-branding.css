@@ -132,61 +132,28 @@ html.reduce-motion .yt-splash-stock {
 }
 
 /* ---- Theme settings page ---- */
-.brd-icon-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
-  gap: 10px;
-  padding: 14px;
+/* App icon: dedicated option box + named list (RVX 8.mp4 layout). */
+.brd-icon-box {
+  display: flex; align-items: center; gap: 14px; width: 100%;
+  padding: 12px 4px; border: 0; background: transparent;
+  color: var(--text); font: inherit; text-align: left; cursor: pointer;
 }
-.brd-icon-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  padding: 10px 6px;
-  border: 1px solid var(--stg-card-line);
-  border-radius: var(--r-lg);
-  background: var(--ov-1);
-  color: var(--text);
-  font: inherit;
-  cursor: pointer;
-  transition: border-color var(--fast) var(--ease), transform var(--fast) var(--ease);
+.brd-icon-box img { width: 40px; height: 40px; border-radius: 26%; object-fit: cover; }
+.brd-icon-box .pf-sw-text { flex: 1; }
+.brd-icon-chev { font-size: 22px; color: var(--muted); transition: transform var(--fast) var(--ease); }
+.brd-icon-box.open .brd-icon-chev { transform: rotate(90deg); }
+.brd-icon-list { display: grid; gap: 6px; padding: 4px 0 10px; }
+.brd-icon-list[hidden] { display: none; }
+.brd-icon-row {
+  display: flex; align-items: center; gap: 14px; width: 100%;
+  padding: 10px 12px; border: 1px solid transparent; border-radius: var(--r-lg);
+  background: var(--ov-1); color: var(--text); font: inherit;
+  text-align: left; cursor: pointer;
 }
-[data-theme="light"] .brd-icon-card {
-  background: rgba(0, 0, 0, 0.03);
-}
-.brd-icon-card img {
-  width: 44px;
-  height: 44px;
-  border-radius: 26%;
-  object-fit: cover;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
-}
-.brd-icon-card span {
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1.25;
-  color: var(--muted);
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-.brd-icon-card:hover {
-  border-color: var(--line-2);
-  transform: translateY(-1px);
-}
-.brd-icon-card.on {
-  border-color: color-mix(in srgb, var(--stg-mark) 55%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--stg-mark) 55%, transparent);
-}
-.brd-icon-card.on span {
-  color: var(--text);
-}
-.brd-name-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 14px 14px 0;
-}
+.brd-icon-row img { width: 40px; height: 40px; border-radius: 26%; object-fit: cover; }
+.brd-icon-name { flex: 1; font-size: 15px; font-weight: 600; }
+.brd-icon-check { font-size: 18px; font-weight: 700; color: var(--stg-mark); }
+.brd-icon-row.on { border-color: color-mix(in srgb, var(--stg-mark) 55%, transparent); }
 .brd-custom-row {
   display: flex;
   align-items: center;
@@ -292,3 +259,14 @@ html.reduce-motion .yt-splash-stock {
 body.reduce-motion .brd-restart-overlay {
   animation: none;
 }
+
+/* App name: one dedicated box per name (RVX option list). */
+.brd-name-option {
+  display: flex; align-items: center; gap: 14px; width: 100%;
+  padding: 12px; border: 1px solid transparent; border-radius: var(--r-lg);
+  background: var(--ov-1); color: var(--text); font: inherit;
+  text-align: left; cursor: pointer;
+}
+.brd-name-option.on { border-color: color-mix(in srgb, var(--stg-mark) 55%, transparent); }
+.brd-custom-row .stg-ctl { flex: 1; }
+.brd-custom-row .stg-ctl input[type="text"] { width: 100%; box-sizing: border-box; }
