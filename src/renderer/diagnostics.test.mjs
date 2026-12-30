@@ -36,10 +36,13 @@ test("CSP violations are recorded and attached to the opening attempt", () => {
   const id = diag.startPlaybackAttempt({ source: "youtube", kind: "dash_pair" });
   const listeners = handlers.document.securitypolicyviolation || [];
   assert.equal(listeners.length, 1);
+  // Inline style blocks (Tauri's nonce'd style-src) are noise: skipped.
+  listeners[0].fn({ effectiveDirective: "style-src-attr", blockedURI: "inline" });
   listeners[0].fn({ effectiveDirective: "media-src", blockedURI: "http://127.0.0.1:9/media?u=signed-secret" });
   const report = diag.buildLogReport({ native: { app_version: "test" } });
   const parsed = JSON.parse(report.slice(report.indexOf("{"), report.lastIndexOf("}") + 1));
   assert.ok(parsed.appErrors.some((e) => e.kind === "csp" && /media-src/.test(e.message)), "csp logged");
+  assert.ok(!parsed.appErrors.some((e) => e.kind === "csp" && /style-src/.test(e.message)), "style-src skipped");
   const attempt = parsed.playbackAttempts.find((a) => a.id === id);
   assert.ok(attempt && attempt.events.some((ev) => ev.type === "csp" && ev.directive === "media-src"));
   assert.doesNotMatch(report, /signed-secret/);

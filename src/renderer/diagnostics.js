@@ -165,15 +165,19 @@ export function installDiagnostics() {
     });
   }, true);
   // A blocked media URL is a silent media error otherwise: the CSP
-  // violation names the directive and the blocked origin.
+  // violation names the directive and the blocked origin. Inline
+  // style blocks are Tauri's nonce'd style-src policy and fire for
+  // every JS-set style attribute — far too noisy for the error buffer
+  // and unrelated to playback, so only non-style directives are kept.
   if (typeof document !== "undefined") {
     document.addEventListener("securitypolicyviolation", (e) => {
       const directive = e.effectiveDirective || e.violatedDirective || "";
+      if (directive.startsWith("style-src")) return;
       const blocked = String(e.blockedURI || "").replace(/\?.*$/, "").slice(0, 200);
       logError("csp", `blocked by CSP ${directive}`, { directive, blocked });
       try {
-        const last = attempts[attempts.length - 1];
-        if (last && last.outcome === "opening") notePlayback(last.id, "csp", { directive, blocked });
+        const last = [...attempts].reverse().find((a) => a.outcome === "opening");
+        if (last) notePlayback(last.id, "csp", { directive, blocked });
       } catch { /* ignore */ }
     });
   }

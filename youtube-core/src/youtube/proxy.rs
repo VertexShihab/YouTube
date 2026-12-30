@@ -26,12 +26,21 @@
 //! exactly the capped span and asks for the next span itself. Requests
 //! without a `Range` (HLS segments via hls.js) pass through untouched.
 //!
-//! An upstream 403/410 also invalidates the cached stream resolution that
-//! minted the URL, so the renderer's re-resolve gets fresh URLs instead of
-//! the same dead ones from the stream cache.
+//! The span adapts down (8 MB → 1 MB → 256 KB): some networks' googlevideo
+//! range-limit the VISIONOS URLs it hands out and answer a capped 8 MB
+//! span with 403 while a 1 MB span is served (the Android phone log:
+//! `range=bytes=0-` → upstream 403, `range=bytes=0-1048575` → 206). When a
+//! capped span is refused, the same URL is asked again for a smaller span
+//! and the smaller size is kept for the rest of the session.
+//!
+//! An upstream 403/410 on an uncapped (or minimum-span) request also
+//! invalidates the cached stream resolution that minted the URL, so the
+//! renderer's re-resolve gets fresh URLs instead of the same dead ones
+//! from the stream cache.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -69,6 +78,10 @@ pub struct ProxyTarget {
 pub struct MediaProxy {
     addr: SocketAddr,
     targets: Arc<Mutex<HashMap<String, ProxyTarget>>>,
+    /// Current upstream range span (see module docs): starts at
+    /// [`UPSTREAM_RANGE_CHUNK`] and shrinks when an upstream refuses a
+    /// capped span with 403/410. Shared with the accept loop.
+    chunk: Arc<AtomicU64>,
     /// The one upstream client for every connection this proxy serves.
     /// Cloning it shares the connection pool, so googlevideo connections
     /// (and their TLS sessions) are reused across range requests. The
@@ -90,6 +103,8 @@ impl MediaProxy {
         listener.set_nonblocking(true)?;
         let targets: Arc<Mutex<HashMap<String, ProxyTarget>>> = Arc::new(Mutex::new(HashMap::new()));
         let targets_for_loop = Arc::clone(&targets);
+        let chunk = Arc::new(AtomicU64::new(UPSTREAM_RANGE_CHUNK));
+        let chunk_for_loop = Arc::clone(&chunk);
         let http = http_client();
         let http_for_loop = http.clone();
         // Two workers: video + audio streams (TLS + copy) should not
@@ -103,13 +118,14 @@ impl MediaProxy {
                     let _ = sock.set_nodelay(true);
                     let targets = Arc::clone(&targets_for_loop);
                     let http = http_for_loop.clone();
+                    let chunk = Arc::clone(&chunk_for_loop);
                     tokio::spawn(async move {
-                        let _ = handle(sock, targets, http).await;
+                        let _ = handle(sock, targets, http, chunk).await;
                     });
                 }
             });
         })?;
-        Ok(MediaProxy { addr, targets, http })
+        Ok(MediaProxy { addr, targets, chunk, http })
     }
 
     /// The base URL, e.g. `http://127.0.0.1:53112`.
@@ -271,13 +287,13 @@ async fn write_simple(sock: &mut TcpStream, status: u16, body: &[u8], content_ty
 /// Serves requests on one connection until the client closes it, asks to
 /// close, an answer can't be delimited for reuse, or the idle timeout
 /// between requests passes.
-async fn handle(mut sock: TcpStream, targets: Arc<Mutex<HashMap<String, ProxyTarget>>>, http: reqwest::Client) -> std::io::Result<()> {
+async fn handle(mut sock: TcpStream, targets: Arc<Mutex<HashMap<String, ProxyTarget>>>, http: reqwest::Client, chunk: Arc<AtomicU64>) -> std::io::Result<()> {
     let mut leftover: Vec<u8> = Vec::new();
     loop {
         let req = tokio::time::timeout(Duration::from_secs(60), read_request(&mut sock, &mut leftover)).await;
         let Ok(Some(req)) = req else { break };
         let keep_alive = req.keep_alive();
-        match handle_one(&mut sock, &targets, &http, &req, keep_alive).await {
+        match handle_one(&mut sock, &targets, &http, &chunk, &req, keep_alive).await {
             Ok(true) if keep_alive => continue,
             _ => break,
         }
@@ -287,7 +303,7 @@ async fn handle(mut sock: TcpStream, targets: Arc<Mutex<HashMap<String, ProxyTar
 }
 
 /// Answers one request; `Ok(true)` when the connection may carry another.
-async fn handle_one(sock: &mut TcpStream, targets: &Arc<Mutex<HashMap<String, ProxyTarget>>>, http: &reqwest::Client, req: &Request, keep_alive: bool) -> std::io::Result<bool> {
+async fn handle_one(sock: &mut TcpStream, targets: &Arc<Mutex<HashMap<String, ProxyTarget>>>, http: &reqwest::Client, chunk: &AtomicU64, req: &Request, keep_alive: bool) -> std::io::Result<bool> {
     if req.method == "OPTIONS" {
         let connection = if keep_alive { "keep-alive" } else { "close" };
         let head = format!("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n{}Connection: {connection}\r\n\r\n", CORS);
@@ -327,14 +343,40 @@ async fn handle_one(sock: &mut TcpStream, targets: &Arc<Mutex<HashMap<String, Pr
         range.as_deref().unwrap_or("-")
     ));
     // Bounded upstream ranges (module docs); HEAD probes pass through.
-    let capped = if req.method == "GET" { cap_range_header(range.as_deref()) } else { None };
-    let upstream_range = capped.as_ref().map(|(h, _)| h.as_str()).or(range.as_deref());
+    // When this network's googlevideo refuses a capped span with 403/410
+    // (range-limited URL), the same URL is asked again for a smaller
+    // span and the smaller size is kept for the rest of the session.
     let target_url = raw_target.as_str();
-    let up = match build_upstream(http, &req.method, target_url, &ua, referer.as_deref(), upstream_range).await {
-        Ok(u) => u,
-        Err(e) => {
+    let mut chunk_size = chunk.load(Ordering::Relaxed).clamp(MIN_RANGE_CHUNK, UPSTREAM_RANGE_CHUNK);
+    let mut capped: Option<(String, CappedRange)> = None;
+    let mut up: Option<Result<Upstream, YtError>> = None;
+    for _ in 0..4 {
+        let cap = if req.method == "GET" { cap_range_header(range.as_deref(), chunk_size) } else { None };
+        let upstream_range: Option<String> = cap.as_ref().map(|(h, _)| h.clone()).or_else(|| range.clone());
+        let res = build_upstream(http, &req.method, target_url, &ua, referer.as_deref(), upstream_range.as_deref()).await;
+        let refused_span = matches!(&res, Ok(u) if (u.status == 403 || u.status == 410) && cap.is_some() && chunk_size > MIN_RANGE_CHUNK);
+        if refused_span {
+            let smaller = next_smaller_chunk(chunk_size);
+            if let Ok(u) = &res {
+                diag(&format!("media proxy id={id} upstream {} for a {chunk_size}-byte span; retrying with {smaller}", u.status));
+            }
+            chunk_size = smaller;
+            chunk.store(smaller, Ordering::Relaxed);
+            continue;
+        }
+        capped = cap;
+        up = Some(res);
+        break;
+    }
+    let up = match up {
+        Some(Ok(u)) => u,
+        Some(Err(e)) => {
             diag(&format!("media proxy id={id} upstream error: {e}"));
             return write_simple(sock, 502, format!("{{\"error\":\"{}\"}}", escape(&e.to_string())).as_bytes(), "application/json", keep_alive).await;
+        }
+        None => {
+            diag(&format!("media proxy id={id} upstream error: no attempt"));
+            return write_simple(sock, 502, b"{\"error\":\"upstream unavailable\"}", "application/json", keep_alive).await;
         }
     };
     if up.status == 403 || up.status == 410 {
@@ -355,6 +397,17 @@ async fn handle_one(sock: &mut TcpStream, targets: &Arc<Mutex<HashMap<String, Pr
 /// Largest span one upstream range request may cover (see module docs).
 pub const UPSTREAM_RANGE_CHUNK: u64 = 8 * 1024 * 1024;
 
+/// Smallest span the adaptive range cap shrinks to.
+pub const MIN_RANGE_CHUNK: u64 = 256 * 1024;
+
+/// The next smaller span to try when an upstream refuses the current one:
+/// straight to 1 MB (the span a phone's range-limited URLs accepted), then
+/// a quarter of the current span, never below [`MIN_RANGE_CHUNK`].
+fn next_smaller_chunk(chunk: u64) -> u64 {
+    let next = if chunk > 1024 * 1024 { 1024 * 1024 } else { chunk / 4 };
+    next.max(MIN_RANGE_CHUNK)
+}
+
 /// A bounded span `[start, end]` (inclusive) the proxy asks upstream for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct CappedRange {
@@ -362,11 +415,12 @@ struct CappedRange {
     end: u64,
 }
 
-/// Caps a client `Range` header for the upstream request. Returns the
-/// header to send and the span it covers, or `None` to pass the client's
-/// header through unchanged (no range, a small range, a suffix or
-/// multi-range — none of which a media element sends for playback).
-fn cap_range_header(range: Option<&str>) -> Option<(String, CappedRange)> {
+/// Caps a client `Range` header for the upstream request to at most
+/// `chunk` bytes. Returns the header to send and the span it covers, or
+/// `None` to pass the client's header through unchanged (no range, a
+/// range that already fits `chunk`, a suffix or multi-range — none of
+/// which a media element sends for playback).
+fn cap_range_header(range: Option<&str>, chunk: u64) -> Option<(String, CappedRange)> {
     let spec = range?.trim().strip_prefix("bytes=")?;
     if spec.contains(',') {
         return None;
@@ -377,13 +431,13 @@ fn cap_range_header(range: Option<&str>) -> Option<(String, CappedRange)> {
     }
     let start: u64 = start_s.trim().parse().ok()?;
     if let Ok(end) = end_s.trim().parse::<u64>() {
-        if end < start || end - start + 1 <= UPSTREAM_RANGE_CHUNK {
+        if end < start || end - start + 1 <= chunk {
             return None;
         }
     } else if !end_s.trim().is_empty() {
         return None; // unparseable end: pass through
     }
-    let end = start + UPSTREAM_RANGE_CHUNK - 1;
+    let end = start + chunk - 1;
     Some((format!("bytes={start}-{end}"), CappedRange { start, end }))
 }
 
@@ -826,17 +880,58 @@ mod tests {
 
     #[test]
     fn cap_range_header_bounds_open_and_large_ranges_only() {
-        let (h, span) = cap_range_header(Some("bytes=0-")).unwrap();
-        assert_eq!(h, format!("bytes=0-{}", UPSTREAM_RANGE_CHUNK - 1));
-        assert_eq!(span, CappedRange { start: 0, end: UPSTREAM_RANGE_CHUNK - 1 });
-        let (h, _) = cap_range_header(Some("bytes=1000-99999999")).unwrap();
-        assert_eq!(h, format!("bytes=1000-{}", 1000 + UPSTREAM_RANGE_CHUNK - 1));
+        let chunk = UPSTREAM_RANGE_CHUNK;
+        let (h, span) = cap_range_header(Some("bytes=0-"), chunk).unwrap();
+        assert_eq!(h, format!("bytes=0-{}", chunk - 1));
+        assert_eq!(span, CappedRange { start: 0, end: chunk - 1 });
+        let (h, _) = cap_range_header(Some("bytes=1000-99999999"), chunk).unwrap();
+        assert_eq!(h, format!("bytes=1000-{}", 1000 + chunk - 1));
+        // A smaller chunk caps the same open range to that chunk.
+        let (h, span) = cap_range_header(Some("bytes=0-"), 1024 * 1024).unwrap();
+        assert_eq!(h, "bytes=0-1048575");
+        assert_eq!(span, CappedRange { start: 0, end: 1024 * 1024 - 1 });
         // Small, suffix, multi and absent ranges pass through.
-        assert!(cap_range_header(Some("bytes=0-99")).is_none());
-        assert!(cap_range_header(Some("bytes=-500")).is_none());
-        assert!(cap_range_header(Some("bytes=0-99,200-299")).is_none());
-        assert!(cap_range_header(Some("bytes=abc-")).is_none());
-        assert!(cap_range_header(None).is_none());
+        assert!(cap_range_header(Some("bytes=0-99"), chunk).is_none());
+        assert!(cap_range_header(Some("bytes=-500"), chunk).is_none());
+        assert!(cap_range_header(Some("bytes=0-99,200-299"), chunk).is_none());
+        assert!(cap_range_header(Some("bytes=abc-"), chunk).is_none());
+        assert!(cap_range_header(None, chunk).is_none());
+    }
+
+    #[test]
+    fn next_smaller_chunk_steps_down_to_the_minimum() {
+        assert_eq!(next_smaller_chunk(UPSTREAM_RANGE_CHUNK), 1024 * 1024);
+        assert_eq!(next_smaller_chunk(1024 * 1024), MIN_RANGE_CHUNK);
+        assert_eq!(next_smaller_chunk(MIN_RANGE_CHUNK), MIN_RANGE_CHUNK);
+    }
+
+    #[tokio::test]
+    async fn refused_capped_span_is_retried_with_a_smaller_span() {
+        // The phone's carrier: googlevideo 403s an 8 MB-capped span but
+        // serves the 1 MB one. The proxy must step down on the same URL
+        // and answer the client a real 206 instead of stream_expired.
+        let upstream = start_upstream(|req| {
+            let lower = req.to_ascii_lowercase();
+            let range = lower.lines().find_map(|l| l.strip_prefix("range: ").map(str::to_owned)).unwrap_or_default();
+            let span = range.strip_prefix("bytes=").and_then(|s| s.split_once('-')).and_then(|(a, b)| Some(b.trim().parse::<u64>().ok()? - a.trim().parse::<u64>().ok()? + 1));
+            if span.is_some_and(|n| n > 1024 * 1024) {
+                return b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
+            }
+            let body = "z".repeat(100);
+            format!("HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Length: 100\r\nContent-Range: bytes 0-99/20000000\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n{body}").into_bytes()
+        })
+        .await;
+        let proxy = proxy_for_test();
+        proxy.register("video", ProxyTarget { url: upstream.clone(), user_agent: "UA".into(), referer: None });
+        let url = proxy.media_url_for("video", &ProxyTarget { url: upstream, user_agent: "UA".into(), referer: None });
+        let path = url.strip_prefix(&proxy.base_url()).unwrap();
+        let resp = raw_request(proxy.addr, &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-\r\n\r\n")).await;
+        let text = String::from_utf8_lossy(&resp);
+        assert!(text.starts_with("HTTP/1.1 206 Partial Content"), "{}", &text[..80.min(text.len())]);
+        assert!(text.ends_with(&"z".repeat(100)));
+        // The working span is remembered: the next capped request goes
+        // straight for 1 MB (no second 8 MB refusal).
+        assert_eq!(proxy.chunk.load(Ordering::Relaxed), 1024 * 1024);
     }
 
     #[tokio::test]

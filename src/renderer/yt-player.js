@@ -1341,7 +1341,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
         .then(async (res) => {
           let bytes = null;
           try { bytes = (await res.arrayBuffer()).byteLength; } catch { /* body unreadable */ }
-          noteAttempt("probe", { status: res.status, type: res.headers.get("content-type") || "", bytes, url: urlOriginOf(url) });
+          noteAttempt("probe", { status: res.status, contentType: res.headers.get("content-type") || "", bytes, url: urlOriginOf(url) });
         })
         .catch((e) => noteAttempt("probe", { error: `${e?.name || "Error"}: ${e?.message || e}`, url: urlOriginOf(url) }));
     } catch { /* ignore */ }
