@@ -520,3 +520,61 @@ test("sponsorFetchNeeded: live toggle-on fetches only when segments are missing"
   assert.equal(player.sponsorFetchNeeded(false, [], null, "v1"), false);
   assert.equal(player.sponsorFetchNeeded(true, [], null, null), false);
 });
+
+test("mseStallFallback: buffered but no first frame falls back, slow network does not", () => {
+  const f = player.mseStallFallback;
+  // Data arrived (2s+ buffered) but the decoder never presented a
+  // frame in 10s: MSE decode is broken here, src-swap fallback.
+  assert.equal(f({ mode: "mse", firstFrameSeen: false, stallMs: 10000, bufferedAhead: 5 }), true);
+  // Slow connection: nothing buffered yet, pump/fetch guards own it.
+  assert.equal(f({ mode: "mse", firstFrameSeen: false, stallMs: 30000, bufferedAhead: 0 }), false);
+  // Still inside the grace window (downshift gets its chance first).
+  assert.equal(f({ mode: "mse", firstFrameSeen: false, stallMs: 6000, bufferedAhead: 5 }), false);
+  // After the first frame a stall is a network stall, not decode.
+  assert.equal(f({ mode: "mse", firstFrameSeen: true, stallMs: 30000, bufferedAhead: 5 }), false);
+  assert.equal(f({ mode: "proxy", firstFrameSeen: false, stallMs: 30000, bufferedAhead: 5 }), false);
+});
+
+test("readBoundedSpan reads only the span and cancels the rest", async () => {
+  let cancelled = false;
+  const chunks = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6, 7, 8])];
+  const res = {
+    body: {
+      getReader: () => ({
+        read: async () => chunks.length
+          ? { done: false, value: chunks.shift() }
+          : { done: true },
+        cancel: async () => { cancelled = true; },
+        releaseLock: () => {},
+      }),
+    },
+  };
+  const out = await player.readBoundedSpan(res, 4);
+  assert.deepEqual([...out], [1, 2, 3, 4]);
+  assert.equal(cancelled, true);
+});
+
+test("android start: connection + memory pick the instant first rendition", () => {
+  const cap = player.startCapForConnection;
+  assert.deepEqual(cap(null, null, true), { cap: 480, preferHeight: 480 });
+  assert.deepEqual(cap(null, { effectiveType: "2g", downlink: 0.1 }, true), { cap: 240, preferHeight: 240 });
+  assert.deepEqual(cap(null, { effectiveType: "3g", downlink: 1 }, true), { cap: 360, preferHeight: 360 });
+  assert.deepEqual(cap({ kbps: 9000, samples: 3 }, { effectiveType: "4g", downlink: 20 }, true),
+    { cap: 720, preferHeight: 720 });
+  // Pessimistic signal wins both ways.
+  assert.deepEqual(cap({ kbps: 9000, samples: 3 }, { effectiveType: "4g", downlink: 1 }, true),
+    { cap: 240, preferHeight: 240 });
+  assert.deepEqual(cap({ kbps: 700, samples: 3 }, { effectiveType: "4g", downlink: 20 }, true),
+    { cap: 240, preferHeight: 240 });
+  assert.deepEqual(cap({ kbps: 3000, samples: 3 }, { effectiveType: "4g", downlink: 10 }, true),
+    { cap: 480, preferHeight: 480 });
+  // Desktop keeps the memory-only plan.
+  assert.deepEqual(cap(null, { effectiveType: "2g", downlink: 0.1 }, false),
+    { cap: 720, preferHeight: 720 });
+  // Fast ramp: seamless climb once the buffer proves the link.
+  const base = { seamless: true, fastRamp: true, currentTime: 5, duration: 600 };
+  assert.equal(player.shouldRamp({ ...base, playedSecs: 1, bufferedAhead: 4 }), true);
+  assert.equal(player.shouldRamp({ ...base, playedSecs: 6, bufferedAhead: 2.5 }), true);
+  assert.equal(player.shouldRamp({ ...base, playedSecs: 1, bufferedAhead: 2 }), false);
+  assert.equal(player.shouldRamp({ ...base, seamless: false, playedSecs: 1, bufferedAhead: 4 }), false);
+});

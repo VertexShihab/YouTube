@@ -144,3 +144,21 @@ test("channel row avatars are eager for the visible first chips", () => {
   assert.equal((html.match(/loading="eager"/g) || []).length, 12);
   assert.equal((html.match(/loading="lazy"/g) || []).length, 3);
 });
+
+test("progressive paint: pending half stays skeleton, never an empty state", () => {
+  const v = (id) => ({ id, title: "V " + id, channelName: "C", thumbnails: [] });
+  // Channels landed first: row paints, feed is skeleton.
+  const channelsFirst = subs.renderSubscriptionsPage({
+    channels: [channel()], videos: [], feedPending: true,
+  });
+  assert.ok(channelsFirst.includes("yt-sub-chip"));
+  assert.ok(channelsFirst.includes('aria-busy="true"'));
+  assert.ok(!channelsFirst.includes("No subscription videos yet"));
+  // Feed landed first: cards paint, channel row is skeleton.
+  const feedFirst = subs.renderSubscriptionsPage({
+    channels: [], videos: [v("a")], channelsPending: true,
+  });
+  assert.ok(feedFirst.includes('data-video-id="a"'));
+  assert.ok(feedFirst.includes('aria-busy="true"'));
+  assert.ok(!feedFirst.includes("yt-sub-chip\""));
+});

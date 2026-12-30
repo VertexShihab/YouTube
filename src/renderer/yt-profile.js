@@ -49,6 +49,21 @@ function profilePhotoImg(photo, cls, name, extra = "") {
   );
 }
 
+const cleanProfileCount = (v) => (Number.isFinite(v) ? Math.max(0, Math.floor(v)) : null);
+
+/** The stats strip alone, so counts landing after the first
+ *  paint can insert/update it in place. "" when no counts. */
+export function renderProfileStats(counts = {}) {
+  const stats = STATS.filter((st) => cleanProfileCount(counts[st.countKey]) !== null)
+    .map(
+      (st) =>
+        `<a class="yt-profile-stat" href="${st.hash}"><span class="yt-profile-stat-num">${cleanProfileCount(counts[st.countKey])}</span>` +
+        `<span class="yt-profile-stat-label">${escapeHtml(st.label)}</span></a>`
+    )
+    .join("");
+  return stats ? `<div class="yt-profile-stats">${stats}</div>` : "";
+}
+
 /** Profile markup. account: yt_account info; counts optional. */
 export function renderProfilePage(account, counts = {}, opts = {}) {
   const s = account || {};
@@ -75,13 +90,7 @@ export function renderProfilePage(account, counts = {}, opts = {}) {
         `</div></div>`
       : "";
   const cleanCount = (v) => (Number.isFinite(v) ? Math.max(0, Math.floor(v)) : null);
-  const stats = STATS.filter((st) => cleanCount(counts[st.countKey]) !== null)
-    .map(
-      (st) =>
-        `<a class="yt-profile-stat" href="${st.hash}"><span class="yt-profile-stat-num">${cleanCount(counts[st.countKey])}</span>` +
-        `<span class="yt-profile-stat-label">${escapeHtml(st.label)}</span></a>`
-    )
-    .join("");
+  const stats = renderProfileStats(counts);
   const rows = MENU.map((item) => {
     const count = item.countKey ? cleanCount(counts[item.countKey]) : null;
     return (
@@ -105,7 +114,7 @@ export function renderProfilePage(account, counts = {}, opts = {}) {
     `</div>` +
     `<button type="button" class="yt-btn" id="yt-profile-signout">Sign out</button>` +
     `</div>` +
-    (stats ? `<div class="yt-profile-stats">${stats}</div>` : "") +
+    stats +
     switchRows +
     `<div class="yt-profile-group"><div class="yt-profile-group-title">Your library</div>` +
     `<div class="menu yt-profile-menu">${rows}</div></div>` +
@@ -190,9 +199,50 @@ export function wireProfileAvatarFallback(root) {
   });
 }
 
+/** Counts landing after the progressive first paint: update the
+ *  stats strip and menu count badges in place instead of
+ *  repainting the whole page under the user. */
+export function updateProfileCounts(root, counts = {}) {
+  if (!root?.querySelector) return;
+  const statsHtml = renderProfileStats(counts);
+  const existing = root.querySelector(".yt-profile-stats");
+  if (statsHtml && !existing) {
+    root.querySelector(".yt-profile-hero")?.insertAdjacentHTML("afterend", statsHtml);
+  } else if (statsHtml && existing) {
+    for (const st of STATS) {
+      const n = cleanProfileCount(counts[st.countKey]);
+      const num = existing.querySelector(`a[href="${st.hash}"] .yt-profile-stat-num`);
+      if (num && n !== null) num.textContent = String(n);
+    }
+  }
+  for (const item of MENU) {
+    if (!item.countKey) continue;
+    const n = cleanProfileCount(counts[item.countKey]);
+    if (n === null) continue;
+    const row = root.querySelector(`.yt-profile-menu a.menu-item[href="${item.hash}"]`);
+    if (!row) continue;
+    let badge = row.querySelector(".yt-profile-count");
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "yt-profile-count";
+      const arrow = row.querySelector(".mi-arrow");
+      if (arrow) arrow.before(badge);
+      else row.appendChild(badge);
+    }
+    badge.textContent = String(n);
+  }
+}
+
 let mountSeq = 0;
 
-/** Mounts the profile page. deps: {youtube, onSignIn, onSignOut} */
+/** Mounts the profile page. deps: {youtube, onSignIn, onSignOut,
+ *  accountHint, signedInHint}. Progressive: status, account and
+ *  library all start together (they used to run status first,
+ *  then wait on the slowest of library/account before painting
+ *  anything); the disk account hint paints instantly, counts
+ *  update in place when the library lands, and the full account
+ *  repaint only happens if it actually differs and the user has
+ *  not already started an account action on the first paint. */
 export async function mountProfile(root, deps = {}) {
   const seq = ++mountSeq;
   const current = () => {
@@ -204,12 +254,150 @@ export async function mountProfile(root, deps = {}) {
   // Incognito/queue/sign-out/switch re-mount in place: keep the
   // painted profile until the fresh one lands, no skeleton flash.
   const keepPainted = !!root.querySelector?.(".yt-profile-hero");
-  if (!keepPainted) root.innerHTML = skeletonProfilePage();
+  const hint = !keepPainted && deps.signedInHint !== false
+    && (deps.accountHint?.name || deps.accountHint?.photo)
+    ? deps.accountHint : null;
+
+  let painted = keepPainted;
+  let paintedKey = "";
+  let interacted = false;
+  let account = null;
+  let counts = {};
+  let countsKnown = false;
+  const accountKey = (a) => JSON.stringify([
+    a?.name || a?.channel || "", a?.handle || "", a?.email || "", a?.photo || "",
+    (a?.channels || []).map((c) => `${c.pageId || ""}:${c.selected ? 1 : 0}`),
+  ]);
+
+  const paintProfile = (accountLike, { entered = false } = {}) => {
+    if (!current()) return;
+    root.innerHTML = renderProfilePage(accountLike, counts, {
+      incognito: isIncognito(), queueCount: youtubeQueue.length,
+    });
+    if ((entered || keepPainted) && root.firstElementChild) {
+      root.firstElementChild.dataset.pageEntered = "1";
+    }
+    paintPage(root);
+    wireProfileAvatarFallback(root);
+    painted = true;
+    paintedKey = accountKey(accountLike);
+    // One account operation at a time: a second channel click,
+    // sign-out or incognito toggle mid-switch races the backend
+    // session and the remount.
+    let busy = false;
+    const setBusy = (on) => {
+      busy = on;
+      root.querySelectorAll("[data-switch-channel], #yt-profile-signout, #yt-profile-incognito, #yt-profile-queue-clear")
+        .forEach((el) => { if (!el.dataset.keepDisabled) el.disabled = on; });
+    };
+    root.querySelectorAll("[data-switch-channel][disabled]").forEach((el) => { el.dataset.keepDisabled = "1"; });
+    root.querySelectorAll("[data-switch-channel]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const ch = ((account || accountLike)?.channels || [])[Number(btn.dataset.switchChannel)];
+        if (!ch || ch.selected || busy) return;
+        interacted = true;
+        setBusy(true);
+        try {
+          await api.switchChannel(ch.pageId ?? null);
+          toast(`Switched to ${ch.name}`);
+          deps.onSwitchChannel?.();
+          mountProfile(root, deps);
+        } catch (e) {
+          setBusy(false);
+          toast(e?.message || "Could not switch channel");
+        }
+      });
+    });
+    root.querySelector("#yt-profile-incognito")?.addEventListener("click", () => {
+      if (busy) return;
+      interacted = true;
+      const on = setIncognito(!isIncognito());
+      if (on) {
+        // Clear synchronously: the backend call is async, and the
+        // remount below must not paint pre-incognito copies.
+        try {
+          pageCache.clear();
+          watchCache.clear();
+          videoMeta.clear();
+          bumpCacheEpoch();
+          clearLocalCaches(localStorage);
+        } catch { /* storage blocked */ }
+      }
+      toast(on ? "Incognito on — nothing will be recorded" : "Incognito off");
+      deps.onIncognitoToggle?.(on);
+      mountProfile(root, deps);
+    });
+    root.querySelector("#yt-profile-queue-clear")?.addEventListener("click", () => {
+      if (busy) return;
+      interacted = true;
+      youtubeQueue.clear();
+      toast("Queue cleared");
+      mountProfile(root, deps);
+    });
+    root.querySelector("#yt-profile-signout")?.addEventListener("click", async () => {
+      if (busy) return;
+      interacted = true;
+      setBusy(true);
+      const ok = await confirmModal({
+        title: "Sign out?",
+        body: "Your feed, subscriptions and history will need sign-in again. Downloads stay on this device.",
+        confirmLabel: "Sign out",
+      });
+      if (!ok) { setBusy(false); return; }
+      try {
+        await api.logout();
+      } catch { /* ignore */ }
+      deps.onSignOut?.();
+      toast("Signed out");
+      mountProfile(root, deps);
+    });
+  };
+
+  if (hint) paintProfile(hint);
+  else if (!keepPainted) root.innerHTML = skeletonProfilePage();
+
+  // Signed-in hint false may just mean "not known yet" (cold
+  // start before the status round trip): reads start at once
+  // when likely signed in, otherwise as soon as status confirms
+  // it — never skipped for a signed-in page.
+  const statusPromise = api.status();
+  let accountPromise = null;
+  let libraryPromise = null;
+  const startSignedInReads = () => {
+    if (accountPromise) return;
+    accountPromise = api.account ? api.account() : Promise.resolve(null);
+    libraryPromise = api.library();
+    libraryPromise.then((lib) => {
+      if (!lib) return;
+      counts = {
+        history: (lib.history || []).length,
+        playlists: (lib.playlists || []).length,
+        liked: (lib.liked || []).length,
+        watchLater: (lib.watchLater || []).length,
+        yourVideos: (lib.yourVideos || []).length,
+      };
+      countsKnown = true;
+      if (painted && current()) updateProfileCounts(root, counts);
+    }, () => { /* counts are a nicety; the page renders without them */ });
+    accountPromise.then((acc) => {
+      if (!acc?.signedIn) return;
+      account = acc;
+      if (!current()) return;
+      if (!painted) paintProfile(acc);
+      else if (!interacted && accountKey(acc) !== paintedKey) {
+        paintProfile(acc, { entered: true });
+        if (countsKnown) updateProfileCounts(root, counts);
+      }
+    }, () => { /* status paint below still works */ });
+  };
+  if (deps.signedInHint !== false) startSignedInReads();
+
   let status;
   try {
-    status = await api.status();
+    status = await statusPromise;
   } catch (e) {
     if (!current()) return;
+    if (painted) { toast("Profile could not refresh"); return; }
     root.innerHTML = `<div class="yt-page">${errorState({ message: e?.message || "", offline: isOfflineError(e) })}</div>`;
     wireStateActions(root, { onRetry: () => mountProfile(root, deps) });
     return;
@@ -236,94 +424,20 @@ export async function mountProfile(root, deps = {}) {
     root.querySelector(".yt-page")?.appendChild(diag);
     return;
   }
-  // Counts are a nicety; the page renders without them if the
-  // library fetch fails. Counts and account fetch in parallel
-  // (they were serial, holding the skeleton for both round trips).
-  const [libResult, accountResult] = await Promise.allSettled([
-    api.library(),
-    api.account ? api.account() : Promise.resolve(null),
-  ]);
-  let counts = {};
-  if (libResult.status === "fulfilled") {
-    const lib = libResult.value || {};
-    counts = {
-      history: (lib.history || []).length,
-      playlists: (lib.playlists || []).length,
-      liked: (lib.liked || []).length,
-      watchLater: (lib.watchLater || []).length,
-      yourVideos: (lib.yourVideos || []).length,
-    };
+  startSignedInReads();
+  // Signed in confirmed: paint from whatever is already here
+  // (account if it landed, else the status channel) instead of
+  // waiting for the library; counts fill in when they land.
+  if (!painted) {
+    const acc = await Promise.race([
+      accountPromise.catch(() => null),
+      Promise.resolve(account),
+    ]);
+    if (!current()) return;
+    if (!painted) paintProfile(acc?.signedIn ? acc : status);
   }
-  const account = accountResult.status === "fulfilled" ? accountResult.value : null;
-  if (!current()) return;
-  root.innerHTML = renderProfilePage(account?.signedIn ? account : status, counts, { incognito: isIncognito(), queueCount: youtubeQueue.length });
-  if (keepPainted && root.firstElementChild) root.firstElementChild.dataset.pageEntered = "1";
-  paintPage(root);
-  wireProfileAvatarFallback(root);
-  // One account operation at a time: a second channel click,
-  // sign-out or incognito toggle mid-switch races the backend
-  // session and the remount.
-  let busy = false;
-  const setBusy = (on) => {
-    busy = on;
-    root.querySelectorAll("[data-switch-channel], #yt-profile-signout, #yt-profile-incognito, #yt-profile-queue-clear")
-      .forEach((el) => { if (!el.dataset.keepDisabled) el.disabled = on; });
-  };
-  root.querySelectorAll("[data-switch-channel][disabled]").forEach((el) => { el.dataset.keepDisabled = "1"; });
-  root.querySelectorAll("[data-switch-channel]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const ch = (account?.channels || [])[Number(btn.dataset.switchChannel)];
-      if (!ch || ch.selected || busy) return;
-      setBusy(true);
-      try {
-        await api.switchChannel(ch.pageId ?? null);
-        toast(`Switched to ${ch.name}`);
-        deps.onSwitchChannel?.();
-        mountProfile(root, deps);
-      } catch (e) {
-        setBusy(false);
-        toast(e?.message || "Could not switch channel");
-      }
-    });
-  });
-  root.querySelector("#yt-profile-incognito")?.addEventListener("click", () => {
-    if (busy) return;
-    const on = setIncognito(!isIncognito());
-    if (on) {
-      // Clear synchronously: the backend call is async, and the
-      // remount below must not paint pre-incognito copies.
-      try {
-        pageCache.clear();
-        watchCache.clear();
-        videoMeta.clear();
-        bumpCacheEpoch();
-        clearLocalCaches(localStorage);
-      } catch { /* storage blocked */ }
-    }
-    toast(on ? "Incognito on — nothing will be recorded" : "Incognito off");
-    deps.onIncognitoToggle?.(on);
-    mountProfile(root, deps);
-  });
-  root.querySelector("#yt-profile-queue-clear")?.addEventListener("click", () => {
-    if (busy) return;
-    youtubeQueue.clear();
-    toast("Queue cleared");
-    mountProfile(root, deps);
-  });
-  root.querySelector("#yt-profile-signout")?.addEventListener("click", async () => {
-    if (busy) return;
-    setBusy(true);
-    const ok = await confirmModal({
-      title: "Sign out?",
-      body: "Your feed, subscriptions and history will need sign-in again. Downloads stay on this device.",
-      confirmLabel: "Sign out",
-    });
-    if (!ok) { setBusy(false); return; }
-    try {
-      await api.logout();
-    } catch { /* ignore */ }
-    deps.onSignOut?.();
-    toast("Signed out");
-    mountProfile(root, deps);
-  });
+  // Settle the rest so a slow library/account still lands its
+  // in-place update, but nothing above waited on it to paint.
+  await Promise.allSettled([accountPromise, libraryPromise]);
+  if (painted && countsKnown && current()) updateProfileCounts(root, counts);
 }

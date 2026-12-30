@@ -19,6 +19,17 @@ use crate::youtube::sanitize::strip_ads;
 use crate::youtube::session::Session;
 use crate::youtube::sponsorblock;
 
+/// Cap on the related-videos home-feed fallback when /next came
+/// back with no related list. Desktop keeps 2.5s; Android 250ms —
+/// Up next is below the player on a phone and must not hold the
+/// first frame. A fast answer still fills the column as before.
+const RELATED_FALLBACK_CAP_MS: u64 = if cfg!(target_os = "android") { 250 } else { 2500 };
+
+/// Cap on the SponsorBlock fetch, which runs beside the stream
+/// resolve: desktop 1.5s, Android 350ms. Segments are an extra;
+/// on a phone a slow third-party answer must not delay play.
+const SPONSOR_CAP_MS: u64 = if cfg!(target_os = "android") { 350 } else { 1500 };
+
 /// Parses video details from a `/next` (watch) response.
 pub fn parse_watch_details(resp: &Value, video_id: &str) -> VideoDetails {
     let mut details = VideoDetails { id: video_id.to_owned(), ..Default::default() };
@@ -406,7 +417,7 @@ pub async fn watch_with_options(client: &InnertubeClient, http: &reqwest::Client
             if sponsorblock {
                 // SponsorBlock is a third-party extra: never let a
                 // slow answer hold the first frame hostage.
-                tokio::time::timeout(std::time::Duration::from_millis(1500), sponsorblock::segments(http, video_id))
+                tokio::time::timeout(std::time::Duration::from_millis(SPONSOR_CAP_MS), sponsorblock::segments(http, video_id))
                     .await
                     .ok()
                     .and_then(|r| r.ok())
@@ -458,7 +469,7 @@ pub async fn watch_with_options(client: &InnertubeClient, http: &reqwest::Client
         // Never a blank Up next column: fall back to the home feed,
         // but bounded — Up next must not delay the first frame.
         let home_res = tokio::time::timeout(
-            std::time::Duration::from_millis(2500),
+            std::time::Duration::from_millis(RELATED_FALLBACK_CAP_MS),
             crate::youtube::home::home(client, session),
         )
         .await;

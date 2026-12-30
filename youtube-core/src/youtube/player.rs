@@ -38,6 +38,15 @@ use crate::youtube::error::YtError;
 use crate::youtube::innertube::{is_login_required, playability_reason, InnertubeClient};
 use crate::youtube::jsc::{Player, Script, Solver};
 use crate::youtube::models::{AudioFormatChoice, AudioTrack, ByteRange, Storyboard, StoryboardLevel, StreamChoice, Subtitle, VideoDetails};
+
+/// Cap on the optional WEB supplements (VP9 ladder, ASR captions)
+/// that run beside / after the primary stream resolve. Desktop
+/// keeps 4s; Android gets a 350ms grace window only — the primary
+/// H.264 ladder is what the phone starts on (hardware decode), so
+/// a slow WEB answer must not hold the first frame hostage. A
+/// fast answer still merges exactly as before; a slow one is
+/// dropped for this resolve rather than serially waited on.
+const SUPPLEMENT_CAP_MS: u64 = if cfg!(target_os = "android") { 350 } else { 4000 };
 use crate::youtube::parse;
 use crate::youtube::sanitize::strip_ads;
 use crate::youtube::session::Session;
@@ -246,10 +255,17 @@ async fn supplement_captions(
     if info.subtitles.iter().any(|s| s.kind == "asr") {
         return;
     }
+    // Android: this call runs serially after the primary ladder
+    // won, so even a capped wait is pure first-frame delay. The
+    // parallel VP9 fetch already merges captions when WEB answers
+    // inside the grace window; a slower answer is not chased.
+    if cfg!(target_os = "android") {
+        return;
+    }
     // Captions are an extra, never worth holding the first frame
     // hostage to a slow WEB answer (same cap as the VP9 fetch).
     let call = player_raw(client, &WEB, video_id, session);
-    if let Ok(Ok(resp)) = tokio::time::timeout(std::time::Duration::from_secs(4), call).await {
+    if let Ok(Ok(resp)) = tokio::time::timeout(std::time::Duration::from_millis(SUPPLEMENT_CAP_MS), call).await {
         if playability_status(&resp) == "OK" {
             let extra = extract_subtitles(&resp);
             if !extra.is_empty() {
@@ -342,7 +358,7 @@ pub fn merge_vp9_streams(existing: Vec<StreamChoice>, web: Vec<StreamChoice>) ->
 
 /// After a VISIONOS/ANDROID win (H.264 only),
 /// ask WEB for its VP9/AV1 ladder and merge it in. One extra
-/// player call plus solver work, capped at 4s; any failure or
+/// player call plus solver work, capped (SUPPLEMENT_CAP_MS); any failure or
 /// timeout keeps the primary ladder untouched, so playback never
 /// depends on this succeeding. Captions from the same WEB
 /// response are merged too, saving the separate caption call.
@@ -405,7 +421,7 @@ async fn fetch_vp9(
         }
         streams.map(|s| (s, captions))
     };
-    tokio::time::timeout(std::time::Duration::from_secs(4), work).await.ok().flatten()
+    tokio::time::timeout(std::time::Duration::from_millis(SUPPLEMENT_CAP_MS), work).await.ok().flatten()
 }
 
 /// Applies a parallel VP9 fetch. Returns whether the WEB client

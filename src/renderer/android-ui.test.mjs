@@ -253,3 +253,36 @@ test("beta.8: nav hide selectors need the rvx class on Android too", () => {
   const android = readFileSync(new URL("./styles-android.css", import.meta.url), "utf8");
   assert.match(android, /html\.android \*::-webkit-scrollbar/);
 });
+
+test("Android eager budget: first screen only, desktop unchanged", async () => {
+  const videos = Array.from({ length: 10 }, (_, i) => video("e" + i, {
+    thumbnails: [
+      { url: `https://i/e${i}-360.jpg`, width: 360, height: 202 },
+      { url: `https://i/e${i}-720.jpg`, width: 720, height: 404 },
+    ],
+    channelThumbnails: [{ url: "https://yt3/a=s88", width: 88, height: 88 }],
+  }));
+  const count = (html, re) => (html.match(re) || []).length;
+  try {
+    platform.setPlatform("android");
+    const shelf = home.renderShelf({ title: "S", videos }, 0, { eagerFirstRow: true });
+    // 2 thumbs + 2 avatars eager, only the first thumb high priority.
+    assert.equal(count(shelf, /loading="eager"/g), 4);
+    assert.equal(count(shelf, /fetchpriority="high"/g), 1);
+    // Android sizes under-declare so DPR does not pull 1280w thumbs.
+    assert.ok(shelf.includes('sizes="(max-width: 820px) 58vw'), "android card sizes");
+    const search = await import("./yt-search.js");
+    const page = search.renderSearchPage({ videos, channels: [], playlists: [] }, "q");
+    assert.equal(count(page, /fetchpriority="high"/g), 1, "search: one high priority");
+    const subs = await import("./yt-subscriptions.js");
+    const subsPage = subs.renderSubscriptionsPage({ channels: [], videos });
+    assert.equal(count(subsPage, /fetchpriority="high"/g), 1, "subs: one high priority");
+    assert.equal(count(subsPage, /loading="eager"/g), 4, "subs: 2 thumbs + 2 avatars");
+  } finally {
+    platform.setPlatform("windows");
+  }
+  const shelf = home.renderShelf({ title: "S", videos }, 0, { eagerFirstRow: true });
+  assert.equal(count(shelf, /loading="eager"/g), 16, "desktop first two rows eager");
+  assert.equal(count(shelf, /fetchpriority="high"/g), 4, "desktop first row priority");
+  assert.ok(shelf.includes('sizes="(max-width: 820px) 92vw'), "desktop sizes unchanged");
+});

@@ -13,7 +13,7 @@ import {
   escapeHtml, isIncognito, saveLocalSubscriptions, saveLocalPlaylists, saveLocalPlaylistVideos, bestThumbnail,
 } from "./yt-state.js";
 import { readDiskCache, LIBRARY_DISK_KEY, SUBSCRIPTIONS_DISK_KEY } from "./yt-cache.js";
-import { offlineBannerHtml, applyDeArrow, dedupeById, feedRouteCurrent, sentinelNear, MAX_CHAIN_PAGES, wireCardMenus } from "./yt-home.js";
+import { offlineBannerHtml, applyDeArrow, dedupeById, feedRouteCurrent, sentinelNear, MAX_CHAIN_PAGES, wireCardMenus, appendNodes } from "./yt-home.js";
 import { renderVideoRow } from "./yt-search.js";
 import { renderVideoCard, renderShortCard, wireHoverPreview } from "./yt-home.js";
 import {
@@ -27,6 +27,7 @@ import {
   toast,
 } from "./yt-shell.js";
 import { icon } from "./icons.js";
+import { eagerBudget } from "./yt-platform.js";
 export { renderDownloadItem, renderDownloadsPage, mountDownloads } from "./yt-downloads.js";
 
 /** A small video row (thumb, title, channel, duration). */
@@ -116,7 +117,7 @@ export function renderPlaylistBox(playlist, opts = {}) {
   );
 }
 export const renderPlaylistBoxes = (playlists) =>
-  dedupeById(playlists).map((pl, i) => renderPlaylistBox(pl, { eager: i < 8 })).join("");
+  dedupeById(playlists).map((pl, i) => renderPlaylistBox(pl, { eager: i < eagerBudget(8, 4) })).join("");
 
 /** One library section's body from an all-sections library object. */
 export function renderLibraryTab(library, tab) {
@@ -130,7 +131,7 @@ export function renderLibraryTab(library, tab) {
   }
   const videos = dedupeById(lib[active]);
   return videos.length
-    ? `<div class="yt-grid" id="yt-section-grid">${videos.map((v, i) => renderVideoCard(v, { eager: i < 4, href: active === "history" ? historyResumeHref(v) : undefined })).join("")}</div>`
+    ? `<div class="yt-grid" id="yt-section-grid">${videos.map((v, i) => renderVideoCard(v, { eager: i < eagerBudget(4, 2), priority: i < eagerBudget(4, 1), href: active === "history" ? historyResumeHref(v) : undefined })).join("")}</div>`
     : emptyState({ iconName: sectionMeta(active).iconName, title: TAB_EMPTY[active][0], sub: TAB_EMPTY[active][1] });
 }
 
@@ -162,7 +163,7 @@ export function renderLibraryPage(library, tab = "") {
 export function renderVideoSection(title, videos, emptyText = "Nothing here yet.") {
   const list = dedupeById(videos);
   const body = list.length
-    ? `<div class="yt-grid">${list.map((v, i) => renderVideoCard(v, { eager: i < 4 })).join("")}</div>`
+    ? `<div class="yt-grid">${list.map((v, i) => renderVideoCard(v, { eager: i < eagerBudget(4, 2), priority: i < eagerBudget(4, 1) })).join("")}</div>`
     : `<div class="yt-empty-small">${escapeHtml(emptyText)}</div>`;
   return `<section class="yt-library-section"><h2 class="yt-shelf-title">${escapeHtml(title)}</h2>${body}</section>`;
 }
@@ -243,7 +244,7 @@ export function renderHistoryGroups(groups, removeTokens = {}) {
       (g) =>
         `<section class="yt-history-group" data-history-group="${escapeHtml(g.title || "")}">` +
         (g.title ? `<h2 class="yt-history-group-title">${escapeHtml(g.title)}</h2>` : "") +
-        `<div class="yt-grid">${(g.videos || []).map((v) => renderHistoryItem(v, removeTokens, i++ < 4)).join("")}</div>` +
+        `<div class="yt-grid">${(g.videos || []).map((v) => renderHistoryItem(v, removeTokens, i++ < eagerBudget(4, 2))).join("")}</div>` +
         `</section>`
     )
     .join("");
@@ -303,7 +304,7 @@ export function renderPlaylistPage(page, playlistId = "") {
       ? `<div class="yt-search-results">${videos
           .map(
             (v, i) =>
-              `<div class="yt-playlist-row"><span class="yt-playlist-num">${i + 1}</span>${renderVideoRow(v, { eager: i < 3 })}</div>`
+              `<div class="yt-playlist-row"><span class="yt-playlist-num">${i + 1}</span>${renderVideoRow(v, { eager: i < eagerBudget(3, 2), priority: i < eagerBudget(3, 1) })}</div>`
           )
           .join("")}</div>`
       : emptyState({ iconName: "listView", title: "This playlist is empty", sub: "Videos added to this playlist will show up here." })) +
@@ -409,7 +410,7 @@ export function renderSubscriptionsPage(videos) {
     `<div class="yt-page yt-subscriptions">` +
     `<h1 class="yt-page-title">Subscriptions</h1>` +
     (list.length
-      ? `<div class="yt-grid">${list.map((v, i) => renderVideoCard(v, { eager: i < 4 })).join("")}</div>`
+      ? `<div class="yt-grid">${list.map((v, i) => renderVideoCard(v, { eager: i < eagerBudget(4, 2), priority: i < eagerBudget(4, 1) })).join("")}</div>`
       : emptyState({ iconName: "users", title: "No subscriptions yet", sub: "Latest videos from channels you subscribe to will show up here." })) +
     `</div>`
   );
@@ -422,7 +423,7 @@ export function renderShortsPage(shorts) {
     `<div class="yt-page yt-shorts">` +
     `<h1 class="yt-page-title">Shorts</h1>` +
     (list.length
-      ? `<div class="yt-shorts-grid">${list.map((v, i) => renderShortCard(v, { eager: i < 14 })).join("")}</div>`
+      ? `<div class="yt-shorts-grid">${list.map((v, i) => renderShortCard(v, { eager: i < eagerBudget(14, 2), priority: i < eagerBudget(14, 1) })).join("")}</div>`
       : emptyState({ iconName: "bolt", title: "No shorts right now", sub: "Shorts from your feed will show up here." })) +
     `</div>`
   );
@@ -624,7 +625,7 @@ function sectionBody(tab, page) {
   }
   const videos = dedupeById(page.videos);
   return videos.length
-    ? `<div class="yt-grid" id="yt-section-grid">${videos.map((v, i) => renderVideoCard(v, { eager: i < 4, href: tab === "history" ? historyResumeHref(v) : undefined })).join("")}</div>`
+    ? `<div class="yt-grid" id="yt-section-grid">${videos.map((v, i) => renderVideoCard(v, { eager: i < eagerBudget(4, 2), priority: i < eagerBudget(4, 1), href: tab === "history" ? historyResumeHref(v) : undefined })).join("")}</div>`
     : emptyState({ iconName: sectionMeta(tab).iconName, title: TAB_EMPTY[tab][0], sub: TAB_EMPTY[tab][1] });
 }
 
@@ -680,16 +681,11 @@ export async function mountLibrary(root, deps = {}, tab = "") {
     wireInfinite(root, pager, (items) => {
       const grid = root.querySelector("#yt-section-grid");
       if (!grid || !items.length) return;
-      grid.insertAdjacentHTML(
-        "beforeend",
+      const nodes = appendNodes(grid,
         section === "playlists"
           ? renderPlaylistBoxes(items)
-          : items.map((v) => renderVideoCard(v, { href: section === "history" ? historyResumeHref(v) : undefined })).join("")
-      );
-      paintPage(root);
-      wireCoverFallback(root);
-      wireHoverPreview(root, { api, onSave: deps.onSave });
-      applyDeArrow(root);
+          : items.map((v) => renderVideoCard(v, { href: section === "history" ? historyResumeHref(v) : undefined })).join(""));
+      nodes.forEach((node) => { wireCoverFallback(node); applyDeArrow(node); });
     });
   } catch (e) {
     if (!stillCurrent()) return;
@@ -743,8 +739,8 @@ export async function mountHistory(root, deps = {}) {
     };
     root.querySelector("#yt-history-search")?.addEventListener("input", applySearch);
 
-    const wireRemove = () => {
-      root.querySelectorAll("[data-remove-history]:not([data-wired])").forEach((btn) => {
+    const wireRemove = (scope = root) => {
+      scope.querySelectorAll("[data-remove-history]:not([data-wired])").forEach((btn) => {
         btn.dataset.wired = "1";
         btn.addEventListener("click", async (ev) => {
           ev.preventDefault();
@@ -797,6 +793,7 @@ export async function mountHistory(root, deps = {}) {
       // thumbnail img on each page (flicker + reload). New videos
       // join their existing group grid; new groups append whole.
       const holder = root.querySelector("#yt-history-groups");
+      const newNodes = [];
       if (holder) {
         const present = new Set([...holder.querySelectorAll("[data-history-id]")].map((el) => el.dataset.historyId));
         for (const group of historyGroupsOf(nextPage)) {
@@ -806,20 +803,17 @@ export async function mountHistory(root, deps = {}) {
           const section = [...holder.querySelectorAll(".yt-history-group")]
             .find((el) => el.dataset.historyGroup === (group.title || ""));
           if (section) {
-            section.querySelector(".yt-grid")?.insertAdjacentHTML(
-              "beforeend", fresh.map((v) => renderHistoryItem(v, removeTokens, false)).join(""));
+            const grid = section.querySelector(".yt-grid");
+            if (grid) newNodes.push(...appendNodes(grid, fresh.map((v) => renderHistoryItem(v, removeTokens, false)).join("")));
           } else {
-            holder.insertAdjacentHTML("beforeend", renderHistoryGroups([{ ...group, videos: fresh }], removeTokens));
+            newNodes.push(...appendNodes(holder, renderHistoryGroups([{ ...group, videos: fresh }], removeTokens)));
           }
         }
         const total = groups.reduce((n, g) => n + g.videos.length, 0);
         const hint = root.querySelector(".yt-section-hint");
         if (hint) hint.textContent = `Videos you watched · ${countLabel(total, "video")} loaded`;
       }
-      paintPage(root);
-      wireHoverPreview(root, { api, onSave: deps.onSave });
-      applyDeArrow(root);
-      wireRemove();
+      newNodes.forEach((node) => { applyDeArrow(node); wireRemove(node); });
       applySearch();
     });
   } catch (e) {
@@ -862,13 +856,9 @@ export async function mountPlaylist(root, playlistId, deps = {}) {
       }
       const list = root.querySelector(".yt-search-results");
       if (!list || !items.length) return;
-      list.insertAdjacentHTML(
-        "beforeend",
-        items.map((v) => `<div class="yt-playlist-row"><span class="yt-playlist-num">${++count}</span>${renderVideoRow(v)}</div>`).join("")
-      );
-      paintPage(root);
-      wireCardMenus(root, { api, onSave: deps.onSave });
-      applyDeArrow(root);
+      const nodes = appendNodes(list,
+        items.map((v) => `<div class="yt-playlist-row"><span class="yt-playlist-num">${++count}</span>${renderVideoRow(v)}</div>`).join(""));
+      nodes.forEach((node) => applyDeArrow(node));
     });
   } catch (e) {
     if (!feedRouteCurrent("playlist", playlistId)) return;

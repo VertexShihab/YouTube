@@ -8,8 +8,9 @@
 // backend with honest errors. Channel click opens the channel page.
 
 import { escapeHtml, bestThumbnail, saveLocalSubscriptions, listLocalSubscriptions, isIncognito } from "./yt-state.js";
-import { readDiskCache, SUBSCRIPTIONS_DISK_KEY } from "./yt-cache.js";
-import { renderVideoCard, wireHoverPreview, applyDeArrow, offlineBannerHtml, dedupeById, feedRouteCurrent, sentinelNear, MAX_CHAIN_PAGES } from "./yt-home.js";
+import { readDiskCache, SUBSCRIPTIONS_DISK_KEY, NOTIFICATIONS_DISK_KEY } from "./yt-cache.js";
+import { renderVideoCard, wireHoverPreview, applyDeArrow, offlineBannerHtml, dedupeById, feedRouteCurrent, sentinelNear, MAX_CHAIN_PAGES, appendNodes } from "./yt-home.js";
+import { eagerBudget } from "./yt-platform.js";
 export { sentinelNear, MAX_CHAIN_PAGES };
 import {
   emptyState, errorState, wireStateActions, isOfflineError,
@@ -157,7 +158,7 @@ export function renderChannelRow(channels) {
     `<a class="yt-sub-see-all" href="#/subscriptions/channels">See all</a></div>` +
     `<div class="yt-sub-row-wrap">` +
     `<button type="button" class="yt-sub-row-nav" data-row-nav="prev" aria-label="Scroll channels back">${icon("chevronLeft", 18)}</button>` +
-    `<div class="yt-sub-row">${list.map((c, i) => renderChannelChip(c, { eager: i < 12 })).join("")}` +
+    `<div class="yt-sub-row">${list.map((c, i) => renderChannelChip(c, { eager: i < eagerBudget(12, 6) })).join("")}` +
     `<a class="yt-sub-chip yt-sub-chip-all" href="#/subscriptions/channels"><span class="yt-sub-chip-ava yt-sub-chip-all-ava">${icon("users", 22)}</span><span class="yt-sub-chip-name">See all</span></a>` +
     `</div>` +
     `<button type="button" class="yt-sub-row-nav" data-row-nav="next" aria-label="Scroll channels forward">${icon("chevronRight", 18)}</button>` +
@@ -165,23 +166,26 @@ export function renderChannelRow(channels) {
   );
 }
 
-function videoCard(video, eager) {
+function videoCard(video, eager, priority = eager) {
   // Shorts in the feed open the Shorts player, not watch.
   return video?.isShort
-    ? renderVideoCard(video, { eager, href: `#/shorts/${escapeHtml(video.id)}` })
-    : renderVideoCard(video, { eager });
+    ? renderVideoCard(video, { eager, priority, href: `#/shorts/${escapeHtml(video.id)}` })
+    : renderVideoCard(video, { eager, priority });
 }
+const feedCard = (v, i) => videoCard(v, i < eagerBudget(4, 2), i < eagerBudget(4, 1));
 
 /** The subscriptions page: channel row, then the videos feed. */
-export function renderSubscriptionsPage({ channels = [], videos = [], continuation = null, feedError = "" } = {}) {
+export function renderSubscriptionsPage({ channels = [], videos = [], continuation = null, feedError = "", feedPending = false, channelsPending = false } = {}) {
   const list = dedupeById(videos);
   return (
-    `<div class="yt-page yt-subscriptions">` +
+    `<div class="yt-page yt-subscriptions"${feedPending || channelsPending ? ` aria-busy="true"` : ""}>` +
     `<h1 class="yt-page-title">Subscriptions</h1>` +
-    renderChannelRow(channels) +
+    (channels.length ? renderChannelRow(channels) : channelsPending ? skeletonChannelRow() : "") +
     (list.length
-      ? `<div class="yt-grid" data-subs-videos>${list.map((v, i) => videoCard(v, i < 4)).join("")}</div>`
-      : feedError
+      ? `<div class="yt-grid" data-subs-videos>${list.map(feedCard).join("")}</div>`
+      : feedPending
+        ? skGrid()
+        : feedError
         ? emptyState({
             iconName: "users",
             title: "Subscription videos could not load",
@@ -231,7 +235,7 @@ export function renderAllChannelsPage(channels, { view = "grid", continuation = 
     `<button type="button" data-channel-view="list" class="${view === "list" ? "on" : ""}" aria-label="List view" title="List">${icon("listView", 17)}</button>` +
     `</div></div>` +
     (list.length
-      ? `<div class="yt-sub-cards ${view === "list" ? "list" : "grid"}" data-channel-cards>${list.map((c, i) => renderChannelCard(c, { eager: i < 12 })).join("")}</div>`
+      ? `<div class="yt-sub-cards ${view === "list" ? "list" : "grid"}" data-channel-cards>${list.map((c, i) => renderChannelCard(c, { eager: i < eagerBudget(12, 6) })).join("")}</div>`
       : emptyState({ iconName: "users", title: "No subscriptions yet", sub: "Channels you subscribe to will show up here." })) +
     (continuation ? `<div class="yt-subs-sentinel" data-channels-sentinel><span class="spinner"></span></div>` : "") +
     `</div>`
@@ -259,16 +263,22 @@ const skCard = () =>
   `</div></div>`;
 const skGrid = (n = 12) => `<div class="yt-grid">${Array.from({ length: n }, skCard).join("")}</div>`;
 
-/** Subscriptions skeleton: title, channel row (164px), feed grid. */
-export function skeletonSubscriptionsPage() {
+function skeletonChannelRow() {
   const chips = Array.from({ length: 10 }, () =>
     `<div style="flex:0 0 96px;display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 4px 8px;height:106px;box-sizing:border-box">` +
     `<div style="width:64px;height:64px;border-radius:50%;${SK_BG}"></div>${skLine("64px", 12, 0)}</div>`).join("");
   return (
+    `<section class="yt-sub-channels"><div class="yt-sub-channels-head" style="margin-bottom:6px"><h2 class="yt-shelf-title">Channels</h2></div>` +
+    `<div style="display:flex;gap:6px;padding:4px 2px 8px;overflow:hidden">${chips}</div></section>`
+  );
+}
+
+/** Subscriptions skeleton: title, channel row (164px), feed grid. */
+export function skeletonSubscriptionsPage() {
+  return (
     `<div class="yt-page yt-subscriptions" aria-busy="true">` +
     `<h1 class="yt-page-title">Subscriptions</h1>` +
-    `<section class="yt-sub-channels"><div class="yt-sub-channels-head" style="margin-bottom:6px"><h2 class="yt-shelf-title">Channels</h2></div>` +
-    `<div style="display:flex;gap:6px;padding:4px 2px 8px;overflow:hidden">${chips}</div></section>` +
+    skeletonChannelRow() +
     skGrid() +
     `</div>`
   );
@@ -346,6 +356,7 @@ function wireChannelMenus(root, state) {
     try {
       const result = await state.api.subscriptionNotification(channel.id, item.level, params);
       channel.notificationLevel = result?.level || item.level;
+      state.onBell?.(channel);
       repaintChannel(root, channel);
       wireAvatarFallback(root);
       wireChannelMenus(root, state);
@@ -366,7 +377,7 @@ function wireChannelMenus(root, state) {
     try {
       await state.api.action({ kind: "unsubscribe", channelId: channel.id });
       state.channels = state.channels.filter((c) => c.id !== channel.id);
-      root.querySelectorAll(`[data-channel-id="${CSS.escape(channel.id)}"]`).forEach((el) => el.remove());
+      channelEls(root, channel.id).forEach((el) => el.remove());
       const count = root.querySelector("[data-channel-count]");
       if (count) {
         const cards = root.querySelectorAll(".yt-sub-card");
@@ -383,8 +394,16 @@ function wireChannelMenus(root, state) {
   }
 }
 
+/** Channel elements under root, root itself included (append
+ *  wiring hands us the new card node, not the page). */
+function channelEls(root, id) {
+  const els = [...root.querySelectorAll(`[data-channel-id="${CSS.escape(id)}"]`)];
+  if (root.dataset?.channelId === id) els.unshift(root);
+  return els;
+}
+
 function repaintChannel(root, channel) {
-  root.querySelectorAll(`[data-channel-id="${CSS.escape(channel.id)}"]`).forEach((el) => {
+  channelEls(root, channel.id).forEach((el) => {
     const isCard = el.classList.contains("yt-sub-card");
     const fresh = document.createElement("div");
     fresh.innerHTML = isCard ? renderChannelCard(channel) : renderChannelChip(channel);
@@ -411,6 +430,15 @@ async function loadFeed(api, continuation = null) {
   return { videos: Array.isArray(videos) ? videos : [], continuation: null };
 }
 
+function wireRowArrows(root) {
+  const row = root.querySelector(".yt-sub-row");
+  root.querySelectorAll("[data-row-nav]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      row?.scrollBy({ left: (btn.dataset.rowNav === "next" ? 1 : -1) * row.clientWidth * 0.8, behavior: "smooth" });
+    });
+  });
+}
+
 /** Mounts Subscriptions: channel row + infinite videos feed.
  *  Cache-first: the disk copy paints instantly on revisit (no
  *  skeleton flash), then the fresh page swaps in without replaying
@@ -420,6 +448,15 @@ export async function mountSubscriptionsPage(root, deps = {}) {
   let destroyed = false;
   const cleanup = () => { destroyed = true; observer?.disconnect(); };
   let observer = null;
+  // A bell change / unsubscribe made on the cached or progressive
+  // paint must survive the fresh paint that lands after it.
+  const removedIds = new Set();
+  const bellOverrides = new Map();
+  const menuState = (channels) => ({
+    channels, api,
+    onRemoved: (c) => removedIds.add(c.id),
+    onBell: (c) => bellOverrides.set(c.id, c.notificationLevel),
+  });
 
   const paintCached = (offline) => {
     if (isIncognito()) return false;
@@ -432,7 +469,7 @@ export async function mountSubscriptionsPage(root, deps = {}) {
     });
     paintPage(root);
     wireAvatarFallback(root);
-    wireChannelMenus(root, { channels: channels.length ? channels : channelsFromVideos(videos), api });
+    wireChannelMenus(root, menuState(channels.length ? channels : channelsFromVideos(videos)));
     wireHoverPreview(root, { api, onSave: deps.onSave });
     return true;
   };
@@ -440,7 +477,47 @@ export async function mountSubscriptionsPage(root, deps = {}) {
 
   const cachedPainted = paintCached(false);
   if (!cachedPainted) root.innerHTML = skeletonSubscriptionsPage();
-  const [channelsResult, feedResult] = await Promise.allSettled([loadChannels(api), loadFeed(api)]);
+  // Progressive paint: feed and channels race, and whichever
+  // lands first paints (the other half stays skeleton) instead
+  // of the page waiting on the slowest of the two. The final
+  // paint below still swaps in the complete page.
+  const channelsPromise = loadChannels(api);
+  const feedPromise = loadFeed(api);
+  let channelsSettled = false;
+  let feedSettled = false;
+  let progressivePainted = false;
+  const paintProgressive = (page) => {
+    if (cachedPainted || destroyed || !feedRouteCurrent("subscriptions")) return;
+    progressivePainted = true;
+    root.innerHTML = renderSubscriptionsPage(page);
+    paintPage(root);
+    wireAvatarFallback(root);
+    wireChannelMenus(root, menuState(page.channels || []));
+    wireHoverPreview(root, { api, onSave: deps.onSave });
+    applyDeArrow(root);
+    wireRowArrows(root);
+  };
+  channelsPromise.then(
+    (r) => {
+      channelsSettled = true;
+      if (!feedSettled) paintProgressive({ channels: r.channels, videos: [], feedPending: true });
+    },
+    () => { channelsSettled = true; },
+  );
+  feedPromise.then(
+    (r) => {
+      feedSettled = true;
+      if (!channelsSettled) {
+        paintProgressive({
+          channels: channelsFromVideos(r.videos),
+          videos: r.videos,
+          channelsPending: true,
+        });
+      }
+    },
+    () => { feedSettled = true; },
+  );
+  const [channelsResult, feedResult] = await Promise.allSettled([channelsPromise, feedPromise]);
   if (destroyed || !feedRouteCurrent("subscriptions")) return cleanup;
   if (feedResult.status === "rejected" && channelsResult.status === "rejected") {
     const e = feedResult.reason;
@@ -457,6 +534,9 @@ export async function mountSubscriptionsPage(root, deps = {}) {
   let continuation = feedResult.status === "fulfilled" ? feedResult.value.continuation : null;
   let channels = channelsResult.status === "fulfilled" ? channelsResult.value.channels : [];
   if (!channels.length) channels = channelsFromVideos(videos);
+  channels = channels
+    .filter((c) => !removedIds.has(c.id))
+    .map((c) => (bellOverrides.has(c.id) ? { ...c, notificationLevel: bellOverrides.get(c.id) } : c));
   if (channels.length) {
     saveLocalSubscriptions(channels.map((c) => ({ id: c.id, title: c.title, handle: c.handle, thumbnails: c.thumbnails })));
   }
@@ -469,22 +549,15 @@ export async function mountSubscriptionsPage(root, deps = {}) {
   }
   root.innerHTML = renderSubscriptionsPage({ channels, videos, continuation, feedError });
   root.querySelector("#yt-subs-feed-retry")?.addEventListener("click", () => mountSubscriptionsPage(root, deps));
-  // A cache-first repaint is not a page enter: no 320ms jump.
-  if (cachedPainted && root.firstElementChild) root.firstElementChild.dataset.pageEntered = "1";
+  // A cache-first / progressive repaint is not a page enter.
+  if ((cachedPainted || progressivePainted) && root.firstElementChild) root.firstElementChild.dataset.pageEntered = "1";
   paintPage(root);
   wireAvatarFallback(root);
-  const state = { channels, api };
+  const state = menuState(channels);
   wireChannelMenus(root, state);
   wireHoverPreview(root, { api, onSave: deps.onSave });
   applyDeArrow(root);
-
-  // Channel row arrows scroll one row-width at a time.
-  const row = root.querySelector(".yt-sub-row");
-  root.querySelectorAll("[data-row-nav]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      row?.scrollBy({ left: (btn.dataset.rowNav === "next" ? 1 : -1) * row.clientWidth * 0.8, behavior: "smooth" });
-    });
-  });
+  wireRowArrows(root);
 
   // Infinite videos feed. The observer roots at #view (the scroll
   // pane): a viewport-rooted observer's rootMargin is clipped by
@@ -507,11 +580,11 @@ export async function mountSubscriptionsPage(root, deps = {}) {
           continuation = page.continuation && page.continuation !== used && (page.videos || []).length
             ? page.continuation : null;
           const grid = root.querySelector("[data-subs-videos]");
-          if (fresh.length) grid?.insertAdjacentHTML("beforeend", fresh.map((v) => videoCard(v, false)).join(""));
-          paintPage(root);
-          wireAvatarFallback(root);
-          wireHoverPreview(root, { api, onSave: deps.onSave });
-          applyDeArrow(root);
+          // New nodes only: no full-page paint/avatar/DeArrow scan.
+          const nodes = fresh.length && grid
+            ? appendNodes(grid, fresh.map((v) => videoCard(v, false, false)).join(""))
+            : [];
+          nodes.forEach((node) => { wireAvatarFallback(node); applyDeArrow(node); });
           if (!continuation) {
             sentinel.remove();
             observer?.disconnect();
@@ -627,10 +700,8 @@ export async function mountAllChannels(root, deps = {}) {
           state.channels = [...state.channels, ...added];
           continuation = page?.continuation && page.continuation !== used && (page?.channels || []).length
             ? page.continuation : null;
-          cardsEl?.insertAdjacentHTML("beforeend", added.map((c) => renderChannelCard(c)).join(""));
-          paintPage(root);
-          wireAvatarFallback(root);
-          wireChannelMenus(root, state);
+          const nodes = cardsEl ? appendNodes(cardsEl, added.map((c) => renderChannelCard(c)).join("")) : [];
+          nodes.forEach((node) => { wireAvatarFallback(node); wireChannelMenus(node, state); });
           applyFilter();
           if (!continuation) {
             sentinel.remove();
@@ -659,28 +730,44 @@ export async function mountAllChannels(root, deps = {}) {
   return cleanup;
 }
 
-/** Notifications tab (RVX nav): inbox rows as video cards. */
+/** Notifications tab (RVX nav): inbox rows as video cards.
+ *  SWR through the bridge: a revisit paints the cached inbox
+ *  instantly and the background refresh repaints in place. */
 export async function mountNotifications(root, deps = {}) {
   const api = deps.youtube || window.youtube;
-  root.innerHTML = skeletonSubscriptionsPage();
+  let destroyed = false;
+  const cleanup = () => { destroyed = true; };
+  const paint = (videos, { entered = false } = {}) => {
+    if (destroyed || !feedRouteCurrent("notifications")) return;
+    const list = Array.isArray(videos) ? videos : [];
+    root.innerHTML = `<div class="yt-page"><h1 class="yt-page-title">Notifications</h1>${
+      list.length
+        ? `<div class="yt-grid">${list.map(feedCard).join("")}</div>`
+        : emptyState({ iconName: "bell", title: "No notifications", sub: "New uploads from your subscriptions will show here." })
+    }</div>`;
+    if (entered && root.firstElementChild) root.firstElementChild.dataset.pageEntered = "1";
+    paintPage(root);
+    wireHoverPreview(root, { api, onSave: deps.onSave });
+  };
+  // Cold-start / revisit paint from the disk copy; the skeleton
+  // is first-ever-load only. Incognito never reads the copy.
+  const diskVideos = isIncognito() ? null : readDiskCache(diskStore(), NOTIFICATIONS_DISK_KEY);
+  const diskPainted = Array.isArray(diskVideos) && diskVideos.length > 0;
+  if (diskPainted) paint(diskVideos, { entered: true });
+  else root.innerHTML = skeletonSubscriptionsPage();
   let videos;
   try {
-    videos = await api.notifications();
+    videos = await api.notifications({
+      onRefresh: (fresh) => paint(fresh, { entered: true }),
+    });
   } catch (e) {
-    if (!feedRouteCurrent("notifications")) return () => {};
-    if (notSignedIn(e)) { signInGate(root, deps); return () => {}; }
+    if (destroyed || !feedRouteCurrent("notifications")) return cleanup;
+    if (notSignedIn(e)) { signInGate(root, deps); return cleanup; }
+    if (diskPainted) { toast("Notifications could not refresh"); return cleanup; }
     root.innerHTML = `<div class="yt-page">${errorState({ message: e?.message || "" })}</div>`;
     wireStateActions(root, { onRetry: () => mountNotifications(root, deps) });
-    return () => {};
+    return cleanup;
   }
-  if (!feedRouteCurrent("notifications")) return () => {};
-  const list = Array.isArray(videos) ? videos : [];
-  root.innerHTML = `<div class="yt-page"><h1 class="yt-page-title">Notifications</h1>${
-    list.length
-      ? `<div class="yt-grid">${list.map((v, i) => videoCard(v, i < 4)).join("")}</div>`
-      : emptyState({ iconName: "bell", title: "No notifications", sub: "New uploads from your subscriptions will show here." })
-  }</div>`;
-  paintPage(root);
-  wireHoverPreview(root, { api, onSave: deps.onSave });
-  return () => {};
+  paint(videos, { entered: diskPainted });
+  return cleanup;
 }

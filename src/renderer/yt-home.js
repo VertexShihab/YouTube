@@ -42,7 +42,7 @@ import {
 } from "./yt-shell.js";
 import { icon } from "./icons.js";
 import { getRvx } from "./rvx-prefs.js";
-import { isAndroid } from "./yt-platform.js";
+import { isAndroid, eagerBudget } from "./yt-platform.js";
 
 export { heroSlides };
 
@@ -136,6 +136,15 @@ export const CARD_THUMB_SIZES =
    viewport widths). */
 export const SHORT_THUMB_SIZES =
   "(max-width: 760px) 34vw, (max-width: 1000px) 24vw, (max-width: 1300px) 17vw, (max-width: 1600px) 15vw, 240px";
+/* Android sizes under-declare the slot on purpose: at phone DPR
+   (2-3x) the honest 92vw made the browser pick the 1280w thumb
+   for a card it shows at ~360 CSS px. 58vw lands on 480-720w —
+   still sharp on the phone, a fraction of the bytes/decode. The
+   desktop strings above are untouched. */
+export const ANDROID_CARD_THUMB_SIZES =
+  "(max-width: 820px) 58vw, (max-width: 1180px) 44vw, (max-width: 1540px) 30vw, 340px";
+export const ANDROID_SHORT_THUMB_SIZES =
+  "(max-width: 760px) 30vw, (max-width: 1000px) 24vw, (max-width: 1300px) 17vw, (max-width: 1600px) 15vw, 240px";
 /** Shorts cards rendered per home shelf: one full row at the widest
  *  grid (7 across); yt.css hides the overflow past one row at every
  *  narrower breakpoint, so the shelf is exactly one row anywhere. */
@@ -210,7 +219,9 @@ export function thumbImg(video, thumb, { portrait = false, eager = false, priori
   const src = thumb || fallbacks.shift() || "";
   if (!src) return "";
   const srcset = thumb ? thumbnailSrcset(video, { portrait }) : "";
-  const sizes = portrait ? SHORT_THUMB_SIZES : CARD_THUMB_SIZES;
+  const sizes = isAndroid()
+    ? (portrait ? ANDROID_SHORT_THUMB_SIZES : ANDROID_CARD_THUMB_SIZES)
+    : (portrait ? SHORT_THUMB_SIZES : CARD_THUMB_SIZES);
   return (
     `<img src="${escapeHtml(src)}"` +
     (srcset ? ` srcset="${srcset}" sizes="${sizes}"` : "") +
@@ -430,7 +441,7 @@ export function renderShelf(shelf, index = 0, opts = {}) {
       `<div class="yt-shelf-head"><span class="yt-shorts-mark">${icon("bolt", 16)}</span><h2>Shorts</h2></div>` +
       `<div class="yt-shorts-grid">${videos
         .slice(0, cap)
-        .map((v, i) => renderShortCard(v, { eager: !!opts.eagerAll || (!!opts.eagerFirstRow && i < cap), priority: !!opts.eagerFirstRow && i < 4 }))
+        .map((v, i) => renderShortCard(v, { eager: !!opts.eagerAll || (!!opts.eagerFirstRow && i < eagerBudget(cap, 2)), priority: !!opts.eagerFirstRow && i < eagerBudget(4, 1) }))
         .join("")}</div>` +
       `</section>`
     );
@@ -440,7 +451,7 @@ export function renderShelf(shelf, index = 0, opts = {}) {
     `<section class="section yt-shelf">` +
     (title ? `<div class="yt-shelf-head"><h2>${escapeHtml(title)}</h2></div>` : "") +
     `<div class="yt-feed-grid">${videos
-      .map((v, i) => renderVideoCard(v, { eager: !!opts.eagerAll || (!!opts.eagerFirstRow && i < 8), priority: !!opts.eagerFirstRow && i < 4 }))
+      .map((v, i) => renderVideoCard(v, { eager: !!opts.eagerAll || (!!opts.eagerFirstRow && i < eagerBudget(8, 2)), priority: !!opts.eagerFirstRow && i < eagerBudget(4, 1) }))
       .join("")}</div>` +
     `</section>`
   );
@@ -638,13 +649,13 @@ export function renderContinueShelf(entries) {
   const cards = norm
     .filter((e) => e.video?.id && !seenContinue.has(e.video.id) && seenContinue.add(e.video.id))
     .slice(0, CONTINUE_ROW_MAX)
-    .map((e) =>
+    .map((e, i) =>
       renderVideoCard(e.video, {
         href: `#/watch/${escapeHtml(e.video.id)}${e.t > 0 ? `?t=${e.t}` : ""}`,
         progress: e.progress,
-        eager: true,
-        priority: true,
-        avatarEager: true,
+        eager: i < eagerBudget(CONTINUE_ROW_MAX, 2),
+        priority: i < eagerBudget(CONTINUE_ROW_MAX, 1),
+        avatarEager: i < eagerBudget(CONTINUE_ROW_MAX, 2),
       })
     )
     .join("");
@@ -1446,9 +1457,35 @@ export function wireHoverPreview(root, { api, onSave } = {}) {
       if (card) prefetchIntent(card, hoverBackends.get(root));
     });
     root.addEventListener("pointerdown", (e) => {
-      if (e.pointerType && e.pointerType !== "mouse") return;
       const card = cardOf(e);
-      if (card) prefetchIntent(card, hoverBackends.get(root), true);
+      if (!card) return;
+      if (!e.pointerType || e.pointerType === "mouse") {
+        prefetchIntent(card, hoverBackends.get(root), true);
+        return;
+      }
+      // Touch has no hover, so the tap itself is the intent — but
+      // a finger landing to scroll also starts on a card. Arm a
+      // short timer: a scroll move cancels it, a tap still down
+      // at 80ms (or lifting before it) prefetches, so the watch
+      // payload starts before the click routes. Deduped by the
+      // watch cache, so a repeated tap joins the same request.
+      const backend = hoverBackends.get(root);
+      const startX = e.clientX || 0;
+      const startY = e.clientY || 0;
+      let timer = setTimeout(() => { cleanup(); prefetchIntent(card, backend, true); }, 80);
+      const cleanup = () => {
+        clearTimeout(timer);
+        root.removeEventListener("pointermove", onMove);
+        root.removeEventListener("pointerup", onUp);
+        root.removeEventListener("pointercancel", cleanup);
+      };
+      const onMove = (ev) => {
+        if (Math.abs((ev.clientX || 0) - startX) > 12 || Math.abs((ev.clientY || 0) - startY) > 12) cleanup();
+      };
+      const onUp = () => { cleanup(); prefetchIntent(card, backend, true); };
+      root.addEventListener("pointermove", onMove, { passive: true });
+      root.addEventListener("pointerup", onUp, { passive: true });
+      root.addEventListener("pointercancel", cleanup, { passive: true });
     });
   }
   return stopPreview;
@@ -1890,6 +1927,19 @@ export function fadeNewImgs(scope) {
       img.addEventListener("error", () => { img.classList.add("img-broken"); done(); }, { once: true });
     }
   });
+}
+
+/** Append HTML to a parent, returning the new nodes so fade /
+ *  DeArrow / avatar work scopes to them instead of rescanning
+ *  the whole page on every infinite-scroll page. */
+export function appendNodes(parent, html) {
+  if (!parent || !html) return [];
+  const tmp = document.createElement("div");
+  tmp.innerHTML = html;
+  const nodes = [...tmp.children];
+  parent.append(...nodes);
+  nodes.forEach((node) => fadeNewImgs(node));
+  return nodes;
 }
 
 /** Append section HTML to the feed, returning the new nodes so
@@ -3374,7 +3424,9 @@ export function wireCardMenus(root, { api, onSave } = {}) {
 
 export function applyDeArrow(root, { fetchFn } = {}) {
   if (!root || !state.dearrow || typeof root.querySelectorAll !== "function") return;
-  const cards = [...root.querySelectorAll("[data-video-id]")]
+  const found = [...root.querySelectorAll("[data-video-id]")];
+  if (root.dataset?.videoId) found.unshift(root); // appends hand us the card itself
+  const cards = found
     .filter((el) => !el.classList.contains("yt-card-spacer") && !el.dataset.dearrowDone)
     .slice(0, 40);
   for (const card of cards) {

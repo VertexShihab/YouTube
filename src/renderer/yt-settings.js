@@ -948,15 +948,24 @@ async function openSettingsInner(deps, startPage) {
   let storageFailed = false;
   let storageLoading = false;
   const returnFocus = document.activeElement;
-  try { status = await api.status(); } catch { /* ignore */ }
+  // Paint first, fill in behind: the sheet used to await status,
+  // account, dataDir and appVersion serially before anything
+  // showed. The root/Vertex screens need none of them, so paint
+  // from the shell's known state now and let the four reads run
+  // in parallel; when they land, the nav/current page repaint
+  // only if they actually use the late values.
+  status = { signedIn: !!state.signedIn, channel: state.channel || "" };
   let account = state.account || null;
-  if (status.signedIn && api.account) {
-    try { account = await api.account(); } catch { /* name falls back */ }
-  }
-  try { dataDir = await api.dataDir(); } catch { /* ignore */ }
-  if (deps.appVersion) {
-    try { appVersion = await deps.appVersion(); } catch { /* ignore */ }
-  }
+  const lateReads = Promise.allSettled([
+    Promise.resolve().then(() => api.status()),
+    state.signedIn && api.account
+      ? Promise.resolve().then(() => api.account())
+      : Promise.resolve(null),
+    Promise.resolve().then(() => api.dataDir()),
+    deps.appVersion
+      ? Promise.resolve().then(() => deps.appVersion())
+      : Promise.resolve(""),
+  ]);
 
   // Android (APK): single-column settings — the list is the root screen
   // (Vertex Settings on top, YouTube settings below) and a category
@@ -2173,6 +2182,24 @@ async function openSettingsInner(deps, startPage) {
   if (currentPage === null) showRoot();
   else showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
   overlay.querySelector(".stg-sheet").focus();
+  // Late reads land behind the painted sheet: refresh the values
+  // and repaint only the surfaces that show them (Vertex card
+  // version, account/downloads/about pages), never the whole
+  // sheet under the user's finger.
+  lateReads.then(async ([statusRes, accountRes, dataDirRes, versionRes]) => {
+    if (statusRes.status === "fulfilled" && statusRes.value) status = statusRes.value;
+    if (accountRes.status === "fulfilled" && accountRes.value) account = accountRes.value;
+    else if (status.signedIn && api.account && !account) {
+      try { account = await api.account(); } catch { /* name falls back */ }
+    }
+    if (dataDirRes.status === "fulfilled" && dataDirRes.value) dataDir = dataDirRes.value;
+    if (versionRes.status === "fulfilled" && versionRes.value) appVersion = versionRes.value;
+    if (!overlay.isConnected || openSheetClose !== close) return;
+    if (mobileLevel === "vertex" && currentPage === null) renderNav();
+    if (["account", "playback", "data", "about"].includes(currentPage)) {
+      showPage(currentPage, { keepScroll: true, scrollTop: body.scrollTop });
+    }
+  }).catch(() => {});
   return close;
 }
 

@@ -10,6 +10,7 @@
 import { escapeHtml, isIncognito } from "./yt-state.js";
 import { icon } from "./icons.js";
 import { isAndroid } from "./yt-platform.js";
+import { mediaRangeCache } from "./yt-cache.js";
 
 /* ------------------------------ layers ------------------------------ */
 // One stack for everything that sits over the page: anchored menus,
@@ -644,6 +645,41 @@ const avatarKeys = (video) => {
   return keys;
 };
 
+/* Persisting is debounced: rendering a feed remembers one avatar
+   per card, and each write used to JSON-stringify the whole map
+   (up to 300 entries) into localStorage synchronously mid-render.
+   The in-memory map is the live copy; the disk copy catches up
+   once, 800ms after the last new avatar, and on pagehide. */
+let avatarWriteTimer = null;
+let avatarWriteStore = null;
+let avatarWriteEpoch = null;
+/* Sign-out / cache-clear bumps this epoch when it removes the
+   avatar copy, so a debounced write scheduled before the clear
+   cannot resurrect the previous account's avatars after it. */
+export const CHANNEL_AVATAR_EPOCH_KEY = "youtube.channel-avatars.epoch";
+const avatarEpoch = (store) => { try { return store?.getItem(CHANNEL_AVATAR_EPOCH_KEY) || ""; } catch { return ""; } };
+export function flushChannelAvatars() {
+  if (avatarWriteTimer !== null) { clearTimeout(avatarWriteTimer); avatarWriteTimer = null; }
+  if (!channelAvatars || !avatarWriteStore) return;
+  const store = avatarWriteStore;
+  avatarWriteStore = null;
+  if (avatarEpoch(store) !== avatarWriteEpoch) { channelAvatars = null; return; }
+  try {
+    store?.setItem(CHANNEL_AVATAR_KEY, JSON.stringify([...channelAvatars.entries()]));
+  } catch { /* ignore */ }
+}
+function scheduleAvatarWrite(store) {
+  avatarWriteStore = store;
+  avatarWriteEpoch = avatarEpoch(store);
+  if (avatarWriteTimer !== null) return;
+  avatarWriteTimer = setTimeout(flushChannelAvatars, 800);
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function"
+      && !scheduleAvatarWrite.pagehideWired) {
+    scheduleAvatarWrite.pagehideWired = true;
+    window.addEventListener("pagehide", flushChannelAvatars);
+  }
+}
+
 export function rememberChannelAvatar(video, url, store = storage()) {
   if (!url || !/^https:\/\//.test(url) || isIncognito()) return;
   const keys = avatarKeys(video);
@@ -659,9 +695,7 @@ export function rememberChannelAvatar(video, url, store = storage()) {
   }
   if (!changed) return;
   while (map.size > CHANNEL_AVATAR_MAX) map.delete(map.keys().next().value);
-  try {
-    store?.setItem(CHANNEL_AVATAR_KEY, JSON.stringify([...map.entries()]));
-  } catch { /* ignore */ }
+  scheduleAvatarWrite(store);
 }
 
 export function cachedChannelAvatar(video, store = storage()) {
@@ -675,6 +709,7 @@ export function cachedChannelAvatar(video, store = storage()) {
 
 /** Test hook: drop the in-memory avatar cache. */
 export function resetChannelAvatars() {
+  flushChannelAvatars();
   channelAvatars = null;
 }
 
@@ -812,24 +847,44 @@ export function paintPage(root) {
 /* --------------------------- stream prewarm ------------------------ */
 
 /** The stream playback would start on: highest dash_pair at or
- *  under 720p (the fast-first-frame start), else the lowest
- *  rendition above it, else any progressive. Pure. */
-export function pickStartStream(streams) {
+ *  under the start cap (720p desktop, 480p Android — matching
+ *  the player's network-adaptive start), H.264 first on Android
+ *  (hardware decode), else the lowest rendition above the cap,
+ *  else any progressive. Pure. */
+export function pickStartStream(streams, android = isAndroid()) {
   const list = (Array.isArray(streams) ? streams : []).filter((s) => s && s.url);
   const pairs = list.filter((s) => s.kind === "dash_pair");
   const pool = pairs.length ? pairs : list.filter((s) => s.kind !== "hls");
   if (!pool.length) return list[0] || null;
-  const under = pool.filter((s) => (s.height || 0) <= 720);
-  if (under.length) return under.reduce((a, b) => ((b.height || 0) > (a.height || 0) ? b : a));
+  const cap = android ? 480 : 720;
+  const rank = (s) => {
+    const mime = String(s.mime || "");
+    if (android) return mime.includes("avc1") ? 0 : mime.includes("vp9") || mime.includes("vp09") ? 1 : 2;
+    return mime.includes("vp9") || mime.includes("vp09") ? 0 : mime.includes("avc1") ? 1 : 2;
+  };
+  const best = (items) => items.reduce((a, b) => {
+    const ah = a.height || 0;
+    const bh = b.height || 0;
+    if (bh !== ah) return bh > ah ? b : a;
+    return rank(b) < rank(a) ? b : a;
+  });
+  const under = pool.filter((s) => (s.height || 0) <= cap);
+  if (under.length) return best(under);
   return pool.reduce((a, b) => ((b.height || 0) < (a.height || 0) ? b : a));
 }
 
 const prewarmed = new Set();
+/** First span retained for the player: init + index + the first
+ *  segment at the Android/desktop start rendition. */
+export const PREWARM_SPAN_BYTES = 1024 * 1024;
 /** Warm the loopback proxy + upstream connection for a video's
  *  start stream before the click/attach needs it: register the
- *  stream, then pull a bounded first slice through the proxy and
- *  abort. Once per stream URL; every failure is silent (the real
- *  attach retries the same path). Returns true when it ran. */
+ *  stream, pull the first span through the proxy and RETAIN it
+ *  in the media range cache, so the MSE engine's init/index/
+ *  first-segment fetches slice from memory instead of paying
+ *  the network again after the tap. Once per stream URL; every
+ *  failure is silent (the real attach retries the same path).
+ *  Returns true when it ran. */
 export async function prewarmStream(api, streams, fetchFn) {
   const stream = pickStartStream(streams);
   if (!stream || !api?.streamProxy || prewarmed.has(stream.url)) return false;
@@ -840,13 +895,16 @@ export async function prewarmStream(api, streams, fetchFn) {
     const url = pr?.videoUrl || pr?.hlsUrl || "";
     const doFetch = fetchFn || (typeof fetch !== "undefined" ? fetch : null);
     if (!url || !doFetch) return true;
-    const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
     const res = await doFetch(url, {
-      headers: { Range: "bytes=0-262143" },
-      signal: ctl?.signal,
+      headers: { Range: `bytes=0-${PREWARM_SPAN_BYTES - 1}` },
     });
-    try { await res?.body?.cancel?.(); } catch { /* ignore */ }
-    ctl?.abort();
+    if (res && (res.status === 206 || res.status === 200) &&
+        typeof res.arrayBuffer === "function") {
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.length) mediaRangeCache.put(url, 0, bytes.slice(0, PREWARM_SPAN_BYTES));
+    } else {
+      try { await res?.body?.cancel?.(); } catch { /* ignore */ }
+    }
     return true;
   } catch {
     return false;

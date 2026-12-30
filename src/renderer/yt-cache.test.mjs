@@ -453,3 +453,26 @@ test("clearLocalCaches reports only bytes actually freed", async () => {
   assert.equal(freed, "youtube.channel-avatars.v1".length + 50 + "yt.bandwidth".length + 3);
   assert.ok(map.has(cache.HOME_DISK_KEY), "blocked key honestly remains");
 });
+
+test("media range cache slices exact spans, partial/TTL/LRU miss", async () => {
+  const cache = await import("./yt-cache.js");
+  let t = 1000;
+  const ranges = cache.createMediaRangeCache({ ttlMs: 1000, maxEntries: 2, now: () => t });
+  const bytes = Uint8Array.from({ length: 100 }, (_, i) => i);
+  assert.equal(ranges.put("u1", 0, bytes), true);
+  assert.deepEqual([...ranges.get("u1", 10, 13)], [10, 11, 12, 13]);
+  assert.equal(ranges.get("u1", 90, 120), null, "partial span misses");
+  assert.equal(ranges.get("u1", 0, 99).length, 100);
+  ranges.put("u2", 0, bytes);
+  ranges.put("u3", 0, bytes);
+  assert.equal(ranges.get("u1", 0, 3), null, "LRU evicted");
+  t += 1001;
+  assert.equal(ranges.get("u3", 0, 3), null, "TTL expired");
+  // Notifications disk copy: display fields only, cleared with the rest.
+  const notif = cache.trimNotificationsForDisk([
+    { id: "n1", title: "New", thumbnails: [], streamUrl: "https://googlevideo/x" },
+  ]);
+  assert.equal(notif[0].id, "n1");
+  assert.equal(notif[0].streamUrl, undefined);
+  assert.ok(cache.DISK_KEYS.includes(cache.NOTIFICATIONS_DISK_KEY));
+});

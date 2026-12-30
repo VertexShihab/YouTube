@@ -57,8 +57,14 @@ export function mseMime(stream) {
   if (!mime) return "";
   // The player response already quotes the codec; normalise the
   // unquoted form some clients send so isTypeSupported/changeType
-  // see one canonical string per rendition.
-  return mime.replace(/codecs=([^";]+)/, (_m, c) => `codecs="${c.trim()}"`);
+  // see one canonical string per rendition. The avc1 profile hex
+  // arrives uppercase (avc1.4D401F = Main@3.1, the 720p encode);
+  // the canonical codec string is lowercase and some Android
+  // WebView codec parsers reject/misread the uppercase token, so
+  // lowercase it here — one canonical string everywhere.
+  return mime
+    .replace(/codecs=([^";]+)/, (_m, c) => `codecs="${c.trim()}"`)
+    .replace(/avc1\.([0-9A-Fa-f]{6})/, (_m, hex) => `avc1.${hex.toLowerCase()}`);
 }
 
 function validRange(r) {
@@ -511,6 +517,10 @@ export class MseVideoEngine {
     this.fetchFailures = 0;
     this.quotaCooldownUntil = 0;
     this.lastEvictAt = 0;
+    // No-progress append tracking (see _pump): the segment whose
+    // append produced no buffered coverage, and how many times.
+    this.noProgressKey = null;
+    this.noProgressCount = 0;
 
     this._onSeeking = () => {
       if (this.stopped || !this.rendition?.segments) return;
@@ -522,6 +532,8 @@ export class MseVideoEngine {
       // fetches the seek target's segment first, and a pending
       // quality switch re-plans from the new position).
       if (!covered) this._abortFetch();
+      this.noProgressKey = null;
+      this.noProgressCount = 0;
       this.wake();
     };
     this._onTick = () => this.wake();
@@ -1038,6 +1050,43 @@ export class MseVideoEngine {
         }
         throw e;
       }
+      // No-progress guard. appendBuffer can succeed (updateend,
+      // no error event) yet produce no buffered range covering
+      // the segment — an Android WebView decoder silently
+      // rejecting the H.264 profile/timestamps. planFetchIndex
+      // then names the same segment again and the pump re-fetched
+      // it at full network speed forever: the phone report was
+      // 3-4MB/s download, poster + spinner, never a frame, and no
+      // error ever reached the caller's src-swap fallback. One
+      // retry covers a transient drop; a second no-progress
+      // append of the same segment with the playhead uncovered
+      // is fatal here so the caller falls back to the src path.
+      // With the playhead covered (e.g. the final segment's tail
+      // never lands) fetching pauses instead of spinning, and
+      // ticks retry after the cooldown.
+      const after = bufferedRanges(this.sb);
+      const tNow = this.videoEl.currentTime || 0;
+      const nextIdx = planFetchIndex(this.rendition.segments, after, tNow, this.targetAhead);
+      if (nextIdx !== idx) {
+        this.noProgressKey = null;
+        this.noProgressCount = 0;
+        continue;
+      }
+      const key = `${this.rendition.stream.url}#${idx}`;
+      this.noProgressCount = this.noProgressKey === key ? this.noProgressCount + 1 : 1;
+      this.noProgressKey = key;
+      if (this.noProgressCount < 2) continue;
+      const playheadCovered = after.some((r) => tNow >= r[0] - 0.25 && r[1] > tNow + 0.25);
+      if (!playheadCovered) {
+        this._fail(new Error(
+          `MSE segment append produced no buffered data at ${Math.round(tNow)}s ` +
+          `(${this.rendition.mime})`));
+        return;
+      }
+      this.noProgressKey = null;
+      this.noProgressCount = 0;
+      this.quotaCooldownUntil = Date.now() + 10000;
+      return;
     }
   }
 }

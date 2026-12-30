@@ -1098,6 +1098,7 @@ function analyzeCanvas(source, sw, sh) {
 }
 
 function loadAnalysisImage(url) {
+  if (typeof Image === "undefined") return Promise.resolve(null);
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = "anonymous"; // ytimg sends ACAO:*
@@ -1195,18 +1196,19 @@ function ensureDetail(api, item) {
   return session.detailPromises.get(item.id);
 }
 
-/** Watch + detail + proxy resolved once per Short and cached, so
- *  prefetch, attach and reopen all share one resolution and a
- *  reopen sets the stream URL with no network round trip. */
+/** Watch + proxy resolved once per Short and cached, so prefetch,
+ *  attach and reopen all share one resolution and a reopen sets
+ *  the stream URL with no network round trip. Overlay detail
+ *  starts in parallel but never blocks the stream: it merges in
+ *  when it lands (entry.detail / entry.detailPromise), so a slow
+ *  detail answer no longer holds the first frame hostage. */
 function resolveStream(api, item, { prefetch = false } = {}) {
   const cached = session.streams.get(item.id);
   if (cached && fresh(cached.at, STREAM_FRESH_MS)) return Promise.resolve(cached);
   if (session.streamPromises.has(item.id)) return session.streamPromises.get(item.id);
   const p = (async () => {
-    const [watch, detail] = await Promise.all([
-      ensureWatch(api, item, { prefetch }),
-      ensureDetail(api, item),
-    ]);
+    const detailPromise = ensureDetail(api, item);
+    const watch = await ensureWatch(api, item, { prefetch });
     const stream = pickShortStream(watch?.streams);
     if (!stream) throw new Error("No playable stream for this Short");
     let videoUrl = stream.url;
@@ -1219,12 +1221,13 @@ function resolveStream(api, item, { prefetch = false } = {}) {
       } catch { /* direct URLs below */ }
     }
     const entry = {
-      watch, detail, kind: stream.kind,
+      watch, detail: null, detailPromise, kind: stream.kind,
       videoUrl, audioUrl,
       directSrc: stream.url, directAudioSrc: stream.audioUrl || "",
       at: nowMs(),
     };
     session.streams.set(item.id, entry);
+    detailPromise.then((detail) => { if (detail) entry.detail = detail; });
     return entry;
   })();
   session.streamPromises.set(item.id, p);
@@ -1712,6 +1715,20 @@ export async function mountShortsPlayer(root, deps = {}) {
       // Keep the clicked-card poster first when we have one.
       if (seedThumbs?.length && items[at].id === seedId) items[at] = withSeedPoster(items[at], seedThumbs);
       paintSlideMeta(at);
+      // Detail still in flight: merge + repaint the overlay when
+      // it lands, without having blocked the stream on it.
+      if (!entry.detail && entry.detailPromise) {
+        entry.detailPromise.then((detail) => {
+          if (!detail || destroyed) return;
+          const at2 = items.findIndex((x) => x.id === item.id);
+          if (at2 < 0) return;
+          const thumbs2 = items[at2].thumbnails;
+          items[at2] = mergeShortDetail(items[at2], detail, entry.watch);
+          if (thumbs2?.length && items[at2].id === seedId) items[at2] = withSeedPoster(items[at2], thumbs2);
+          paintSlideMeta(at2);
+          if (at2 === activeIndex) ambient.show(items[at2]);
+        });
+      }
       // Detail may have brought the real thumbnail (seeded open
       // with no remembered poster painted tint-only fallback):
       // retry ambient now. No-op when already painted.
@@ -2232,6 +2249,11 @@ export async function mountShortsPlayer(root, deps = {}) {
     commentsBody.innerHTML = `<div class="cmt-loading"><span class="spinner"></span>Loading comments…</div>`;
     // Detail/watch may still be landing; wait for the token.
     const entry = await resolveStream(api, item).catch(() => null);
+    // The comments token often rides the detail answer, which no
+    // longer blocks the stream — wait for it here, on demand.
+    if (entry && !entry.detail && entry.detailPromise) {
+      entry.detail = await entry.detailPromise.catch(() => null);
+    }
     if (destroyed || !commentsOpen || items[activeIndex]?.id !== item.id) return;
     if (entry) {
       items[activeIndex] = mergeShortDetail(item, entry.detail, entry.watch);

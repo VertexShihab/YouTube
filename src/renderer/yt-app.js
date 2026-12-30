@@ -52,10 +52,13 @@ import {
   paintPage,
   autoCheckForUpdates,
   openModal,
+  prewarmStream,
 } from "./yt-shell.js";
 import { mountHome, clearHomeSession } from "./yt-home.js";
 import { installDiagnostics } from "./diagnostics.js";
 import { createScrollStore, classifyNavigation } from "./yt-cache.js";
+import { prefetchPageData, warmPagesSequentially, navPageFromHref } from "./yt-prefetch.js";
+import { isAndroid } from "./yt-platform.js";
 
 // Route modules load on first navigation (and warm at idle after
 // boot), so startup parses the shell + home only. Settings and
@@ -642,7 +645,7 @@ async function routeInner(opts = {}) {
   } else if (page === "profile") {
     const { mountProfile } = await loadProfile();
     if (!isCurrent()) return;
-    await mountProfile(view, { youtube: api, onSignIn: doSignIn, onSignOut: () => { suggestionCache.clear(); state.watchHistory = []; refreshStatus(); }, onSwitchChannel: () => refreshStatus(), onIncognitoToggle: () => { paintIncognito(); clearHomeSession(); } });
+    await mountProfile(view, { youtube: api, accountHint: state.account, signedInHint: state.signedIn, onSignIn: doSignIn, onSignOut: () => { suggestionCache.clear(); state.watchHistory = []; refreshStatus(); }, onSwitchChannel: () => refreshStatus(), onIncognitoToggle: () => { paintIncognito(); clearHomeSession(); } });
   } else if (page === "shorts") {
     const { mountShortsPlayer } = await loadShorts();
     if (!isCurrent()) return;
@@ -676,6 +679,46 @@ async function reloadRoute() {
   route({ forceRefresh: true });
 }
 
+/* Nav intent: a finger/pointer landing on a bottom-nav or
+   sidebar tab starts that page's module + data reads before the
+   click routes (touch has no hover, so pointerdown is the
+   earliest honest intent). Reads dedupe through the bridge SWR
+   cache with the mount that follows. */
+const NAV_MODULE_LOADERS = {
+  search: loadSearch,
+  watch: loadWatch,
+  library: loadLibrary,
+  history: loadLibrary,
+  downloads: loadDownloads,
+  shorts: loadShorts,
+  subscriptions: loadSubscriptions,
+  notifications: loadSubscriptions,
+  channel: loadChannel,
+  profile: loadProfile,
+};
+function navIntent(href) {
+  const page = navPageFromHref(href);
+  NAV_MODULE_LOADERS[page]?.().then((mod) => {
+    if (page === "shorts") mod.prefetchShortsIdle?.(api);
+  }).catch(() => {});
+  if (!isIncognito()) {
+    prefetchPageData(api, page, { signedIn: state.signedIn }).catch(() => {});
+  }
+}
+function wireNavIntent() {
+  const onIntent = (e) => {
+    const link = e.target?.closest?.("#android-nav a, #nav a");
+    if (link) navIntent(link.getAttribute("data-nav") || link.getAttribute("href") || "");
+  };
+  document.addEventListener("pointerdown", onIntent, { passive: true });
+  document.addEventListener("pointerover", (e) => {
+    if (e.pointerType && e.pointerType !== "mouse") return;
+    onIntent(e);
+  }, { passive: true });
+  document.addEventListener("focusin", onIntent);
+}
+wireNavIntent();
+
 /* Idle warm-up: route modules deferred at startup parse here,
    after first paint, so first navigation to them is instant. */
 function scheduleWarm() {
@@ -694,6 +737,27 @@ function scheduleWarm() {
       loadDownloads().catch(() => {});
       loadChannel().catch(() => {});
       loadProfile().catch(() => {});
+      // Android data warm: the bottom-nav pages' reads, one page
+      // at a time at idle, so the first tap on Subscriptions /
+      // Notifications / You paints from the SWR cache instead of
+      // waiting on the network. Never on watch/shorts (playback
+      // bandwidth), never incognito / data-saver / hidden.
+      if (isAndroid()) {
+        idle(() => {
+          const conn = navigator.connection;
+          if (!state.signedIn || isIncognito() || document.hidden
+              || conn?.saveData || /(^|-)2g$/.test(conn?.effectiveType || "")) return;
+          warmPagesSequentially(
+            api,
+            ["subscriptions", "notifications", "profile"],
+            {
+              signedIn: state.signedIn,
+              shouldContinue: () => !document.hidden && !isIncognito()
+                && !/^#\/(watch|shorts)\b/.test(location.hash || ""),
+            },
+          ).catch(() => {});
+        });
+      }
     });
   });
 }
@@ -1156,7 +1220,7 @@ document.addEventListener("click", (e) => {
     (root?.classList.contains("pip-out") ? "pip" : root?.classList.contains("mini") ? "mini" : "");
   if (surface !== "mini" && surface !== "pip") return;
   const link = e.target.closest?.('a[href^="#/watch/"]');
-  if (!link) return;
+  if (!link || e.target.closest?.("[data-card-menu]")) return;
   if (link.classList.contains("yt-short-card") ||
       link.classList.contains("yt-desc-link") ||
       link.closest("#player-root") ||
@@ -1194,10 +1258,39 @@ window.addEventListener("yt:expand-watch", (e) => {
 });
 wireDownloadEvents();
 /* Earliest watch intent: pointerdown on any watch link parses the
-   watch module before the click navigates (idle warm may not have
-   run yet on a fast first click). */
+   watch module and starts the watch payload before the click
+   navigates (idle warm may not have run yet on a fast first
+   click; surfaces without card wiring — Up next rows — get the
+   same head start). Touch arms an 80ms timer a scroll move
+   cancels; the watch cache dedupes with card-level prefetch. */
 document.addEventListener("pointerdown", (e) => {
-  if (e.target.closest?.('a[href^="#/watch/"]')) loadWatch().catch(() => {});
+  const link = e.target.closest?.('a[href^="#/watch/"]');
+  if (!link) return;
+  loadWatch().catch(() => {});
+  const videoId = (link.getAttribute("href") || "").slice("#/watch/".length).split(/[?#]/)[0];
+  if (!videoId || !api.prefetchWatch) return;
+  const run = () => {
+    api.prefetchWatch(videoId, state.maxHeight, state.sponsorBlock)
+      .then((watch) => { if (watch?.streams) prewarmStream(api, watch.streams); })
+      .catch(() => {});
+  };
+  if (!e.pointerType || e.pointerType === "mouse") { run(); return; }
+  const startX = e.clientX || 0;
+  const startY = e.clientY || 0;
+  let timer = setTimeout(() => { cleanup(); run(); }, 80);
+  const cleanup = () => {
+    clearTimeout(timer);
+    document.removeEventListener("pointermove", onMove);
+    document.removeEventListener("pointerup", onUp);
+    document.removeEventListener("pointercancel", cleanup);
+  };
+  const onMove = (ev) => {
+    if (Math.abs((ev.clientX || 0) - startX) > 12 || Math.abs((ev.clientY || 0) - startY) > 12) cleanup();
+  };
+  const onUp = () => { cleanup(); run(); };
+  document.addEventListener("pointermove", onMove, { passive: true });
+  document.addEventListener("pointerup", onUp, { passive: true });
+  document.addEventListener("pointercancel", cleanup, { passive: true });
 }, { passive: true });
 wireScrollBlur();
 refreshStatus();

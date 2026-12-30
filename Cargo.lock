@@ -6554,7 +6554,7 @@ dependencies = [
 
 [[package]]
 name = "youtube-tauri"
-version = "1.3.25-beta.9"
+version = "1.3.25-beta.10"
 dependencies = [
  "reqwest 0.12.28",
  "serde",

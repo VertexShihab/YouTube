@@ -4,8 +4,9 @@
 // narrow what is already loaded instead of pretending to re-query.
 
 import { escapeHtml, formatDuration, bestThumbnail } from "./yt-state.js";
-import { registerCardVideo, wireCardMenus, applyDeArrow, thumbImg, isLiveVideo, channelAvatar, viewsLabel, dedupeById, feedRouteCurrent } from "./yt-home.js";
+import { registerCardVideo, wireCardMenus, wireHoverPreview, applyDeArrow, thumbImg, isLiveVideo, channelAvatar, viewsLabel, dedupeById, feedRouteCurrent, appendNodes } from "./yt-home.js";
 import { icon } from "./icons.js";
+import { eagerBudget } from "./yt-platform.js";
 import {
   initialDisc,
   avatarSizedVariant,
@@ -63,7 +64,7 @@ export function renderVideoRow(video, opts = {}) {
   const dur = live ? "LIVE" : v.durationSecs ? formatDuration(v.durationSecs) : "";
   const meta = [viewsLabel(v), v.publishedTime || ""].filter(Boolean).join(" · ");
   return (
-    `<a class="yt-row-item" href="#/watch/${escapeHtml(v.id)}" data-video-id="${escapeHtml(v.id)}" data-result-kind="videos"${v.isShort ? ' data-is-short="1"' : ""}>` +
+    `<a class="yt-row-item" href="#/watch/${escapeHtml(v.id)}" data-video-id="${escapeHtml(v.id)}" data-hover-preview data-result-kind="videos"${v.isShort ? ' data-is-short="1"' : ""}>` +
     `<div class="yt-card-thumb">` +
     (thumbImg(v, thumb, { portrait: !!v.isShort, eager: !!opts.eager, priority: !!opts.priority }) || `<div class="yt-card-thumb-empty"></div>`) +
     (dur ? `<span class="yt-card-dur${live ? " live" : ""}">${escapeHtml(dur)}</span>` : "") +
@@ -247,9 +248,9 @@ export function renderSearchPage(page, query, filters = {}) {
     ? `<div class="yt-correction">Showing results for: <strong>${escapeHtml(corrections[0])}</strong></div>`
     : "";
   const results = []
-    .concat(channels.map((c, i) => renderChannelCard(c, { eager: i < 2 })))
-    .concat(videos.map((v, i) => renderVideoRow(v, { eager: i < 8, priority: i < 3 })))
-    .concat(playlists.map((pl, i) => renderPlaylistCard(pl, { eager: i < 2 })))
+    .concat(channels.map((c, i) => renderChannelCard(c, { eager: i < eagerBudget(2, 1) })))
+    .concat(videos.map((v, i) => renderVideoRow(v, { eager: i < eagerBudget(8, 2), priority: i < eagerBudget(3, 1) })))
+    .concat(playlists.map((pl, i) => renderPlaylistCard(pl, { eager: i < eagerBudget(2, 1) })))
     .join("");
   const counts = { all: videos.length + channels.length + playlists.length, videos: videos.length, channels: channels.length, playlists: playlists.length };
   const quick = `<div class="yt-chips" role="tablist">${SEARCH_FILTERS.filter((x) => x.key === "all" || counts[x.key] > 0)
@@ -391,7 +392,7 @@ export async function mountSearch(root, query, deps = {}) {
       if (sheet) sheet.hidden = false;
     }
     paintPage(root);
-    wireCardMenus(root, { api, onSave: deps.onSave });
+    wireHoverPreview(root, { api, onSave: deps.onSave });
     applyDeArrow(root);
     wire(page);
     if (keepScroll != null && scrollEl) scrollEl.scrollTop = keepScroll;
@@ -513,18 +514,14 @@ export async function mountSearch(root, query, deps = {}) {
         const videos = fresh("videos", next.videos);
         const playlists = fresh("playlists", next.playlists);
         const list = root.querySelector(".yt-search-results");
-        list?.insertAdjacentHTML(
-          "beforeend",
+        const nodes = list ? appendNodes(list,
           channels.map(renderChannelCard).join("") +
             videos.map((v) => renderVideoRow(v)).join("") +
-            playlists.map((pl) => renderPlaylistCard(pl)).join("")
-        );
+            playlists.map((pl) => renderPlaylistCard(pl)).join("")) : [];
         if (channels.length || videos.length || playlists.length) {
           root.querySelector(".quiet-empty")?.remove();
         }
-        paintPage(root);
-        wireCardMenus(root, { api, onSave: deps.onSave });
-        applyDeArrow(root);
+        nodes.forEach((node) => applyDeArrow(node));
         syncQuickChips();
         applyQuick();
         // A repeated token would re-fetch this same page forever

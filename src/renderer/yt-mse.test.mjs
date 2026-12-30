@@ -319,6 +319,14 @@ class MockSourceBuffer {
       const start = v.getFloat64(8);
       const end = v.getFloat64(16);
       this.log.push(["seg", height, start, end]);
+      // dropSegments: appendBuffer succeeds (updateend, no error)
+      // but no buffered range appears — an Android WebView decoder
+      // silently rejecting the profile/timestamps.
+      if (this.dropSegments) {
+        this.updating = true;
+        this._updateEnd();
+        return;
+      }
       this.ranges.push([start, end]);
       this.ranges.sort((a, b) => a[0] - b[0]);
       const merged = [];
@@ -415,13 +423,18 @@ function mockVideo(log) {
   return video;
 }
 
-function makeEngine({ fetchDelayMs = 0, expireSegments = false } = {}) {
+function makeEngine({ fetchDelayMs = 0, expireSegments = false, dropSegments = false } = {}) {
   const log = [];
   const video = mockVideo(log);
   const events = { firstAppend: 0, switches: [], expired: 0, fatal: [] };
   let msRef = null;
   class MS extends MockMediaSource {
     constructor() { super(log); msRef = this; video._ms = this; }
+    addSourceBuffer(mime) {
+      const sb = super.addSourceBuffer(mime);
+      sb.dropSegments = dropSegments;
+      return sb;
+    }
   }
   const engine = new mse.MseVideoEngine({
     videoEl: video,
@@ -604,5 +617,33 @@ test("live-use: expired segment fetch routes to onExpired", async () => {
   await until(() => events.expired === 1, "expiry callback");
   assert.equal(engine.expired, true);
   assert.equal(events.fatal.length, 0);
+  engine.destroy();
+});
+
+test("mseMime normalises avc1 profile hex to lowercase", () => {
+  // Backend mime carries uppercase hex (avc1.4D401F = Main@3.1);
+  // the canonical codec string is lowercase, and some Android
+  // WebView codec parsers are picky about the profile token.
+  assert.equal(
+    mse.mseMime({ mime: 'video/mp4; codecs="avc1.4D401F"' }),
+    'video/mp4; codecs="avc1.4d401f"');
+  assert.equal(
+    mse.mseMime({ mime: "video/mp4; codecs=avc1.640028" }),
+    'video/mp4; codecs="avc1.640028"');
+});
+
+test("live-use: appends producing no buffered data fail bounded, not an infinite re-download", async () => {
+  // Phone report (beta.9): 3-4MB/s download, poster + spinner, no
+  // play. Append succeeds but buffered never covers the playhead,
+  // so the pump re-fetched the same segment at network speed
+  // forever (281 fetches in 1.5s in the repro harness) and no
+  // error event ever triggered the src-swap fallback.
+  const { engine, log, events } = makeEngine({ dropSegments: true });
+  await engine.start(R720.stream, { startAt: 0 });
+  await until(() => events.fatal.length === 1, "no-progress fatal");
+  const segFetches = log.filter(
+    (e) => e[0] === "fetch" && e[2] > R720.stream.indexRange.end).length;
+  assert.ok(segFetches <= 3, `segment fetches bounded, got ${segFetches}`);
+  assert.match(events.fatal[0].message, /no buffered data/);
   engine.destroy();
 });

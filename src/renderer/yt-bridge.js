@@ -313,6 +313,9 @@
   function clearAccountResidue() {
     var store = diskStore();
     if (!store) return;
+    // Bump the avatar epoch first: yt-shell's debounced avatar
+    // write must not resurrect the copy removed below.
+    try { store.setItem("youtube.channel-avatars.epoch", String(Date.now())); } catch (e) { /* ignore */ }
     ACCOUNT_RESIDUE_KEYS.forEach(function (key) {
       try { store.removeItem(key); } catch (e) { /* ignore */ }
     });
@@ -658,8 +661,30 @@
     },
     // One page of subscription videos: { videos, continuation }.
     // First page also refreshes the offline disk copy.
-    notifications: function () {
-      return invoke("yt_notifications", {});
+    // Notifications inbox: SWR like the other page reads, so a
+    // revisit paints instantly and refreshes behind (onRefresh
+    // repaints). Incognito never reads or writes the copy.
+    notifications: function (opts) {
+      if (incognitoOn()) return invoke("yt_notifications", {});
+      return cachedRead(
+        "notifications",
+        function () {
+          return invoke("yt_notifications", {}).then(function (videos) {
+            // Disk copy for cold-start paint (display fields only).
+            cacheOrNull().then(function (cache) {
+              if (cache && !incognitoOn() && cache.trimNotificationsForDisk) {
+                try {
+                  cache.writeDiskCache(diskStore(), cache.NOTIFICATIONS_DISK_KEY,
+                    cache.trimNotificationsForDisk(videos));
+                } catch (e) { /* ignore */ }
+              }
+            });
+            return videos;
+          });
+        },
+        { freshMs: 60000, maxStaleMs: 600000 },
+        opts
+      );
     },
     subscriptionsFeed: function (continuation, opts) {
       return cachedRead(
@@ -706,7 +731,7 @@
       return invoke("yt_subscription_notification", {
         channelId: channelId, level: level, params: params || ""
       }).then(function (result) {
-        invalidatePrefixes(["subscriptions"]);
+        invalidatePrefixes(["subscriptions", "notifications"]);
         return result;
       });
     },
@@ -856,7 +881,7 @@
         })
         .filter(Boolean);
       return invoke("yt_subscriptions_import", { channelIds: channelIds })
-        .then(function (r) { invalidatePrefixes(["subscriptions", "library", "home"]); return r; });
+        .then(function (r) { invalidatePrefixes(["subscriptions", "notifications", "library", "home"]); return r; });
     },
     channel: function (channelId, tab, continuation, opts) {
       return cachedRead(
@@ -875,7 +900,7 @@
       return invoke("yt_action", { action: action }).then(function (result) {
         // Like/subscribe/save change library, subscriptions, history,
         // playlists, channel state and feed personalisation.
-        invalidatePrefixes(["library", "subscriptions", "history", "playlist:", "channel:", "home"]);
+        invalidatePrefixes(["library", "subscriptions", "notifications", "history", "playlist:", "channel:", "home"]);
         if (action && action.videoId) {
           cacheOrNull().then(function (cache) {
             if (cache) cache.watchCache.invalidate("watch:" + action.videoId + "|");

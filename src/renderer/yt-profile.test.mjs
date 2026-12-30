@@ -82,3 +82,14 @@ test("profile counts are sanitised to non-negative integers", () => {
   assert.ok(html.includes(">2<"), "fractional count floors");
   assert.ok(!html.includes(">-3<") && !html.includes(">2.9<"));
 });
+
+test("profile stats render alone for in-place count updates", () => {
+  assert.equal(profile.renderProfileStats({}), "");
+  const html = profile.renderProfileStats({ history: 3, liked: 2 });
+  assert.ok(html.includes('class="yt-profile-stats"'));
+  assert.ok(html.includes(">3<") && html.includes(">2<"));
+  assert.ok(!html.includes("Watch later"), "unknown counts stay out");
+  // Full page carries the same strip exactly once.
+  const page = profile.renderProfilePage({ name: "Ada" }, { history: 3 });
+  assert.equal((page.match(/yt-profile-stats/g) || []).length, 1);
+});

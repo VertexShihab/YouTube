@@ -5,7 +5,8 @@
 
 import { escapeHtml, bestThumbnail, listLocalSubscriptions, saveLocalSubscriptions } from "./yt-state.js";
 import { renderPlaylistCard } from "./yt-search.js";
-import { renderVideoCard, renderShortCard, wireHoverPreview, applyDeArrow, dedupeById, feedRouteCurrent } from "./yt-home.js";
+import { eagerBudget } from "./yt-platform.js";
+import { renderVideoCard, renderShortCard, wireHoverPreview, applyDeArrow, dedupeById, feedRouteCurrent, appendNodes } from "./yt-home.js";
 import {
   initialDisc,
   avatarSizedVariant,
@@ -67,7 +68,7 @@ export function renderChannelPage(page, tab) {
   } else if (active === "shorts") {
     const shorts = dedupeById(p.shorts);
     body = shorts.length
-      ? `<div class="yt-shorts-grid">${shorts.map((v, i) => renderShortCard(v, { eager: i < 7 })).join("")}</div>`
+      ? `<div class="yt-shorts-grid">${shorts.map((v, i) => renderShortCard(v, { eager: i < eagerBudget(7, 2), priority: i < eagerBudget(7, 1) })).join("")}</div>`
       : emptyState({ iconName: "bolt", title: "No shorts", sub: "This channel has not posted any shorts." });
   } else if (active === "playlists") {
     const lists = dedupeById(p.playlists);
@@ -77,7 +78,7 @@ export function renderChannelPage(page, tab) {
   } else {
     const videos = dedupeById(p.videos);
     body = videos.length
-      ? `<div class="yt-grid">${videos.map((v, i) => renderVideoCard(v, { eager: i < 4 })).join("")}</div>`
+      ? `<div class="yt-grid">${videos.map((v, i) => renderVideoCard(v, { eager: i < eagerBudget(4, 2), priority: i < eagerBudget(4, 1) })).join("")}</div>`
       : emptyState({ iconName: "film", title: "No videos", sub: "This channel has not posted any videos." });
   }
   return (
@@ -183,10 +184,8 @@ export async function mountChannel(root, channelId, tab, deps = {}) {
             : activeTab === "shorts"
               ? fresh(next.shorts).map((v) => renderShortCard(v)).join("")
               : fresh(next.videos).map((v) => renderVideoCard(v)).join("");
-        grid.insertAdjacentHTML("beforeend", items);
-        paintPage(root);
-        applyDeArrow(grid);
-        wireHoverPreview(grid, { api, onSave: deps.onSave });
+        const nodes = appendNodes(grid, items);
+        nodes.forEach((node) => applyDeArrow(node));
       }
       const rawCount = (next.videos || []).length + (next.shorts || []).length + (next.playlists || []).length;
       continuation = next.continuation && next.continuation !== used && rawCount

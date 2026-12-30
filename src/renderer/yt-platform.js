@@ -23,6 +23,14 @@ export function isAndroid() {
   return !!root && !!root.classList && root.classList.contains("android");
 }
 
+/** First-screen eager-image budget: desktop keeps its wider
+ *  first rows; Android is one column, so only the cards that can
+ *  actually be on screen earn eager/high-priority thumbs and the
+ *  rest stay lazy instead of competing with the first paint. */
+export function eagerBudget(desktopCount, androidCount) {
+  return isAndroid() ? androidCount : desktopCount;
+}
+
 /** The platform name stamped on <html> ("android", "windows", ...). */
 export function platformName() {
   const root = docEl();

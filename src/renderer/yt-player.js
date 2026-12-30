@@ -57,6 +57,7 @@ import { startPlaybackAttempt, markPlaybackPlaying, notePlayback } from "./diagn
 import { MseVideoEngine, mseEligible, mseSupported } from "./yt-mse.js";
 import { readPlayerPrefs, preferredAudioLanguage, pickPreferredAudioTrack, PLAYER_PREFS_EVENT } from "./yt-player-prefs.js";
 import { isAndroid } from "./yt-platform.js";
+import { mediaRangeCache } from "./yt-cache.js";
 
 /** Aliases for tests. */
 export const formatTime = formatDuration;
@@ -330,6 +331,22 @@ export function stallAction({ mode = "direct", explicit = false, currentHeight =
   return null;
 }
 
+/**
+ * Whether an MSE start that never presented a frame should give
+ * up to the src-swap fallback: segment data has arrived (2s+
+ * buffered ahead of the playhead) but the decoder still has not
+ * presented in 10s — decode is broken on this engine (the Android
+ * WebView phone report), not the connection. A slow connection
+ * buffers nothing and must not trip this; the pump's no-progress
+ * guard and fetch-failure path own that case. The 5s stall
+ * downshift gets its chance first; this is the bounded end.
+ */
+export function mseStallFallback({ mode = "", firstFrameSeen = false,
+  stallMs = 0, bufferedAhead = 0 } = {}) {
+  return mode === "mse" && !firstFrameSeen &&
+    stallMs >= 10000 && bufferedAhead >= 2;
+}
+
 /** Seconds buffered ahead of `t`. `ranges` is a TimeRanges or an
  *  array of [start, end] pairs (tests). */
 export function bufferedAheadAt(ranges, t) {
@@ -364,10 +381,19 @@ export function bufferedAheadAt(ranges, t) {
  * buffer; the seamless MSE switch keeps the early thresholds.
  */
 export function shouldRamp({ explicit = false, ramped = false, paused = false, ended = false,
-  seamless = true, playedSecs = 0, bufferedAhead = 0, currentTime = 0, duration = 0 } = {}) {
+  seamless = true, playedSecs = 0, bufferedAhead = 0, currentTime = 0, duration = 0,
+  fastRamp = false } = {}) {
   if (explicit || ramped || paused || ended) return false;
   if (duration > 0 && duration - currentTime < 20) return false;
   if (!seamless) return playedSecs >= 8 && bufferedAhead >= 12;
+  // Android starts low on purpose (instant first frame); a
+  // seamless segment switch costs no rebuffer, so climb as soon
+  // as the buffer proves the link instead of sitting at 480p.
+  if (fastRamp) {
+    if (playedSecs >= 1 && bufferedAhead >= 4) return true;
+    if (playedSecs >= 6 && bufferedAhead >= 2.5) return true;
+    return false;
+  }
   if (playedSecs >= 2 && bufferedAhead >= 8) return true;
   if (playedSecs >= 15 && bufferedAhead >= 4) return true;
   return false;
@@ -423,6 +449,43 @@ export function proxyErrorMarker(bodyText) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Reads at most `want` bytes of a fetch response body, then
+ * cancels the rest. A range request answered 200 carries the
+ * whole file; arrayBuffer() would download all of it before
+ * returning the span MSE asked for. Returns exactly the bytes
+ * read (short when the body ends early).
+ */
+export async function readBoundedSpan(res, want) {
+  const reader = res?.body?.getReader?.();
+  if (!reader) {
+    const body = new Uint8Array(await res.arrayBuffer());
+    return body.slice(0, want);
+  }
+  const parts = [];
+  let got = 0;
+  try {
+    while (got < want) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value?.length) {
+        parts.push(value.length > want - got ? value.slice(0, want - got) : value);
+        got += parts[parts.length - 1].length;
+      }
+    }
+  } finally {
+    if (got >= want) {
+      try { await reader.cancel(); } catch { /* already closed */ }
+    }
+    try { reader.releaseLock(); } catch { /* ignore */ }
+  }
+  if (parts.length === 1) return parts[0];
+  const out = new Uint8Array(got);
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
 }
 
 /** A short text for a MediaError (what the <video> element reported). */
@@ -944,6 +1007,37 @@ export function startCapFromBandwidth(memory) {
 }
 
 /**
+ * Android first-frame start plan from the live connection plus
+ * bandwidth memory. The phone starts at the lowest rendition
+ * the link clearly carries so the first segment lands at once,
+ * then the seamless ramp climbs once the buffer proves the
+ * network (shouldRamp fastRamp). Desktop keeps the memory-only
+ * plan above. `connection` is navigator.connection-shaped
+ * ({ downlink Mbps, effectiveType, saveData }) or null.
+ */
+export function startCapForConnection(memory, connection, android = false) {
+  if (!android) return startCapFromBandwidth(memory);
+  const type = String(connection?.effectiveType || "").toLowerCase();
+  if (connection?.saveData || type === "slow-2g" || type === "2g") {
+    return { cap: 240, preferHeight: 240 };
+  }
+  if (type === "3g") return { cap: 360, preferHeight: 360 };
+  const memoryKbps = memory?.samples > 0 ? Number(memory?.kbps) || 0 : 0;
+  const downlinkKbps = Math.round((Number(connection?.downlink) || 0) * 1000);
+  // The pessimistic signal wins: a stale fast memory must not
+  // start 720p on a link that now reports 1 Mbps, and a rosy
+  // downlink must not override measured slow throughput.
+  const estimate = memoryKbps && downlinkKbps
+    ? Math.min(memoryKbps, downlinkKbps)
+    : memoryKbps || downlinkKbps;
+  if (!estimate) return { cap: 480, preferHeight: 480 };
+  if (estimate >= 6000 && memoryKbps >= 6000) return { cap: 720, preferHeight: 720 };
+  if (estimate >= 2500) return { cap: 480, preferHeight: 480 };
+  if (estimate >= 1200) return { cap: 360, preferHeight: 360 };
+  return { cap: 240, preferHeight: 240 };
+}
+
+/**
  * Throughput (kbps) one buffer-growth sample proves, or 0 when the
  * sample says nothing about capacity: when the buffer is deep and
  * only grows at playback speed, Chromium has stopped downloading
@@ -1143,7 +1237,11 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   const bandwidthMemory = readBandwidthMemory();
   const startPlanOpts = opts.startCap
     ? { cap: opts.startCap, preferHeight: opts.startPreferHeight }
-    : startCapFromBandwidth(bandwidthMemory);
+    : startCapForConnection(
+        bandwidthMemory,
+        typeof navigator !== "undefined" ? navigator.connection : null,
+        isAndroid(),
+      );
   const streamsForTrack = (trackId) => {
     const list = (Array.isArray(streams) ? streams : []).filter(
       (s) => s && String(s.audioTrackId ?? s.audioId ?? "") === String(trackId)
@@ -1666,6 +1764,14 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     const fetchStartedAt = Date.now();
     for (let at = start; at <= end; at += 4 * 1024 * 1024) {
       const spanEnd = Math.min(end, at + 4 * 1024 * 1024 - 1);
+      // Card-intent prewarm retained the first span: init, index
+      // and the first segment slice from memory, no network.
+      const cachedSpan = mediaRangeCache.get(url, at, spanEnd);
+      if (cachedSpan) {
+        chunks.push(cachedSpan);
+        total += cachedSpan.length;
+        continue;
+      }
       const res = await fetch(url, {
         headers: { Range: `bytes=${at}-${spanEnd}` },
         signal,
@@ -1679,14 +1785,20 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       if (res.status !== 206 && res.status !== 200) {
         throw new Error(`media proxy range failed (${res.status})`);
       }
-      const body = new Uint8Array(await res.arrayBuffer());
       // A 200 means the range was ignored and the whole file is
       // coming: only the asked span is usable, and only when the
-      // span starts at 0 is it certainly the right bytes.
-      const usable = res.status === 200
-        ? (at === 0 ? body.slice(0, spanEnd + 1) : null)
-        : body.slice(0, spanEnd - at + 1);
-      if (!usable || usable.length !== spanEnd - at + 1) {
+      // span starts at 0 is it certainly the right bytes. Never
+      // arrayBuffer() that body — it waits for (and downloads)
+      // the entire file at full speed behind the poster. Read
+      // only the span, then cancel the rest; a 200 for a span
+      // past 0 is unusable, so cancel and fail at once.
+      const want = spanEnd - at + 1;
+      if (res.status === 200 && at !== 0) {
+        try { await res.body?.cancel(); } catch { /* already closed */ }
+        throw new Error("media proxy range ignored (200 for a mid-file span)");
+      }
+      const usable = await readBoundedSpan(res, want);
+      if (!usable || usable.length !== want) {
         throw new Error("media proxy range returned short bytes");
       }
       chunks.push(usable);
@@ -2059,6 +2171,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       paused: !!videoEl.paused,
       ended: !!videoEl.ended,
       seamless: !!(mse && mse.active),
+      fastRamp: isAndroid(),
       playedSecs,
       bufferedAhead: bufferedAheadAt(videoEl.buffered, t),
       currentTime: t,
@@ -2923,6 +3036,17 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       firstFrameSeen,
       bufferedAhead: bufferedAheadAt(videoEl.buffered, videoEl.currentTime || 0),
     });
+    // MSE data buffered but no frame presented for 10s: the
+    // decoder is not going to present this rendition here.
+    // Bounded end instead of downshifting/spinning forever —
+    // mseFallback latches MSE off and src-swaps in place.
+    if (mseStallFallback({
+      mode, firstFrameSeen, stallMs: now - stallStart,
+      bufferedAhead: bufferedAheadAt(videoEl.buffered, videoEl.currentTime || 0),
+    })) {
+      mseFallback(new Error("MSE buffered but no first frame presented"));
+      return;
+    }
     if (!action) {
       if (mode === "mse" && mse) mse.wake(); // nudge the fetch pump
       return;

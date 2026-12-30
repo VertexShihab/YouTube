@@ -251,6 +251,64 @@ export function createWatchCache({
   };
 }
 
+/* ---------------------- media range prefetch ---------------------- */
+// First-segment bytes warmed on card intent (touch/hover/next):
+// the prewarm fetch retains its span here instead of discarding
+// it, and the player's MSE fetchRange slices exact spans out of
+// it — init + index + first segment then cost no network after
+// the tap. Keyed by proxy URL (deterministic per signed stream
+// URL). Bounded: a handful of ~1MB spans, short TTL (signed URLs
+// expire), LRU eviction.
+
+export const MEDIA_RANGE_TTL_MS = 240000;
+export const MEDIA_RANGE_MAX_ENTRIES = 4;
+export const MEDIA_RANGE_MAX_BYTES = 1536 * 1024;
+
+export function createMediaRangeCache({
+  ttlMs = MEDIA_RANGE_TTL_MS,
+  maxEntries = MEDIA_RANGE_MAX_ENTRIES,
+  maxBytes = MEDIA_RANGE_MAX_BYTES,
+  now = () => Date.now(),
+} = {}) {
+  const entries = new Map(); // url -> {start, bytes, ts}
+  return {
+    put(url, start, bytes) {
+      if (!url || !(bytes instanceof Uint8Array) || !bytes.length) return false;
+      const kept = bytes.length > maxBytes ? bytes.slice(0, maxBytes) : bytes;
+      entries.delete(url);
+      entries.set(url, { start: Number(start) || 0, bytes: kept, ts: now() });
+      while (entries.size > maxEntries) {
+        entries.delete(entries.keys().next().value);
+      }
+      return true;
+    },
+    /** Exact [start, end] span as a copy, or null on miss/partial. */
+    get(url, start, end) {
+      const entry = entries.get(url);
+      if (!entry) return null;
+      if (now() - entry.ts > ttlMs) {
+        entries.delete(url);
+        return null;
+      }
+      const from = Number(start) - entry.start;
+      const to = Number(end) - entry.start + 1;
+      if (from < 0 || to > entry.bytes.length || to <= from) return null;
+      // LRU touch.
+      entries.delete(url);
+      entries.set(url, entry);
+      return entry.bytes.slice(from, to);
+    },
+    clear() {
+      entries.clear();
+    },
+    get size() {
+      return entries.size;
+    },
+  };
+}
+
+export const mediaRangeCache = createMediaRangeCache();
+
 /* ------------------------ promise timeout ------------------------- */
 // A hung backend call must never hold a page hostage: race the
 // promise against a deadline and reject with a stage-labelled
@@ -687,7 +745,8 @@ export function createPrefetchGate({
 
 export const LIBRARY_DISK_KEY = "youtube.cache.library.v1";
 export const SUBSCRIPTIONS_DISK_KEY = "youtube.cache.subscriptions.v1";
-export const DISK_KEYS = [HOME_DISK_KEY, LIBRARY_DISK_KEY, SUBSCRIPTIONS_DISK_KEY];
+export const NOTIFICATIONS_DISK_KEY = "youtube.cache.notifications.v1";
+export const DISK_KEYS = [HOME_DISK_KEY, LIBRARY_DISK_KEY, SUBSCRIPTIONS_DISK_KEY, NOTIFICATIONS_DISK_KEY];
 
 function trimVideoList(list, max = 60) {
   return (Array.isArray(list) ? list : [])
@@ -719,6 +778,11 @@ export function trimLibraryForDisk(library) {
 
 export function trimSubscriptionsForDisk(videos) {
   const list = trimVideoList(videos, 80);
+  return list.length ? list : null;
+}
+
+export function trimNotificationsForDisk(videos) {
+  const list = trimVideoList(videos, 60);
   return list.length ? list : null;
 }
 
@@ -772,6 +836,8 @@ export function localCacheBytes(store) {
 
 /** Removes every local disk cache; returns bytes actually freed. */
 export function clearLocalCaches(store) {
+  // Same avatar-epoch bump as the bridge's account-residue clear.
+  try { store?.setItem("youtube.channel-avatars.epoch", String(Date.now())); } catch { /* ignore */ }
   const before = localCacheBytes(store);
   for (const key of LOCAL_CACHE_KEYS) clearDiskCache(store, key);
   return Math.max(0, before - localCacheBytes(store));

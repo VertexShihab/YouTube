@@ -211,7 +211,30 @@ test("fix4 prewarm: registers once and pulls a bounded first slice", async () =>
   assert.equal(await shell.prewarmStream(api, streams, fetchFn), true);
   assert.equal(await shell.prewarmStream(api, streams, fetchFn), false, "once per stream");
   assert.equal(registered, 1);
-  assert.deepEqual(ranges, ["bytes=0-262143"]);
+  assert.deepEqual(ranges, ["bytes=0-1048575"]);
+});
+
+test("prewarm: android picks 480p H.264 and retains the first span", async () => {
+  const streams = [
+    { kind: "dash_pair", height: 720, url: "a720", mime: "video/mp4; codecs=avc1.64001f" },
+    { kind: "dash_pair", height: 480, url: "v480", mime: "video/webm; codecs=vp9" },
+    { kind: "dash_pair", height: 480, url: "a480", mime: "video/mp4; codecs=avc1.4d401f" },
+  ];
+  assert.equal(shell.pickStartStream(streams, true).url, "a480");
+  const { mediaRangeCache } = await import("./yt-cache.js");
+  const api = { streamProxy: async () => ({ videoUrl: "http://127.0.0.1/media/retain-test" }) };
+  const payload = Uint8Array.from({ length: 64 }, (_, i) => i);
+  const fetchFn = async () => ({
+    status: 206,
+    arrayBuffer: async () => payload.buffer,
+  });
+  assert.equal(await shell.prewarmStream(api, [
+    { kind: "dash_pair", height: 480, url: "retain-stream", mime: "video/mp4; codecs=avc1" },
+  ], fetchFn), true);
+  assert.deepEqual(
+    [...mediaRangeCache.get("http://127.0.0.1/media/retain-test", 4, 7)],
+    [4, 5, 6, 7],
+  );
 });
 
 test("integrated shell: light tint wash is whole-window, native context menu suppressed", async () => {
@@ -413,4 +436,30 @@ test("openModal hosts inside the fullscreen element, back to body after", () => 
   } finally {
     delete globalThis.document;
   }
+});
+
+test("channel avatar writes debounce and an epoch bump drops the pending write", () => {
+  const store = fakeStore();
+  let writes = 0;
+  const counting = {
+    ...store,
+    setItem: (k, v) => { if (k === shell.CHANNEL_AVATAR_KEY) writes++; store.setItem(k, v); },
+  };
+  shell.resetChannelAvatars();
+  shell.rememberChannelAvatar({ channelId: "UCa", channelName: "A" }, "https://yt3/a.jpg", counting);
+  shell.rememberChannelAvatar({ channelId: "UCb", channelName: "B" }, "https://yt3/b.jpg", counting);
+  shell.rememberChannelAvatar({ channelId: "UCc", channelName: "C" }, "https://yt3/c.jpg", counting);
+  assert.equal(writes, 0, "no synchronous write per card during render");
+  assert.equal(shell.cachedChannelAvatar({ channelId: "UCb" }, counting), "https://yt3/b.jpg", "memory copy is live");
+  shell.flushChannelAvatars();
+  assert.equal(writes, 1, "one coalesced write");
+  // Sign-out clears the copy and bumps the epoch: a write
+  // scheduled before the clear must not resurrect it.
+  shell.rememberChannelAvatar({ channelId: "UCd", channelName: "D" }, "https://yt3/d.jpg", counting);
+  store.removeItem(shell.CHANNEL_AVATAR_KEY);
+  store.setItem(shell.CHANNEL_AVATAR_EPOCH_KEY, "999");
+  shell.flushChannelAvatars();
+  assert.equal(writes, 1, "pending write dropped after epoch bump");
+  assert.equal(store.getItem(shell.CHANNEL_AVATAR_KEY), null);
+  shell.resetChannelAvatars();
 });

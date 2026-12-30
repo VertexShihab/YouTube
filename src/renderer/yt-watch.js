@@ -22,6 +22,7 @@
 
 import { escapeHtml, formatDuration, formatViews, bestThumbnail, state, youtubeQueue, isIncognito, fetchDislikeCount } from "./yt-state.js";
 import { getRvx } from "./rvx-prefs.js";
+import { eagerBudget } from "./yt-platform.js";
 import { icon } from "./icons.js";
 import { qualityOptions, normalizeChapters, chapterAt } from "./yt-player.js";
 import { mountComments } from "./yt-comments.js";
@@ -232,7 +233,7 @@ export function renderRelatedVideo(video, index = 99) {
   const dur = live ? "LIVE" : v.durationSecs ? formatDuration(v.durationSecs) : "";
   const meta = [v.channelName || "", v.viewCount ? `${formatViews(v.viewCount)} views` : "", v.publishedTime || ""]
     .filter(Boolean).join(" · ");
-  const eager = Number(index) < 6;
+  const eager = Number(index) < eagerBudget(6, 2);
   return (
     `<a class="wp-rec" href="#/watch/${escapeHtml(v.id)}" data-video-id="${escapeHtml(v.id)}">` +
     `<span class="wp-rec-thumb">` +
@@ -281,7 +282,12 @@ export function prefetchNextVideo(api, videoId, { maxHeight, sponsorBlock, seen 
   }
   try {
     const p = api.prefetchWatch(videoId, maxHeight, sponsorBlock);
-    if (p && typeof p.catch === "function") p.catch(() => {});
+    if (p && typeof p.then === "function") {
+      // Retain the first media span too: auto-next then starts
+      // from buffered bytes, not a fresh network round trip.
+      p.then((watch) => { if (watch?.streams) prewarmStream(api, watch.streams); })
+        .catch(() => {});
+    }
   } catch {
     return false;
   }
