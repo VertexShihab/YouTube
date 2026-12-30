@@ -22,6 +22,7 @@ import { SPEEDS, normalizeSpeed, formatSpeed, nextSpeed, preservePitch } from ".
 import { setTip, wireTooltips } from "./yt-tooltip.js";
 import { getRvx, setRvx, RVX_EVENT } from "./rvx-prefs.js";
 import { isAndroid } from "./yt-platform.js";
+import { logError } from "./diagnostics.js";
 export { SPEEDS, normalizeSpeed, formatSpeed, nextSpeed };
 
 /* ------------------------------ pure helpers ------------------------------ */
@@ -2978,6 +2979,11 @@ const MAX_AUTO_RECOVER = 2;
 async function recoverPlayback(session, slot, api, manual, cause) {
   const p = build();
   if (p.session && p.session.videoId !== session.videoId) return; // superseded
+  // One recovery chain per failure: the video and audio elements can
+  // both error within the same tick. Two concurrent chains awaited
+  // the same cached watch and opened two engines on one <video>
+  // (the phone log's attempts two and three, 10 ms apart).
+  if (!manual && session._recovering) return;
   const tries = manual ? 0 : session._recoverTries || 0;
   if (!manual && tries >= MAX_AUTO_RECOVER) {
     p.playbackFailed = true;
@@ -2989,6 +2995,12 @@ async function recoverPlayback(session, slot, api, manual, cause) {
     return;
   }
   session._recoverTries = tries + 1;
+  session._recovering = true;
+  logError("playback-recover", cause?.message || "stream refused, re-resolving", {
+    videoId: session.videoId,
+    try: session._recoverTries,
+    manual: !!manual,
+  });
   // Before first frame the element may still hold the previous
   // video's position; recovery must not seek the new video there.
   const at = p.hasPlayed ? p.video.currentTime || 0 : session.startAt || 0;
@@ -3017,6 +3029,8 @@ async function recoverPlayback(session, slot, api, manual, cause) {
       "Playback failed: " + (e?.message || cause?.message || "could not reload the stream"),
       () => recoverPlayback(session, slot, api, true)
     );
+  } finally {
+    session._recovering = false;
   }
 }
 
@@ -3111,7 +3125,15 @@ export async function openSession(session, slot, opts = {}) {
   preservePitch(p.video); p.video.playbackRate = p.speed;
 
   const api = session.youtube || window.youtube;
-  p.engine = await attachPlayer(p.video, null, session.streams, {
+  // A failed attach asks for recovery once: video and audio errors
+  // in the same tick must not open two recovery chains / engines.
+  let recoverAsked = false;
+  const askRecover = (cause) => {
+    if (recoverAsked || p.session !== session) return;
+    recoverAsked = true;
+    recoverPlayback(session, slot, api, false, cause);
+  };
+  const engine = await attachPlayer(p.video, null, session.streams, {
     youtube: api,
     videoId: session.videoId,
     onSponsorSegments: (segments) => { session.sponsorSegments = segments; if (p.session === session) { paintMarks(); if (p.menuOpen) paintMenu(); } },
@@ -3131,10 +3153,16 @@ export async function openSession(session, slot, opts = {}) {
     // Ramp/downshift/resize landed: an open settings menu must not
     // keep showing the previous quality.
     onQualityChange: () => { if (p.menuOpen) paintMenu(); },
-    onExpired: () => recoverPlayback(session, slot, api, false),
-    onError: (e) => recoverPlayback(session, slot, api, false, e),
+    onExpired: () => askRecover(null),
+    onError: (e) => askRecover(e),
   });
-  if (p.session !== session) return session; // superseded while loading
+  if (p.session !== session) {
+    // Superseded while loading: never leave this engine attached to
+    // the shared <video> next to the newer one.
+    try { engine.stop(); } catch { /* ignore */ }
+    return session;
+  }
+  p.engine = engine;
   p.engine.setSpeed(p.speed);
   if (session.startAt > 0) {
     const seek = () => seekTo(session.startAt);

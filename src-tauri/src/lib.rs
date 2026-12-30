@@ -2331,6 +2331,18 @@ pub fn run() {
                 diag.mark("setup");
                 app.manage(diag);
             }
+            // Media proxy events (request id/range, upstream status or
+            // error) go into the same diagnostics log, so an exported
+            // log shows what the loopback proxy saw during a failed
+            // playback on the phone.
+            {
+                let handle = app.handle().clone();
+                youtube_core::youtube::proxy::set_diag_sink(move |message| {
+                    if let Some(state) = handle.try_state::<DiagState>() {
+                        state.log(message);
+                    }
+                });
+            }
             // Item 34: proxy setting from the real app-data dir, before
             // the InnerTube/media clients below are built. (The early
             // read in `main` covered the legacy proxy; this one wins.)

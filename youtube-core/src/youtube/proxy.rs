@@ -40,6 +40,23 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::youtube::error::YtError;
 
+/// Optional sink the app installs so proxy events land in its
+/// diagnostics log (the exported "Log tail"). Only the request id
+/// (video/audio/hls), method, client range and upstream status or
+/// error text pass through — never a target URL or header.
+static DIAG_SINK: std::sync::OnceLock<Box<dyn Fn(&str) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Installs the diagnostics sink once (later calls are ignored).
+pub fn set_diag_sink(sink: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = DIAG_SINK.set(Box::new(sink));
+}
+
+fn diag(message: &str) {
+    if let Some(sink) = DIAG_SINK.get() {
+        sink(message);
+    }
+}
+
 /// A target registered for playback: URL + headers to send to it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProxyTarget {
@@ -303,15 +320,25 @@ async fn handle_one(sock: &mut TcpStream, targets: &Arc<Mutex<HashMap<String, Pr
         return write_simple(sock, 404, b"{\"error\":\"not found\"}", "application/json", keep_alive).await;
     }
     let range = req.header("range").map(str::to_owned);
+    diag(&format!(
+        "media proxy {} id={} range={}",
+        req.method,
+        if id.is_empty() { "-" } else { id.as_str() },
+        range.as_deref().unwrap_or("-")
+    ));
     // Bounded upstream ranges (module docs); HEAD probes pass through.
     let capped = if req.method == "GET" { cap_range_header(range.as_deref()) } else { None };
     let upstream_range = capped.as_ref().map(|(h, _)| h.as_str()).or(range.as_deref());
     let target_url = raw_target.as_str();
     let up = match build_upstream(http, &req.method, target_url, &ua, referer.as_deref(), upstream_range).await {
         Ok(u) => u,
-        Err(e) => return write_simple(sock, 502, format!("{{\"error\":\"{}\"}}", escape(&e.to_string())).as_bytes(), "application/json", keep_alive).await,
+        Err(e) => {
+            diag(&format!("media proxy id={id} upstream error: {e}"));
+            return write_simple(sock, 502, format!("{{\"error\":\"{}\"}}", escape(&e.to_string())).as_bytes(), "application/json", keep_alive).await;
+        }
     };
     if up.status == 403 || up.status == 410 {
+        diag(&format!("media proxy id={id} upstream {} -> expired", up.status));
         // The cached resolution that minted this URL is dead: drop it
         // so the re-resolve mints fresh URLs (module docs).
         crate::youtube::player::stream_cache().invalidate_url(target_url);
@@ -322,7 +349,7 @@ async fn handle_one(sock: &mut TcpStream, targets: &Arc<Mutex<HashMap<String, Pr
         // connection, which is fine for an expired URL.
         return write_simple(sock, 410, b"{\"yt_error\":\"stream_expired\"}", "application/json", keep_alive).await;
     }
-    write_upstream(sock, up, req.method == "HEAD", keep_alive, capped.map(|(_, span)| span)).await
+    write_upstream(sock, up, &id, req.method == "HEAD", keep_alive, capped.map(|(_, span)| span)).await
 }
 
 /// Largest span one upstream range request may cover (see module docs).
@@ -430,7 +457,10 @@ async fn build_upstream(http: &reqwest::Client, method: &str, url: &str, ua: &st
 /// length) and the body is truncated to it, so the renderer asks for
 /// the next span. A `200` answer (upstream ignored the range) passes
 /// through whole, as before.
-async fn write_upstream(sock: &mut TcpStream, mut up: Upstream, head_only: bool, keep_alive: bool, cap: Option<CappedRange>) -> std::io::Result<bool> {
+async fn write_upstream(sock: &mut TcpStream, mut up: Upstream, id: &str, head_only: bool, keep_alive: bool, cap: Option<CappedRange>) -> std::io::Result<bool> {
+    if !(200..=299).contains(&up.status) {
+        diag(&format!("media proxy id={id} upstream status {}", up.status));
+    }
     let mut headers = up.headers.clone();
     let mut byte_limit: Option<u64> = None;
     if let Some(span) = cap.filter(|_| up.status == 206 && !head_only) {
@@ -486,7 +516,8 @@ async fn write_upstream(sock: &mut TcpStream, mut up: Upstream, head_only: bool,
                 }
             }
             Ok(None) => break,
-            Err(_) => {
+            Err(e) => {
+                diag(&format!("media proxy id={id} upstream read error after {written} bytes: {}", e.without_url()));
                 complete = false;
                 break;
             }
@@ -496,6 +527,9 @@ async fn write_upstream(sock: &mut TcpStream, mut up: Upstream, head_only: bool,
         complete = false;
     }
     if let Some(expected) = content_length {
+        if complete && written != expected {
+            diag(&format!("media proxy id={id} upstream ended early: {written}/{expected} bytes"));
+        }
         complete = complete && written == expected;
     }
     Ok(reusable && complete)
@@ -505,10 +539,18 @@ async fn serve_hls(sock: &mut TcpStream, http: &reqwest::Client, master_url: &st
     let resp = match http.get(master_url).header("User-Agent", ua).header("Referer", "https://www.youtube.com/").send().await {
         Ok(r) if r.status().is_success() => r,
         Ok(r) if r.status().as_u16() == 403 || r.status().as_u16() == 410 => {
+            diag(&format!("hls upstream {} -> expired", r.status().as_u16()));
             crate::youtube::player::stream_cache().invalidate_url(master_url);
             return write_simple(sock, 410, b"{\"yt_error\":\"stream_expired\"}", "application/json", keep_alive).await;
         }
-        _ => return write_simple(sock, 502, b"{\"error\":\"hls upstream failed\"}", "application/json", keep_alive).await,
+        Ok(r) => {
+            diag(&format!("hls upstream status {}", r.status().as_u16()));
+            return write_simple(sock, 502, b"{\"error\":\"hls upstream failed\"}", "application/json", keep_alive).await;
+        }
+        Err(e) => {
+            diag(&format!("hls upstream error: {}", e.without_url()));
+            return write_simple(sock, 502, b"{\"error\":\"hls upstream failed\"}", "application/json", keep_alive).await;
+        }
     };
     let text = match resp.text().await {
         Ok(t) => t,

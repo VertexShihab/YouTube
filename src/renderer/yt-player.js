@@ -1311,11 +1311,55 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     });
   } catch { attemptId = null; }
   attemptIdRef.id = attemptId;
+  // Every step the playback path takes goes on the attempt record
+  // (diagnostics.js), so an exported phone log says which URL, mode
+  // and <video> error code stopped it instead of stopping at
+  // "opening" with no events.
+  const noteAttempt = (type, fields) => {
+    try { if (attemptId != null) notePlayback(attemptId, type, fields); } catch { /* diagnostics never breaks playback */ }
+  };
+  const urlOriginOf = (u) => {
+    try { const x = new URL(String(u || ""), "http://invalid.invalid"); return x.origin + x.pathname; } catch { return ""; }
+  };
+  const mediaErrorInfo = (el) => {
+    const e = el && el.error;
+    return {
+      code: e ? (e.code || 0) : 0,
+      message: e ? String(e.message || "") : "",
+      readyState: el ? (el.readyState || 0) : 0,
+      networkState: el ? (el.networkState || 0) : 0,
+    };
+  };
+  // Fetches two bytes of a media URL from the page itself. Tells the
+  // log apart "the element cannot play the bytes" (probe 206, element
+  // error) from "the page cannot reach the proxy at all" (probe
+  // TypeError / CSP violation).
+  const probeMediaUrl = (url) => {
+    if (!url || typeof fetch !== "function") return;
+    try {
+      fetch(url, { headers: { Range: "bytes=0-1" }, cache: "no-store" })
+        .then(async (res) => {
+          let bytes = null;
+          try { bytes = (await res.arrayBuffer()).byteLength; } catch { /* body unreadable */ }
+          noteAttempt("probe", { status: res.status, type: res.headers.get("content-type") || "", bytes, url: urlOriginOf(url) });
+        })
+        .catch((e) => noteAttempt("probe", { error: `${e?.name || "Error"}: ${e?.message || e}`, url: urlOriginOf(url) }));
+    } catch { /* ignore */ }
+  };
   // How the current stream is being loaded: "direct" | "proxy" | "hls".
   let mode = "direct";
   let loadStartedAt = Date.now();
   let waitingSince = null;
   let triedDirectFallback = false;
+  // The separate audio track died while the video itself plays: keep
+  // the picture and stop touching the dead element.
+  let audioFailed = false;
+  let audioReloads = 0;
+  // opts.onExpired / opts.onError fire once per engine: a second error
+  // event from the same failed source must not start a second recovery
+  // chain concurrently (two racing engines, duplicate attempts).
+  let expiredNotified = false;
+  let errorNotified = false;
   let lastStallActionAt = 0;
   // Guards re-entry of the error handler while it switches sources.
   let busy = false;
@@ -1537,7 +1581,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       gateMutedVideo = false;
       if (!separateAudio) setVideoMuted(userMuted);
     }
-    if (currentAudioEl && currentAudioEl.getAttribute("src")) {
+    if (!audioFailed && currentAudioEl && currentAudioEl.getAttribute("src")) {
       const at = firstFrameAudioSync(videoEl.currentTime, currentAudioEl.currentTime);
       if (at != null) {
         lastAudioSeekAt = Date.now();
@@ -1549,7 +1593,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   };
   let audioNudged = false;
   const seekAudioToVideo = (force = false) => {
-    if (!currentAudioEl || !currentAudioEl.getAttribute("src")) return;
+    if (audioFailed || !currentAudioEl || !currentAudioEl.getAttribute("src")) return;
     const signed = (currentAudioEl.currentTime || 0) - (videoEl.currentTime || 0);
     if (!force) {
       // Small drift: nudge the rate instead of seeking. A seek
@@ -1582,7 +1626,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     try { currentAudioEl.currentTime = videoEl.currentTime || 0; } catch { /* ignore */ }
   };
   const syncAudio = () => {
-    if (!currentAudioEl) return;
+    if (!currentAudioEl || audioFailed) return;
     if (!audioGateOpen) { holdAudioUntilFrame(); return; }
     if (audioHeldForStall) return; // resume on `playing`, never seek back
     seekAudioToVideo();
@@ -1592,12 +1636,12 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
 
   const onPlay = () => {
     if (!audioGateOpen) { holdAudioUntilFrame(); return; }
-    if (currentAudioEl) { seekAudioToVideo(); currentAudioEl.play().catch(() => {}); }
+    if (currentAudioEl && !audioFailed) { seekAudioToVideo(); currentAudioEl.play().catch(() => {}); }
   };
-  const onPause = () => { if (currentAudioEl) currentAudioEl.pause(); };
-  const onEnded = () => { if (currentAudioEl) currentAudioEl.pause(); opts.onEnded && opts.onEnded(); };
+  const onPause = () => { if (currentAudioEl && !audioFailed) currentAudioEl.pause(); };
+  const onEnded = () => { if (currentAudioEl && !audioFailed) currentAudioEl.pause(); opts.onEnded && opts.onEnded(); };
   const onSeeked = () => {
-    if (!currentAudioEl) return;
+    if (!currentAudioEl || audioFailed) return;
     // Before the first frame a seek only repositions the held
     // audio (still silent); it must not start it early.
     seekAudioToVideo(true);
@@ -1645,8 +1689,12 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   const tryPlay = () => {
     try {
       const p = videoEl.play();
-      if (p && typeof p.catch === "function") p.catch(() => {});
-    } catch { /* ignore */ }
+      if (p && typeof p.catch === "function") {
+        p.catch((e) => noteAttempt("play-rejected", { name: e?.name || "", message: e?.message || "" }));
+      }
+    } catch (e) {
+      noteAttempt("play-rejected", { name: e?.name || "", message: e?.message || "" });
+    }
   };
 
   /** Moves the video (and the audio track, when present) to `t`
@@ -1681,6 +1729,12 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
 
   /** Sets the audio element's source (only when it changes). */
   const ensureAudio = (audioSrc, separate = false) => {
+    // A fresh audio URL (new stream / quality) gets a fresh chance
+    // after the old track gave up.
+    if (audioSrc && currentAudioEl && currentAudioEl.getAttribute("src") !== audioSrc) {
+      audioFailed = false;
+      audioReloads = 0;
+    }
     separateAudio = !!separate && !!audioSrc;
     if (separateAudio) setVideoMuted(true);
     else if (videoEl.muted && !userMuted && audioGateOpen) setVideoMuted(false);
@@ -1730,6 +1784,13 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     videoEl.preload = "auto";
     videoEl.src = videoSrc;
     videoEl.load();
+    noteAttempt("src-set", {
+      mode,
+      video: urlOriginOf(videoSrc),
+      audio: audioSrc ? urlOriginOf(audioSrc) : "",
+      separate: !!separate,
+      resumeAt: resumeAt || 0,
+    });
     if (resumeAt > 0) {
       try { videoEl.currentTime = resumeAt; } catch { /* loadedmetadata seek covers it */ }
     }
@@ -1996,7 +2057,9 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     mode = "proxy";
     loadStartedAt = Date.now();
     waitingSince = null;
+    noteAttempt("proxy-ok", { video: urlOriginOf(vUrl), audio: aUrl ? urlOriginOf(aUrl) : "" });
     if (aUrl && currentAudioEl && currentAudioEl.getAttribute("src") !== aUrl) {
+      if (currentAudioEl.getAttribute("src")) { audioFailed = false; audioReloads = 0; }
       currentAudioEl.preload = "auto";
       currentAudioEl.src = aUrl;
       currentAudioEl.load();
@@ -2054,6 +2117,13 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     // An error with no source is the element being torn down or
     // re-sourced, not a stream failure.
     if (!videoEl.getAttribute("src") && !videoEl.currentSrc) return;
+    const failedSrc = videoEl.currentSrc || videoEl.getAttribute("src") || "";
+    noteAttempt("video-error", {
+      mode,
+      ...mediaErrorInfo(videoEl),
+      src: urlOriginOf(failedSrc),
+      triedDirect: triedDirectFallback,
+    });
     busy = true;
     try {
       const stream = currentStream;
@@ -2061,10 +2131,13 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       //    fallback; a direct stall may already have switched back).
       if (mode === "proxy" && stream && stream.url && !triedDirectFallback) {
         triedDirectFallback = true;
+        probeMediaUrl(failedSrc);
+        noteAttempt("switch-direct", {});
         setStatus("Trying the direct stream…");
         if (switchToDirect(stream)) return;
       }
       if (mode === "direct" && stream && stream.url) {
+        noteAttempt("switch-proxy", {});
         setStatus("Trying the media proxy…");
         if (await switchToProxy(stream)) return;
       }
@@ -2078,21 +2151,53 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       //    cached resolution, so the re-resolve mints fresh URLs
       //    instead of being handed the same dead ones.
       if (opts.onExpired) {
+        if (expiredNotified) return; // one recovery per engine, never two racing chains
+        expiredNotified = true;
+        probeMediaUrl(failedSrc);
+        noteAttempt("give-up", { reason: "expired", mode, code: videoEl.error ? (videoEl.error.code || 0) : 0 });
         setStatus("Stream refused, reloading…");
         opts.onExpired();
         return;
       }
+      if (errorNotified) return;
+      errorNotified = true;
       const detail = `${mode} stream failed (${formatVideoError(videoEl.error)})`;
+      noteAttempt("give-up", { reason: "error", detail });
       setStatus("Could not play this video — " + detail);
       opts.onError && opts.onError(new Error(detail));
     } finally {
       busy = false;
     }
   };
-  /** The audio track of a dash_pair failed: same recovery as video. */
+  /** The audio track of a dash_pair failed. When the video element
+   *  itself is healthy the picture keeps playing: the audio track is
+   *  reloaded once, then left out (video stays audible where it has
+   *  its own sound). Only an audio failure on a video that shows
+   *  nothing goes through the video's error recovery. */
   const onAudioError = () => {
     if (stopped || busy) return;
-    onVideoError();
+    const aInfo = mediaErrorInfo(currentAudioEl);
+    noteAttempt("audio-error", { mode, ...aInfo, videoError: videoEl.error ? (videoEl.error.code || 0) : 0 });
+    const videoHealthy = !videoEl.error && !!(videoEl.getAttribute("src") || videoEl.currentSrc) &&
+      (videoEl.readyState >= 2 || (!videoEl.paused && !videoEl.ended));
+    if (!videoHealthy) {
+      onVideoError();
+      return;
+    }
+    if (!audioFailed && audioReloads < 1 && currentAudioEl && currentAudioEl.getAttribute("src")) {
+      audioReloads++;
+      const src = currentAudioEl.getAttribute("src");
+      noteAttempt("audio-reload", { attempt: audioReloads, src: urlOriginOf(src) });
+      try {
+        currentAudioEl.src = src;
+        currentAudioEl.load();
+        if (audioGateOpen && !videoEl.paused && !videoEl.ended) currentAudioEl.play().catch(() => {});
+      } catch { /* ignore */ }
+      return;
+    }
+    audioFailed = true;
+    noteAttempt("audio-gone", {});
+    try { currentAudioEl && currentAudioEl.pause(); } catch { /* ignore */ }
   };
   videoEl.addEventListener("play", onPlay);
   videoEl.addEventListener("pause", onPause);
@@ -2217,6 +2322,13 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     loadStartedAt = Date.now();
     waitingSince = null;
     triedDirectFallback = false;
+    noteAttempt("load", {
+      kind: stream.kind || "",
+      height: stream.height || 0,
+      resumeAt,
+      forceSrc: !!opts.forceSrcSwap,
+      android: isAndroid(),
+    });
     destroyHls();
     busy = false;
     // Segment playback first: a dash_pair stream with init/index
@@ -2275,6 +2387,13 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       // A superseded load's handler must not seek the element
       // back to its stale resume point (position flash/replay).
       if (seq !== loadSeq) return;
+      noteAttempt("loadedmetadata", {
+        mode,
+        videoW: videoEl.videoWidth || 0,
+        videoH: videoEl.videoHeight || 0,
+        duration: Number.isFinite(videoEl.duration) ? Math.round(videoEl.duration) : null,
+        ...mediaErrorInfo(videoEl),
+      });
       // Explicit, incl. 0: a reused element must not keep the last
       // video's position. resumeTarget only moves this forward to
       // audio that kept playing through a switch (never back).
@@ -2290,10 +2409,12 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       try {
         proxyResult = await api.streamProxy(stream);
       } catch (e) {
+        noteAttempt("hls-proxy-failed", { message: (e && e.message) || String(e) });
         setStatus("Could not start the media proxy.");
         opts.onError && opts.onError(e);
         return;
       }
+      noteAttempt("hls-proxy-ok", { video: urlOriginOf(streamVideoUrl(proxyResult, stream)) });
       if (stopped || seq !== loadSeq) return;
       const vUrl = streamVideoUrl(proxyResult, stream);
       // hls.js is lazy (frontend agent's window.__loadHls): only an
@@ -2364,14 +2485,20 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
         const pUrl = override || streamAudioUrl(pr, stream);
         if (vUrl) {
           mode = "proxy";
+          noteAttempt("proxy-ok", { video: urlOriginOf(vUrl), audio: pUrl ? urlOriginOf(pUrl) : "" });
           applySources(vUrl, pUrl, !!override && stream.kind !== "dash_pair", resumeAt);
           setStatus("");
           return;
         }
-      } catch { /* proxy unavailable: direct below */ }
+        noteAttempt("proxy-empty", { base: pr && pr.base ? urlOriginOf(pr.base) : "", keys: pr ? Object.keys(pr).slice(0, 8) : [] });
+      } catch (e) {
+        noteAttempt("proxy-register-failed", { message: (e && e.message) || String(e) });
+        /* proxy unavailable: direct below */
+      }
     }
     if (stopped || seq !== loadSeq) return;
     mode = "direct";
+    noteAttempt("use-direct", {});
     applySources(stream.url, aUrl, !!override && stream.kind !== "dash_pair", resumeAt);
     setStatus("");
   }

@@ -142,6 +142,10 @@ export function installDiagnostics() {
   if (installed || typeof window === "undefined") return;
   installed = true;
 
+  // Capture phase: media/script resource errors do not bubble, so a
+  // bubble-phase window listener never saw a failed <video>/<audio>
+  // (the phone log had an empty appErrors list while every playback
+  // was failing).
   window.addEventListener("error", (e) => {
     // Resource failures (script/link/video) arrive with a target and
     // no message. Poster images are skipped: a dead cover CDN would
@@ -149,15 +153,30 @@ export function installDiagnostics() {
     const target = e.target;
     if (target && target !== window && target.tagName) {
       if (!["SCRIPT", "LINK", "VIDEO", "AUDIO"].includes(target.tagName)) return;
+      const media = target.error;
       logError("resource", `${target.tagName.toLowerCase()} failed to load`, {
-        url: target.src || target.href || "",
+        url: target.currentSrc || target.src || target.href || "",
+        ...(media ? { code: media.code || 0, mediaMessage: String(media.message || "") } : {}),
       });
       return;
     }
     logError("uncaught", e.message || "Uncaught error", {
       source: e.filename ? `${e.filename}:${e.lineno || 0}` : undefined,
     });
-  });
+  }, true);
+  // A blocked media URL is a silent media error otherwise: the CSP
+  // violation names the directive and the blocked origin.
+  if (typeof document !== "undefined") {
+    document.addEventListener("securitypolicyviolation", (e) => {
+      const directive = e.effectiveDirective || e.violatedDirective || "";
+      const blocked = String(e.blockedURI || "").replace(/\?.*$/, "").slice(0, 200);
+      logError("csp", `blocked by CSP ${directive}`, { directive, blocked });
+      try {
+        const last = attempts[attempts.length - 1];
+        if (last && last.outcome === "opening") notePlayback(last.id, "csp", { directive, blocked });
+      } catch { /* ignore */ }
+    });
+  }
   window.addEventListener("unhandledrejection", (e) => {
     const r = e.reason;
     logError("unhandled-rejection", r?.message || String(r ?? "Unhandled rejection"), {
