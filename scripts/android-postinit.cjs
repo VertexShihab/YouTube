@@ -373,6 +373,7 @@ if (mainForSignIn) {
 `package ${pkg}
 
 import android.app.Activity
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
@@ -395,9 +396,29 @@ class SignInPlugin(private val activity: Activity) : Plugin(activity) {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
+        // Real device in the UA, not a hard-coded model: Google's
+        // sign-in alert names the device from this string, so a
+        // hard-coded model made Google report the wrong phone.
+        // Manufacturer + model (e.g. "vivo V2043"), real
+        // Android release, and the WebView's own Chrome version.
+        val clean = { s: String ->
+            s.replace(Regex("[;()\\r\\n]"), " ").trim().replace(Regex("\\s+"), " ")
+        }
+        val manufacturer = clean(Build.MANUFACTURER ?: "")
+        val model = clean(Build.MODEL ?: "")
+        val device = when {
+            model.isEmpty() -> manufacturer
+            manufacturer.isEmpty() -> model
+            model.startsWith(manufacturer, ignoreCase = true) -> model
+            else -> "$manufacturer $model"
+        }.ifEmpty { "Android" }
+        val release = clean(Build.VERSION.RELEASE ?: "").ifEmpty { "14" }
+        val chrome = Regex("Chrome/([0-9.]+)")
+            .find(settings.userAgentString ?: "")?.groupValues?.get(1)
+            ?: "131.0.0.0"
         settings.userAgentString =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android $release; $device) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/$chrome Mobile Safari/537.36"
         val cookies = CookieManager.getInstance()
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(webView, true)
