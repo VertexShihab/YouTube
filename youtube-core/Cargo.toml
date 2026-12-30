@@ -36,7 +36,6 @@ sha2 = "0.10"
 # YouTube backend (youtube/): SAPI SID hashing, QuickJS EJS solver, WebView2 sign-in.
 sha1 = "0.10"
 thiserror = "1"
-rquickjs = "0.15"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "time", "net", "io-util"] }
@@ -46,3 +45,11 @@ tokio = { version = "1", features = ["macros", "rt", "time", "net", "io-util"] }
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tao = "0.38"
 wry = "0.58"
+
+# rquickjs-sys ships no prebuilt bindings for Android; generate them with
+# bindgen there (the workflow points bindgen at the NDK sysroot).
+[target.'cfg(target_os = "android")'.dependencies]
+rquickjs = { version = "0.15", features = ["bindgen"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rquickjs = "0.15"
