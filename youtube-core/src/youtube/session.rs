@@ -390,7 +390,13 @@ impl Session {
             let mut parts = line.split(';');
             let Some((name, value)) = parts.next().and_then(|kv| kv.trim().split_once('=')) else { continue };
             let attr = |key: &str| parts.clone().find_map(|a| a.trim().split_once('=').filter(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.trim()));
-            let wide = attr("domain").is_some_and(|d| d.trim_start_matches('.').eq_ignore_ascii_case("youtube.com"));
+            // youtube.com cookies and the google.com account cookies
+            // captured alongside them at Android sign-in both rotate
+            // (PSIDTS family); either going stale signs the session out.
+            let wide = attr("domain").is_some_and(|d| {
+                let d = d.trim_start_matches('.');
+                d.eq_ignore_ascii_case("youtube.com") || d.eq_ignore_ascii_case("google.com")
+            });
             let gone = value.is_empty()
                 || attr("max-age").is_some_and(|a| a.parse::<i64>().is_ok_and(|a| a <= 0))
                 || attr("expires").and_then(|e| e.split(|c: char| !c.is_ascii_digit()).find(|t| t.len() == 4)?.parse::<u64>().ok()).is_some_and(|y| y < year);
@@ -569,21 +575,23 @@ mod tests {
         let s = Session::new("SID=a; __Secure-1PSIDTS=old; SAPISID=k".into(), 0, None);
         let next = s
             .updated([
+                // google.com account cookies rotate too (Android capture).
                 "SID=b; Domain=.google.com",
                 "SAPISID=; Domain=.youtube.com",
                 "SAPISID=x; Domain=.youtube.com; Max-Age=0",
                 "__Secure-1PSIDTS=new; Domain=.youtube.com",
                 "SIDCC=c; Domain=.youtube.com",
+                "OTHER=x; Domain=.example.com",
             ])
             .unwrap();
-        assert_eq!(next.cookie, "SID=a; __Secure-1PSIDTS=new; SAPISID=k; SIDCC=c");
+        assert_eq!(next.cookie, "SID=b; __Secure-1PSIDTS=new; SAPISID=k; SIDCC=c");
     }
 
     #[test]
     fn updated_returns_none_when_nothing_changes() {
         let s = Session::new("SID=a; SAPISID=k".into(), 0, None);
         assert!(s.updated(["SAPISID=k; Domain=.youtube.com"]).is_none());
-        assert!(s.updated(["SID=b; Domain=.google.com"]).is_none());
+        assert!(s.updated(["SID=b; Domain=.example.com"]).is_none());
     }
 
     #[test]

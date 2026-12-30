@@ -220,6 +220,30 @@ impl YtState {
         self.session_epoch.fetch_xor(true, Ordering::SeqCst);
     }
 
+    /// Fold cookies Google rotated in `Set-Cookie` headers (noted on
+    /// the shared session by the InnerTube client) back into the
+    /// saved session. Without this the file keeps the sign-in day's
+    /// PSIDTS values; once Google rotates them the stored cookie is
+    /// stale and the next cold start comes up signed out even though
+    /// sign-in itself saved fine. No epoch bump: same account, same
+    /// login, only fresher cookie values.
+    pub fn fold_rotated_cookies(&self) {
+        let Some(session) = self.session() else { return };
+        let replaced = session.take_replaced();
+        if replaced.is_empty() {
+            return;
+        }
+        let Some(next) = session.updated(replaced.iter().map(String::as_str)) else { return };
+        if let Ok(mut g) = self.session.lock() {
+            // Only fold into the same login that noted the rotation;
+            // a sign-out / account switch in between wins.
+            if g.as_ref().is_some_and(|cur| cur.same_login(&session)) {
+                next.save(&self.session_dir);
+                *g = Some(next);
+            }
+        }
+    }
+
     /// Background warm-up, spawned once at app start: prepare the EJS
     /// solver's web player (download/preprocess only when the player
     /// version rolled) and mint any visitor data that isn't already
@@ -392,24 +416,49 @@ async fn run_login_mobile(app: &AppHandle, cancel: Arc<AtomicBool>) -> (Outcome,
                 left_app = true;
             }
         }
+        // Edge-to-edge: the app page pads itself with the CSS
+        // safe-area inset, Google's page does not, so its header
+        // slides under the status bar. Push the external page down
+        // by the inset (28px floor for pages whose viewport meta
+        // reports no inset). Idempotent; re-applied each poll
+        // because navigation replaces the document.
+        if current.as_ref().is_some_and(|u| u.origin() != app_origin) {
+            let _ = window.eval(
+                "if(!document.getElementById('yt-safe-area')){var s=document.createElement('style');s.id='yt-safe-area';s.textContent='body{padding-top:max(env(safe-area-inset-top,0px),28px)!important;box-sizing:border-box}';document.documentElement.appendChild(s)}",
+            );
+        }
         let on_youtube = current
             .as_ref()
             .is_some_and(|u| u.host_str() == Some("www.youtube.com"));
         if !on_youtube {
             continue;
         }
-        match window.cookies_for_url(home.clone()) {
-            Ok(cookies) => {
-                let header = cookies
-                    .iter()
-                    .map(|c| format!("{}={}", c.name(), c.value()))
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                if youtube_core::youtube::login::has_sapisid(&header) {
-                    break Outcome::Cookie(header);
+        // Capture the google.com account cookies alongside the
+        // youtube.com ones: youtube.com alone holds short-lived
+        // minted cookies, and once they rotate the saved session
+        // came up signed out on the next cold start. The long-lived
+        // SID family lives on .google.com. YouTube values win on a
+        // name clash (they are the ones InnerTube signs with).
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        for url in [
+            home.clone(),
+            tauri::Url::parse("https://www.google.com/").unwrap(),
+            tauri::Url::parse("https://accounts.google.com/").unwrap(),
+        ] {
+            match window.cookies_for_url(url) {
+                Ok(cookies) => {
+                    for c in cookies {
+                        if !c.value().is_empty() && !pairs.iter().any(|(n, _)| n == c.name()) {
+                            pairs.push((c.name().to_owned(), c.value().to_owned()));
+                        }
+                    }
                 }
+                Err(e) => eprintln!("[youtube] could not read sign-in cookies: {e}"),
             }
-            Err(e) => eprintln!("[youtube] could not read sign-in cookies: {e}"),
+        }
+        let header = pairs.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; ");
+        if youtube_core::youtube::login::has_sapisid(&header) {
+            break Outcome::Cookie(header);
         }
     };
     let still_away = window
@@ -431,6 +480,7 @@ fn status_of(state: &YtState) -> YtStatus {
 /// Sign-in state.
 #[tauri::command]
 pub fn yt_status(state: State<'_, YtState>) -> YtStatus {
+    state.fold_rotated_cookies();
     status_of(&state)
 }
 
@@ -710,7 +760,9 @@ pub fn yt_set_viewer_discretion(state: State<'_, YtState>, on: bool) -> bool {
 #[tauri::command]
 pub async fn yt_home(state: State<'_, YtState>) -> Result<HomePage, String> {
     let session = state.browse_session();
-    youtube_core::youtube::home::home(&state.client, session.as_ref()).await.map_err(err_string)
+    let page = youtube_core::youtube::home::home(&state.client, session.as_ref()).await.map_err(err_string);
+    state.fold_rotated_cookies();
+    page
 }
 
 /// The next page of the home feed (also filter-chip tokens). Returns a full
@@ -726,7 +778,9 @@ pub async fn yt_home_continue(state: State<'_, YtState>, token: String) -> Resul
 #[tauri::command]
 pub async fn yt_account(state: State<'_, YtState>) -> Result<AccountInfo, String> {
     let session = state.session();
-    youtube_core::youtube::account::account(&state.client, session.as_ref()).await.map_err(err_string)
+    let info = youtube_core::youtube::account::account(&state.client, session.as_ref()).await.map_err(err_string);
+    state.fold_rotated_cookies();
+    info
 }
 
 /// Switches the channel the session acts as (`None`: the Google account's

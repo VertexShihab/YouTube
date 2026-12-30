@@ -124,7 +124,8 @@ jobs:
 
             ## What's new
 
-            - Build warning cleanup: updated the JDK setup action, removed dead code and gated desktop-only code out of the Android build, and moved the app module to Java 17 compile options. No user-facing changes.
+            - Sign-in now stays signed in after closing and reopening the app: the Google account cookies are saved with the session, rotated cookies are folded back into the saved session, and the WebView cookie store is flushed to disk.
+            - The Google sign-in page no longer slides under the status bar.
 
             Download the APK below and sideload it by allowing installs from your file manager or browser when prompted.
 
