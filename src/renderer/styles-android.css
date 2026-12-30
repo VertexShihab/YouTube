@@ -423,7 +423,14 @@ html.android body.settings-open::before { display: none; }
    channel row + Subscribe -> description -> chapters -> comments ->
    Up next list. The DOM keeps .yt-watch-channel-row; display:contents
    plus grid order lets the action chips sit above the channel row. */
-html.android[data-route="watch"] #view { padding-bottom: 0; background: var(--bg); }
+html.android[data-route="watch"] #view {
+  padding-bottom: 0;
+  /* Status bar / control panel: the player must not sit under it.
+     env() reports 0 in the Android WebView, so floor it at 28px
+     like the top app bar does. */
+  padding-top: max(env(safe-area-inset-top, 0px), 28px);
+  background: #000;
+}
 html.android .wp {
   display: flex;
   flex-direction: column;
@@ -712,7 +719,7 @@ html.android #player-root #p-mini { display: none !important; }
 /* Top row: back (collapse) left, CC + settings right. */
 html.android #player-root .player-sub {
   top: 0;
-  padding: calc(6px + env(safe-area-inset-top, 0px)) calc(6px + env(safe-area-inset-right, 0px)) 6px calc(6px + env(safe-area-inset-left, 0px));
+  padding: calc(6px + max(env(safe-area-inset-top, 0px), 0px)) calc(6px + env(safe-area-inset-right, 0px)) 6px calc(6px + env(safe-area-inset-left, 0px));
 }
 html.android #player-root .player-sub .player-title { display: none; }
 html.android #player-root .player-sub .p-back { width: 40px; height: 40px; }
@@ -744,9 +751,14 @@ html.android #player-root #p-prev { left: calc(50% - 104px); }
 html.android #player-root #p-next { left: calc(50% + 104px); }
 html.android #player-root #p-prev svg,
 html.android #player-root #p-next svg { width: 28px; height: 28px; }
-/* YouTube only offers previous/next when the queue has one. */
+/* Previous / pause / next always sit in the centre. On the first
+   video there is no previous: the button stays visible but dimmed
+   (disabled), it does not disappear. Same for next at queue end. */
 html.android #player-root #p-prev:disabled,
-html.android #player-root #p-next:disabled { display: none !important; }
+html.android #player-root #p-next:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
 
 /* Bottom (RVX): time + fullscreen row above a seekbar that runs
    edge to edge along the very bottom of the picture — no inset,
@@ -1317,3 +1329,39 @@ html.android #player-root.is-fullscreen .p-menu {
 
 html.android #player-root.is-fullscreen .pm-rvx-row { min-height: 50px; }
 html.android #player-root.is-fullscreen .pm-rvx-head { min-height: 30px; }
+
+/* Comments preview box (Android): count + first comment in a card,
+   tap expands the full panel; Up next stays right below the box. */
+html.android .yt-comments-preview {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+html.android .yt-comments-preview .yt-comments-expand {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; margin-left: 4px;
+  border: 0; border-radius: 50%;
+  background: transparent; color: var(--text);
+  transition: transform 160ms var(--ease);
+}
+html.android .yt-comments-preview.yt-comments-open .yt-comments-expand { transform: rotate(180deg); }
+html.android .yt-comments-preview:not(.yt-comments-open) .yt-comment-sorts,
+html.android .yt-comments-preview:not(.yt-comments-open) .yt-comment-composer,
+html.android .yt-comments-preview:not(.yt-comments-open) .yt-comment-signin,
+html.android .yt-comments-preview:not(.yt-comments-open) .cmt-footer,
+html.android .yt-comments-preview:not(.yt-comments-open) .yt-comments-list > .cmt-item:not(:first-child) {
+  display: none;
+}
+html.android .yt-comments-preview:not(.yt-comments-open) .yt-comments-list > .cmt-item:first-child .cmt-acts,
+html.android .yt-comments-preview:not(.yt-comments-open) .yt-comments-list > .cmt-item:first-child .cmt-replies,
+html.android .yt-comments-preview:not(.yt-comments-open) .yt-comments-list > .cmt-item:first-child .cmt-viewreplies {
+  display: none;
+}
+html.android .yt-comments-preview:not(.yt-comments-open) .cmt-body {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

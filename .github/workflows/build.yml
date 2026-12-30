@@ -124,17 +124,11 @@ jobs:
 
             ## What's new
 
-            - The restore session popup is removed for good.
-            - The top bar now shows only the logo and name on the left, with Create and Search on the right.
-            - The bottom navigation uses the RVX icons: Home, Shorts, Subscriptions, Notifications, and You, with labels centred under the icons.
-            - The top bar and bottom navigation stay fixed while you drag or pull the page.
-            - Settings now open with Vertex Settings at the top, followed by the normal settings list. Inside Vertex Settings every setting sits in its own box, search finds individual settings, and the app icon picker lists every icon by name. Picking an icon also changes the launcher icon, the top bar logo, and the Vertex Settings logo.
-            - New settings: swipe controls for brightness and volume, SponsorBlock categories, Return YouTube Dislike, separate Wi-Fi and mobile data quality, start page choice, hide navigation labels, hide the Create button, copy title or comment on long press, and hide Shorts shelves per page.
-            - Video playback fixes: the Android WebView no longer blocks autoplay after the stream resolves, H.264 is preferred over VP9 on Android for hardware decoding, and mixed content for the local media proxy is allowed.
-            - Speed work: thumbnails load lazily after the first screen at a smaller size, fewer cards stay in the page, scroll handling is throttled, hover prefetch no longer runs on touch, and glass blur is off on Android.
-            - The portrait player matches RVX: collapse button, captions, and settings at the top, previous, play, and next in the middle, and an edge to edge seekbar. Below the video, Like and Dislike share one pill, followed by Download, Save, Share, and More. Liking plays a small animation.
-            - The fullscreen player keeps the seekbar clean with nothing below it. The aspect ratio button sits just above the seekbar, left of the exit fullscreen button, and cycles Fit, Stretch, and Crop.
-            - The player settings popup now matches RVX: Quality, Playback speed, Captions, Lock screen, On-the-go, and More. More holds Loop video, Ambient mode, Stable volume, Sleep timer, and Picture-in-picture. SponsorBlock, aspect ratio, and thumbnail preview moved into Settings and stay on by default where they were on before.
+            - Video playback on Android now streams through the local proxy instead of downloading the whole file first, so playback starts instead of ending in PLAYBACK FAILED.
+            - Android skips the MSE path that produced no buffered video in the phone WebView and uses the streaming source path directly. Desktop playback is unchanged.
+            - Previous, pause, and next always sit in the centre of the player. On the first video the previous button stays visible but dimmed.
+            - The watch page no longer sits under the phone status bar.
+            - Comments now start as a preview box with the count and first comment. Tap it to expand the full comments; Up next suggestions stay right below the box.
 
             Download the APK below and sideload it by allowing installs from your file manager or browser when prompted.
 

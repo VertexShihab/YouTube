@@ -16,6 +16,7 @@
 import { escapeHtml, state } from "./yt-state.js";
 import { profilePhotoUrl } from "./yt-shell.js";
 import { icon } from "./icons.js";
+import { isAndroid } from "./yt-platform.js";
 
 /**
  * Comment text as safe HTML: URLs link out, timestamps become
@@ -211,11 +212,18 @@ export async function mountComments(root, continuation, deps = {}) {
     return;
   }
 
+  // Android (RVX/YouTube app): comments start as a preview box —
+  // count + first comment, tap to expand the full panel — so the
+  // Up next recommendations sit right below it instead of after
+  // the whole comment list. Desktop keeps the full panel open.
+  const previewBox = isAndroid();
   root.innerHTML =
-    `<div class="cmt yt-comments-panel">` +
+    `<div class="cmt yt-comments-panel${previewBox ? " yt-comments-preview" : ""}">` +
     `<div class="cmt-topbar yt-comments-topbar">` +
     `<strong class="yt-comments-count">${escapeHtml(deps.commentCount || "Comments")}</strong>` +
-    `<span class="grow"></span>${renderSortToggle(sort)}</div>` +
+    `<span class="grow"></span>${renderSortToggle(sort)}` +
+    (previewBox ? `<button type="button" class="yt-comments-expand" aria-expanded="false" aria-label="Show all comments">${icon("chevronDown", 18)}</button>` : "") +
+    `</div>` +
     (signedIn
       ? renderComposer(account)
       : `<div class="cmt-signin yt-comment-signin"><span>Sign in to comment</span></div>`) +
@@ -344,6 +352,20 @@ export async function mountComments(root, continuation, deps = {}) {
   // One delegated handler for sort / like / replies / load more, so
   // repaints never need rewiring.
   root.addEventListener("click", async (e) => {
+    const panel = root.querySelector(".yt-comments-preview");
+    if (panel && !panel.classList.contains("yt-comments-open")) {
+      // Collapsed preview box: any tap (except a timestamp/link in
+      // the previewed comment) expands the full panel in place.
+      if (!e.target.closest?.("[data-comment-seek], a")) {
+        panel.classList.add("yt-comments-open");
+        panel.querySelector(".yt-comments-expand")?.setAttribute("aria-expanded", "true");
+        return;
+      }
+    } else if (panel && e.target.closest?.(".yt-comments-expand")) {
+      panel.classList.remove("yt-comments-open");
+      panel.querySelector(".yt-comments-expand")?.setAttribute("aria-expanded", "false");
+      return;
+    }
     const seekBtn = e.target.closest?.("[data-comment-seek]");
     if (seekBtn) {
       if (typeof deps.onSeek === "function") deps.onSeek(Number(seekBtn.dataset.commentSeek) || 0);

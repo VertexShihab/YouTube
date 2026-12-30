@@ -27,7 +27,7 @@
 
 use crate::headers::MediaHeaders;
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -320,7 +320,16 @@ struct Upstream {
     content_type: String,
     content_range: Option<String>,
     accept_ranges: Option<String>,
-    body: Vec<u8>,
+    content_length: Option<u64>,
+    // Streamed, never buffered whole: a <video src> fallback asks
+    // for an open-ended Range of a dash file (tens/hundreds of MB).
+    // Buffering that body before the first response byte meant the
+    // element sat on the poster downloading at full speed until the
+    // write timeout / memory gave up — PLAYBACK FAILED on Android,
+    // where MSE appends produce no buffered range and every play
+    // lands on this src path. Desktop MSE asks bounded spans, so it
+    // never noticed.
+    body: reqwest::blocking::Response,
 }
 
 fn fetch_upstream(target: &str, headers: &HashMap<String, String>) -> Result<Upstream, String> {
@@ -356,18 +365,14 @@ fn fetch_upstream(target: &str, headers: &HashMap<String, String>) -> Result<Ups
         let content_type = get("content-type").unwrap_or_default();
         let content_range = get("content-range");
         let accept_ranges = get("accept-ranges");
-        // `Vec::from(Bytes)` reclaims the uniquely-owned buffer instead
-        // of copying the whole segment the way `to_vec()` did.
-        let body = res
-            .bytes()
-            .map(Vec::from)
-            .map_err(|e| format!("upstream read failed: {e}"))?;
+        let content_length = res.content_length();
         return Ok(Upstream {
             status,
             content_type,
             content_range,
             accept_ranges,
-            body,
+            content_length,
+            body: res,
         });
     }
     Err("too many redirects".to_string())
@@ -597,7 +602,7 @@ fn handle_connection(
         headers.insert("Range".to_string(), r);
     }
 
-    let upstream = match fetch_upstream(&target, &headers) {
+    let mut upstream = match fetch_upstream(&target, &headers) {
         Ok(u) => u,
         Err(e) => {
             eprintln!("[youtube-proxy] upstream fetch failed for {target}: {e}");
@@ -611,25 +616,39 @@ fn handle_connection(
         }
     };
 
-    // `content_type` came from `HeaderValue::to_str`, so it is ASCII;
-    // a case-insensitive byte-window search is the same test as the old
-    // `to_lowercase().contains(..)` without the allocation.
+    // Peek the first chunk: playlist detection by magic needs it,
+    // and for media it is written out as soon as the head lands.
+    let mut first = vec![0u8; 64 * 1024];
+    let first_len = match upstream.body.read(&mut first) {
+        Ok(n) => n,
+        Err(e) => {
+            write_response(
+                &mut stream,
+                502,
+                &ERROR_HEADERS,
+                format!("upstream read failed: {e}").as_bytes(),
+            );
+            return;
+        }
+    };
+    first.truncate(first_len);
+
     let is_playlist = upstream
         .content_type
         .as_bytes()
         .windows(b"mpegurl".len())
         .any(|w| w.eq_ignore_ascii_case(b"mpegurl"))
-        || upstream.body.starts_with(b"#EXTM3U");
+        || first.starts_with(b"#EXTM3U");
 
     if is_playlist {
-        // Borrow the lossy text instead of copying it into an owned
-        // String first; rewrite reads it once.
-        let text = String::from_utf8_lossy(&upstream.body);
+        // Playlists are small; buffer + rewrite as before.
+        let mut body = first;
+        if upstream.body.read_to_end(&mut body).is_err() {
+            write_response(&mut stream, 502, &ERROR_HEADERS, b"upstream read failed");
+            return;
+        }
+        let text = String::from_utf8_lossy(&body);
         let body = rewrite_playlist(&text, &target, &options.base).into_bytes();
-        // Header order preserved from the original construction: CORS,
-        // then Accept-Ranges if present, then the playlist Content-Type
-        // last (the old set_header pushed it at the end) and no
-        // Content-Range.
         let mut out_headers = [("", ""); CORS_HEADERS.len() + 2];
         out_headers[..CORS_HEADERS.len()].copy_from_slice(&CORS_HEADERS);
         let mut n = CORS_HEADERS.len();
@@ -658,12 +677,59 @@ fn handle_connection(
         out_headers[n] = ("Accept-Ranges", v);
         n += 1;
     }
-    write_response(
-        &mut stream,
-        upstream.status,
-        &out_headers[..n],
-        &upstream.body,
-    );
+    // Stream the body through: head + first chunk immediately, then
+    // copy in 64KB pieces. Content-Length is forwarded when the
+    // upstream sent one; otherwise chunked encoding, which every
+    // WebView media stack accepts. A client that goes away (seek,
+    // quality switch) just ends the copy and drops the upstream.
+    match upstream.content_length {
+        Some(len) => {
+            write_response_head(&mut stream, upstream.status, reason(upstream.status), &out_headers[..n], len);
+            if stream.write_all(&first).is_err() { return; }
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                match upstream.body.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(m) => {
+                        if stream.write_all(&buf[..m]).is_err() { return; }
+                    }
+                    Err(_) => return,
+                }
+            }
+            let _ = stream.flush();
+        }
+        None => {
+            use std::fmt::Write as _;
+            let mut head = String::with_capacity(256);
+            let _ = write!(head, "HTTP/1.1 {} {}\r\n", upstream.status, reason(upstream.status));
+            for (k, v) in &out_headers[..n] {
+                let _ = write!(head, "{k}: {v}\r\n");
+            }
+            head.push_str("Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+            if stream.write_all(head.as_bytes()).is_err() { return; }
+            let write_chunk = |stream: &mut TcpStream, chunk: &[u8]| -> bool {
+                if chunk.is_empty() { return true; }
+                let mut size = String::new();
+                let _ = write!(size, "{:x}\r\n", chunk.len());
+                stream.write_all(size.as_bytes()).is_ok()
+                    && stream.write_all(chunk).is_ok()
+                    && stream.write_all(b"\r\n").is_ok()
+            };
+            if !write_chunk(&mut stream, &first) { return; }
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                match upstream.body.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(m) => {
+                        if !write_chunk(&mut stream, &buf[..m]) { return; }
+                    }
+                    Err(_) => return,
+                }
+            }
+            let _ = stream.write_all(b"0\r\n\r\n");
+            let _ = stream.flush();
+        }
+    }
 }
 
 /// Start the proxy on 127.0.0.1 with an ephemeral port.
@@ -862,6 +928,69 @@ mod tests {
             seen.get("user-agent").map(String::as_str),
             Some("CustomUA/9")
         );
+    }
+
+
+    #[test]
+    fn proxy_streams_first_bytes_before_upstream_finishes() {
+        // Upstream drips: first chunk now, rest after 3s. The old
+        // buffered proxy held the response until the whole body
+        // landed (video src fallback = poster + full-speed download
+        // + PLAYBACK FAILED). Streaming must deliver chunk 1 fast.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let up_port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut stream) = conn else { continue };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    match reader.read_line(&mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                    if line.trim_end().is_empty() { break; }
+                }
+                drop(reader);
+                let total = 200_000usize;
+                let head = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Length: {total}\r\nContent-Range: bytes 0-{}/{total}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                    total - 1
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&vec![7u8; 50_000]);
+                let _ = stream.flush();
+                std::thread::sleep(Duration::from_secs(3));
+                let _ = stream.write_all(&vec![8u8; total - 50_000]);
+                let _ = stream.flush();
+            }
+        });
+        let headers = Arc::new(MediaHeaders::new());
+        let base = start_proxy(headers).unwrap();
+        let target = format!("http://127.0.0.1:{up_port}/videoplayback");
+        let started = std::time::Instant::now();
+        let mut res = reqwest::blocking::Client::new()
+            .get(proxy_url(&base, &target))
+            .header("Range", "bytes=0-")
+            .send()
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 206);
+        let mut buf = vec![0u8; 8192];
+        let n = res.read(&mut buf).unwrap();
+        let first_ms = started.elapsed().as_millis();
+        assert!(n > 0, "first chunk arrived");
+        assert!(first_ms < 1500, "first bytes streamed in {first_ms}ms, not buffered");
+        // Drain the rest to prove the full body still arrives intact.
+        let mut got = n;
+        loop {
+            match res.read(&mut buf) {
+                Ok(0) => break,
+                Ok(m) => got += m,
+                Err(e) => panic!("drain failed: {e}"),
+            }
+        }
+        assert_eq!(got, 200_000);
     }
 
     #[test]

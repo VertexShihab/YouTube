@@ -2226,7 +2226,12 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     // re-resolve) is that same seamless switch. Any failure
     // latches MSE off and falls through to the src path below at
     // the same position.
-    if (!opts.forceSrcSwap && stream.kind === "dash_pair" && !mseFailed &&
+    // Android WebView MSE appends produce no buffered range on the
+    // phone (measured: segment downloads at full speed, poster +
+    // spinner, then PLAYBACK FAILED after the bounded fallback).
+    // The src path through the streaming loopback proxy is the
+    // phone's playback path; desktop keeps MSE segment switching.
+    if (!isAndroid() && !opts.forceSrcSwap && stream.kind === "dash_pair" && !mseFailed &&
         typeof api.streamProxy === "function" &&
         mseEligible(stream, streamDurationSecs(stream)) && mseSupported(stream)) {
       if (mse && mse.active) {
