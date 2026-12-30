@@ -27,7 +27,7 @@ import { applyDefaultTint, reapplyStoredTint, applyVideoAccent, samplePosterMeta
 import "./themes.js"; // preset surfaces reapply at boot
 import { appName, syncNativeIcon } from "./branding.js"; // RVX Theme settings app name
 import { getRvx } from "./rvx-prefs.js"; // Vertex Settings
-import { initPlatform } from "./yt-platform.js"; // Android UI layer
+import { initPlatform, isAndroid } from "./yt-platform.js"; // Android UI layer
 import {
   state, loadSettings, setMaxHeight, setSponsorBlock, escapeHtml,
   installQueueGlobal, isIncognito, setIncognito, suggestionCache,
@@ -53,6 +53,7 @@ import {
   paintPage,
   autoCheckForUpdates,
   confirmModal,
+  openModal,
 } from "./yt-shell.js";
 import { mountHome, clearHomeSession } from "./yt-home.js";
 import { installDiagnostics } from "./diagnostics.js";
@@ -235,9 +236,63 @@ async function refreshStatus() {
   writeAccountDisk();
 }
 
+// Android sign-in: Google blocks its sign-in page inside the embedded
+// WebView ("This browser or app may not be secure"), so the APK uses
+// the TV device-code flow — show a code, approve it on Google's own
+// page in the system browser, the backend polls and signs in by
+// itself. Cookie paste (Aeri's fallback) stays as the second path.
+async function doSignInAndroid() {
+  let code;
+  try {
+    code = await api.loginDeviceCode();
+  } catch (e) {
+    toast(e?.message || "Sign-in failed");
+    return null;
+  }
+  const userCode = String(code?.userCode || "");
+  const verifyUrl = String(code?.verificationUrl || "https://www.youtube.com/activate");
+  return await new Promise((resolve) => {
+    let settled = false;
+    const finish = (status) => { if (!settled) { settled = true; resolve(status); } };
+    const close = openModal({
+      title: "Sign in with Google",
+      bodyHtml:
+        `<p class="m-sub">Open <b>youtube.com/activate</b> in your browser and enter this code:</p>` +
+        `<p style="font-size:30px;font-weight:700;letter-spacing:2px;text-align:center;margin:14px 0">${escapeHtml(userCode)}</p>` +
+        `<p class="m-sub">Pick your Google account and tap Allow. This app signs in by itself after that. Your password is never typed into this app.</p>` +
+        `<details style="margin-top:14px"><summary>Sign in with cookies instead</summary>` +
+        `<p class="m-sub" style="margin-top:8px">Paste a youtube.com Cookie header (it must contain SAPISID), like the desktop app uses.</p>` +
+        `<textarea id="yt-cookie-paste" rows="3" style="width:100%;box-sizing:border-box" placeholder="SID=...; SAPISID=..."></textarea></details>`,
+      actions: [
+        { label: "Cancel", onClick: () => { api.loginCancel().catch(() => {}); finish(null); } },
+        { label: "Copy code", onClick: () => { navigator.clipboard?.writeText(userCode).catch(() => {}); toast("Code copied"); return false; } },
+        { label: "Use cookies", onClick: () => {
+            const raw = document.getElementById("yt-cookie-paste")?.value || "";
+            if (!raw.trim()) { toast("Paste the cookie first"); return false; }
+            api.loginCancel().catch(() => {});
+            api.loginCookie(raw.trim()).then((st) => { close(); finish(st); }).catch((e) => toast(e?.message || "Cookie sign-in failed"));
+            return false;
+          } },
+        { label: "Open browser", primary: true, onClick: () => { api.openExternal(verifyUrl).catch(() => {}); return false; } },
+      ],
+      onClose: () => { if (!settled) { api.loginCancel().catch(() => {}); finish(null); } },
+    });
+    api.loginDevicePoll()
+      .then((st) => { close(); finish(st); })
+      .catch((e) => {
+        if (!settled) {
+          close();
+          if (!String(e?.message || "").startsWith("cancelled")) toast(e?.message || "Sign-in failed");
+          finish(null);
+        }
+      });
+  });
+}
+
 async function doSignIn() {
   try {
-    const status = await api.loginStart();
+    const status = isAndroid() ? await doSignInAndroid() : await api.loginStart();
+    if (!status) { clearHomeSession(); await route({ freshScroll: true }); return; }
     state.signedIn = !!status.signedIn;
     paintAccount();
     if (state.signedIn) await refreshAccount();

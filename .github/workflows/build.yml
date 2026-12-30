@@ -119,6 +119,11 @@ jobs:
 
             Beta test build of the Android app (arm64). This is a test release, not a stable release. The stable Windows release stays the latest release.
 
+            ## What's new
+
+            - Fixed Google sign-in on Android. Google blocks sign-in inside an embedded WebView, so the app now shows a short code: open youtube.com/activate in your browser, enter the code, pick your account and tap Allow. The app signs in by itself after that.
+            - Added a cookie sign-in fallback on the same screen.
+
             Download the APK below and sideload it by allowing installs from your file manager or browser when prompted.
 
             This is an unofficial client. It is not affiliated with YouTube or Google.

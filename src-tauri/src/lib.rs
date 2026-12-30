@@ -2613,6 +2613,8 @@ pub fn run() {
             yt_commands::yt_action,
             yt_commands::yt_login_start,
             yt_commands::yt_login_cookie,
+            yt_commands::yt_login_device_code,
+            yt_commands::yt_login_device_poll,
             yt_commands::yt_login_cancel,
             yt_commands::yt_logout,
             yt_commands::yt_set_incognito,

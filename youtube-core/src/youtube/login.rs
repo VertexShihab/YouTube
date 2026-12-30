@@ -178,9 +178,9 @@ pub fn run(profile_dir: PathBuf) -> anyhow::Result<Outcome> {
     Ok(outcome)
 }
 
-/// Android/iOS: there is no tao/wry sign-in child window on mobile. The app's
-/// own WebView is navigated to the sign-in page and its cookie store is read
-/// by `yt_commands::run_login_mobile` instead; this entry point is unused there.
+/// Android/iOS: there is no tao/wry sign-in child window on mobile, and
+/// Google blocks sign-in inside an embedded WebView, so the APK uses the
+/// device-code flow above instead; this entry point is unused there.
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn run(_profile_dir: PathBuf) -> anyhow::Result<Outcome> {
     Ok(Outcome::Failed("Google sign-in is not available on this platform yet".to_owned()))
@@ -188,6 +188,125 @@ pub fn run(_profile_dir: PathBuf) -> anyhow::Result<Outcome> {
 
 /// Maximum time the parent waits for the child process's stdout line.
 pub const CHILD_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Android sign-in: Google refuses its sign-in page inside an embedded
+/// Android WebView ("Couldn't sign you in / This browser or app may not
+/// be secure"), and a system browser/Custom Tab cannot hand its cookies
+/// back to the app. So the APK signs in the way a TV does: the app shows
+/// a short code, the user approves it on Google's own page in the system
+/// browser (youtube.com/activate), and the app polls for OAuth tokens.
+/// Personalized InnerTube calls then carry `Authorization: Bearer ...`
+/// as the TV client (see `innertube::call`).
+///
+/// The client id/secret are the public YouTube TV client credentials
+/// (the same pair SmartTube and YouTube.js ship); they identify the TV
+/// app, not a user, and are not a secret in any meaningful sense.
+pub const TV_CLIENT_ID: &str = "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com";
+pub const TV_CLIENT_SECRET: &str = "SboVhoG9s0rNafixCSGGKXAT";
+const TV_SCOPE: &str = "http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content";
+const DEVICE_CODE_URL: &str = "https://oauth2.googleapis.com/device/code";
+const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+
+/// A pending device-code sign-in. `device_code` stays in the app;
+/// `user_code` is what the user types on Google's page.
+#[derive(Debug, Clone)]
+pub struct DeviceCode {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_url: String,
+    pub interval_secs: u64,
+    pub expires_in_secs: u64,
+}
+
+/// Tokens from a finished device-code sign-in.
+#[derive(Debug, Clone)]
+pub struct OAuthTokens {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_in_secs: u64,
+}
+
+fn parse_device_code(v: &serde_json::Value) -> Result<DeviceCode, String> {
+    let get = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_owned);
+    Ok(DeviceCode {
+        device_code: get("device_code").ok_or("Google did not return a device code")?,
+        user_code: get("user_code").ok_or("Google did not return a sign-in code")?,
+        verification_url: get("verification_url").unwrap_or_else(|| "https://www.youtube.com/activate".to_owned()),
+        interval_secs: v.get("interval").and_then(|x| x.as_u64()).unwrap_or(5).max(1),
+        expires_in_secs: v.get("expires_in").and_then(|x| x.as_u64()).unwrap_or(1800),
+    })
+}
+
+/// One token poll: `Ok(None)` while the user has not approved yet.
+fn parse_token_poll(v: &serde_json::Value) -> Result<Option<OAuthTokens>, String> {
+    if let Some(err) = v.get("error").and_then(|x| x.as_str()) {
+        return match err {
+            "authorization_pending" | "slow_down" => Ok(None),
+            "access_denied" => Err("sign-in was denied on Google's page".to_owned()),
+            "expired_token" => Err("the sign-in code expired; try again".to_owned()),
+            other => Err(format!("Google sign-in failed ({other})")),
+        };
+    }
+    let access = v.get("access_token").and_then(|x| x.as_str()).ok_or("Google did not return an access token")?;
+    let refresh = v.get("refresh_token").and_then(|x| x.as_str()).ok_or("Google did not return a refresh token")?;
+    Ok(Some(OAuthTokens {
+        access_token: access.to_owned(),
+        refresh_token: refresh.to_owned(),
+        expires_in_secs: v.get("expires_in").and_then(|x| x.as_u64()).unwrap_or(3600),
+    }))
+}
+
+async fn post_form(http: &reqwest::Client, url: &str, form: &[(&str, &str)]) -> Result<serde_json::Value, String> {
+    let resp = http.post(url).form(form).send().await.map_err(|e| e.without_url().to_string())?;
+    let text = resp.text().await.map_err(|e| e.without_url().to_string())?;
+    serde_json::from_str(&text).map_err(|_| "Google returned an unreadable sign-in answer".to_owned())
+}
+
+/// Start a device-code sign-in: ask Google for the code to show.
+pub async fn request_device_code(http: &reqwest::Client) -> Result<DeviceCode, String> {
+    let v = post_form(http, DEVICE_CODE_URL, &[("client_id", TV_CLIENT_ID), ("scope", TV_SCOPE)]).await?;
+    if let Some(err) = v.get("error").and_then(|x| x.as_str()) {
+        return Err(format!("could not start Google sign-in ({err})"));
+    }
+    parse_device_code(&v)
+}
+
+/// Poll once for the tokens of a pending device-code sign-in.
+pub async fn poll_device_token(http: &reqwest::Client, device_code: &str) -> Result<Option<OAuthTokens>, String> {
+    let v = post_form(
+        http,
+        TOKEN_URL,
+        &[
+            ("client_id", TV_CLIENT_ID),
+            ("client_secret", TV_CLIENT_SECRET),
+            ("device_code", device_code),
+            ("grant_type", "http://oauth.net/grant_type/device/1.0"),
+        ],
+    )
+    .await?;
+    parse_token_poll(&v)
+}
+
+/// Mint a fresh access token from a stored refresh token.
+pub async fn refresh_access_token(http: &reqwest::Client, refresh_token: &str) -> Result<(String, u64), String> {
+    let v = post_form(
+        http,
+        TOKEN_URL,
+        &[
+            ("client_id", TV_CLIENT_ID),
+            ("client_secret", TV_CLIENT_SECRET),
+            ("refresh_token", refresh_token),
+            ("grant_type", "refresh_token"),
+        ],
+    )
+    .await?;
+    if let Some(err) = v.get("error").and_then(|x| x.as_str()) {
+        return Err(format!("Google refused the stored sign-in ({err}); sign in again"));
+    }
+    let access = v.get("access_token").and_then(|x| x.as_str()).ok_or("Google did not return an access token")?;
+    Ok((access.to_owned(), v.get("expires_in").and_then(|x| x.as_u64()).unwrap_or(3600)))
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -208,6 +327,23 @@ mod tests {
         assert!(START_URL.starts_with("https://accounts.google.com/ServiceLogin?service=youtube"));
         assert!(HOME_URL.starts_with("https://www.youtube.com/"));
         assert_eq!(SESSION_COOKIE, "SAPISID");
+    }
+
+    #[test]
+    fn device_code_and_token_poll_parse() {
+        let dc = parse_device_code(&serde_json::json!({
+            "device_code": "d", "user_code": "ABC-DEF-GHI",
+            "verification_url": "https://www.google.com/device",
+            "interval": 5, "expires_in": 1800
+        })).unwrap();
+        assert_eq!(dc.user_code, "ABC-DEF-GHI");
+        assert_eq!(dc.interval_secs, 5);
+        assert!(parse_token_poll(&serde_json::json!({"error": "authorization_pending"})).unwrap().is_none());
+        assert!(parse_token_poll(&serde_json::json!({"error": "access_denied"})).is_err());
+        let t = parse_token_poll(&serde_json::json!({
+            "access_token": "a", "refresh_token": "r", "expires_in": 3599
+        })).unwrap().unwrap();
+        assert_eq!((t.access_token.as_str(), t.refresh_token.as_str()), ("a", "r"));
     }
 
     #[test]

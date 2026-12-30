@@ -32,7 +32,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 
-use crate::youtube::clients::Client;
+use crate::youtube::clients::{Client, TVHTML5};
 use crate::youtube::error::YtError;
 use crate::youtube::session::{set_cookies, Session};
 
@@ -312,6 +312,13 @@ impl InnertubeClient {
     /// concurrent calls are de-duplicated (see the module docs). Mutating
     /// endpoints go out exactly once, as before.
     pub async fn call(&self, client: &Client, endpoint: &str, body: Value, session: Option<&Session>) -> Result<Value, YtError> {
+        // OAuth (Android device-code) sessions only authenticate as the
+        // TV client; the same signed call as WEB comes back signed out.
+        // Cookie sessions (desktop) keep the client they asked for.
+        let client = if session.is_some_and(|s| s.is_oauth()) && client.name == "WEB" { &TVHTML5 } else { client };
+        if let Some(session) = session {
+            session.ensure_access(&self.http).await?;
+        }
         if !is_read_only(endpoint) {
             return self.call_with_retry(client, endpoint, body, session, false).await;
         }
@@ -359,7 +366,7 @@ impl InnertubeClient {
             &hl,
             &gl,
             &self.visitor_for_mode(client, self.anonymous_incognito(session)),
-            session.map(|s| s.cookie()).unwrap_or_default(),
+            session.map(|s| s.auth_identity()).unwrap_or_default(),
             session.and_then(|s| s.channel()).unwrap_or_default(),
             &body.to_string(),
         ] {

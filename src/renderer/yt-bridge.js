@@ -118,6 +118,8 @@
       action: fail,
       loginStart: fail,
       loginCookie: fail,
+      loginDeviceCode: fail,
+      loginDevicePoll: fail,
       loginCancel: function () { return Promise.resolve(); },
       logout: fail,
       streamProxy: fail,
@@ -893,6 +895,18 @@
     // SAPISID + stores the session, same as desktop login).
     loginCookie: function (cookie) {
       return invoke("yt_login_cookie", { cookie: String(cookie || "") }).then(function (status) {
+        if (status && status.signedIn) clearAccountResidue();
+        return invalidateEverything().then(function () { return status; });
+      });
+    },
+    // Android device-code sign-in: Google blocks sign-in inside the
+    // embedded WebView, so the app shows a code, the user approves it
+    // on Google's page in the system browser, and poll waits for it.
+    loginDeviceCode: function () {
+      return invoke("yt_login_device_code", {});
+    },
+    loginDevicePoll: function () {
+      return invoke("yt_login_device_poll", {}).then(function (status) {
         if (status && status.signedIn) clearAccountResidue();
         return invalidateEverything().then(function () { return status; });
       });

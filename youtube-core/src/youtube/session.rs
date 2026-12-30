@@ -194,6 +194,16 @@ pub struct Session {
     /// `Set-Cookie` headers), for [`Session::updated`] to fold in.
     #[serde(skip)]
     replaced: Arc<Mutex<Vec<String>>>,
+    /// OAuth refresh token (Android device-code sign-in). Google blocks
+    /// sign-in inside an embedded Android WebView, so the APK signs in the
+    /// way a TV does and personalized calls carry a Bearer token instead
+    /// of cookies. Desktop cookie sessions leave this `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    oauth_refresh_token: Option<String>,
+    /// Current OAuth access token + expiry (unix secs), memory only;
+    /// refreshed from the refresh token when it runs out.
+    #[serde(skip)]
+    oauth_access: Arc<Mutex<Option<(String, u64)>>>,
 }
 
 impl std::fmt::Debug for Session {
@@ -210,7 +220,51 @@ impl std::fmt::Debug for Session {
 impl Session {
     /// A fresh session from the sign-in window's cookie header.
     pub fn new(cookie: String, session_index: u32, page_id: Option<String>) -> Self {
-        Self { cookie, session_index, page_id, replaced: Default::default() }
+        Self { cookie, session_index, page_id, replaced: Default::default(), oauth_refresh_token: None, oauth_access: Default::default() }
+    }
+
+    /// A session from the Android device-code (TV) sign-in: no cookies,
+    /// a refresh token plus the first access token.
+    pub fn new_oauth(refresh_token: String, access_token: String, expires_in: u64) -> Self {
+        Self {
+            cookie: String::new(),
+            session_index: 0,
+            page_id: None,
+            replaced: Default::default(),
+            oauth_refresh_token: Some(refresh_token),
+            oauth_access: Arc::new(Mutex::new(Some((access_token, unix_secs() + expires_in)))),
+        }
+    }
+
+    pub fn is_oauth(&self) -> bool {
+        self.oauth_refresh_token.as_deref().is_some_and(|t| !t.is_empty())
+    }
+
+    /// Identity for request de-duplication (hashed by the caller, never logged).
+    pub fn auth_identity(&self) -> &str {
+        self.oauth_refresh_token.as_deref().unwrap_or(&self.cookie)
+    }
+
+    fn access_token(&self) -> Option<String> {
+        let guard = self.oauth_access.lock().ok()?;
+        let (token, expiry) = guard.as_ref()?;
+        (*expiry > unix_secs() + 60).then(|| token.clone())
+    }
+
+    /// Make sure a usable OAuth access token is in memory, refreshing it
+    /// when it has run out. No-op for cookie sessions.
+    pub async fn ensure_access(&self, http: &reqwest::Client) -> Result<(), YtError> {
+        if !self.is_oauth() || self.access_token().is_some() {
+            return Ok(());
+        }
+        let refresh = self.oauth_refresh_token.clone().unwrap_or_default();
+        let (token, expires_in) = crate::youtube::login::refresh_access_token(http, &refresh)
+            .await
+            .map_err(|e| YtError::Other(format!("sign-in token refresh failed: {e}")))?;
+        if let Ok(mut slot) = self.oauth_access.lock() {
+            *slot = Some((token, unix_secs() + expires_in));
+        }
+        Ok(())
     }
 
     /// The raw `Cookie` header value.
@@ -243,7 +297,7 @@ impl Session {
     /// count — `authorization` can sign with any of them, and the
     /// Android sign-in WebView may only mint the 3P one.
     pub fn has_auth_cookie(&self) -> bool {
-        ["SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID"].iter().any(|name| self.get(name).is_some())
+        self.is_oauth() || ["SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID"].iter().any(|name| self.get(name).is_some())
     }
 
     /// Whether a named cookie carries a non-empty value.
@@ -270,6 +324,9 @@ impl Session {
     /// `SAPISIDHASH` authorization, as the web clients send it:
     /// `SAPISIDHASH <ts>_<sha1("<ts> <SAPISID> <origin>")>` (plus the 1P/3P variants).
     pub fn authorization(&self, origin: &str) -> Result<String, YtError> {
+        if self.is_oauth() {
+            return self.access_token().map(|t| format!("Bearer {t}")).ok_or(YtError::NotSignedIn);
+        }
         let ts = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| YtError::Other(e.to_string()))?.as_secs();
         let parts: Vec<String> = [("SAPISIDHASH", "SAPISID"), ("SAPISID1PHASH", "__Secure-1PAPISID"), ("SAPISID3PHASH", "__Secure-3PAPISID")]
             .iter()
@@ -288,6 +345,13 @@ impl Session {
     /// Add the signed-in headers for a request to `origin`: `Cookie`,
     /// `Authorization`, `X-Goog-AuthUser` and optional `X-Goog-PageId`.
     pub fn sign(&self, req: reqwest::RequestBuilder, origin: &str) -> Result<reqwest::RequestBuilder, YtError> {
+        if self.is_oauth() {
+            let mut req = req.header("Authorization", self.authorization(origin)?);
+            if let Some(p) = &self.page_id {
+                req = req.header("X-Goog-PageId", p);
+            }
+            return Ok(req);
+        }
         let mut req = req
             .header("Cookie", &self.cookie)
             .header("Authorization", self.authorization(origin)?)
@@ -348,7 +412,7 @@ impl Session {
             return None;
         }
         let cookie = jar.into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
-        Some(Self { cookie, session_index: self.session_index, page_id: self.page_id.clone(), replaced: Default::default() })
+        Some(Self { cookie, session_index: self.session_index, page_id: self.page_id.clone(), replaced: Default::default(), oauth_refresh_token: self.oauth_refresh_token.clone(), oauth_access: Arc::clone(&self.oauth_access) })
     }
 
     /// Save to `dir/session.json` (DPAPI-protected on Windows; see the
@@ -421,6 +485,9 @@ impl Session {
     /// Whether two sessions are the same login (same `SAPISID`), even if Google
     /// rotated other cookies.
     pub fn same_login(&self, other: &Self) -> bool {
+        if self.is_oauth() || other.is_oauth() {
+            return self.oauth_refresh_token == other.oauth_refresh_token && self.page_id == other.page_id;
+        }
         self.get("SAPISID") == other.get("SAPISID") && self.page_id == other.page_id
     }
 
@@ -430,7 +497,7 @@ impl Session {
     /// switch keeps it, signing in as someone else does not.
     pub fn same_account(&self, other: &Self) -> bool {
         fn id<'a>(s: &'a Session) -> Option<&'a str> {
-            s.get("SAPISID").or_else(|| s.get("__Secure-1PAPISID")).or_else(|| s.get("__Secure-3PAPISID"))
+            s.oauth_refresh_token.as_deref().or_else(|| s.get("SAPISID")).or_else(|| s.get("__Secure-1PAPISID")).or_else(|| s.get("__Secure-3PAPISID"))
         }
         match (id(self), id(other)) {
             (Some(a), Some(b)) => a == b,
@@ -570,6 +637,22 @@ mod tests {
         assert!(decode_stored(br#"{"unrelated":true}"#).is_none());
         assert!(decode_stored(br#"{"v":99,"protected":"dpapi","data":"AA=="}"#).is_none());
         assert!(decode_stored(br#"{"v":1,"protected":"dpapi","data":"!!!not-base64!!!"}"#).is_none());
+    }
+
+    #[test]
+    fn oauth_session_signs_with_bearer_and_round_trips() {
+        let s = Session::new_oauth("refresh-secret".into(), "access-secret".into(), 3600);
+        assert!(s.is_oauth() && s.has_auth_cookie());
+        assert_eq!(s.authorization("https://www.youtube.com").unwrap(), "Bearer access-secret");
+        let dir = std::env::temp_dir().join(format!("ytcore-session-oauth-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(s.save(&dir));
+        let loaded = Session::load(&dir).unwrap();
+        assert!(loaded.is_oauth());
+        // Access token is memory-only: a loaded session must refresh first.
+        assert!(loaded.authorization("https://www.youtube.com").is_err());
+        assert!(s.same_login(&loaded));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
