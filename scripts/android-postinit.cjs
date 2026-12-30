@@ -402,7 +402,7 @@ class SignInPlugin(private val activity: Activity) : Plugin(activity) {
         // Manufacturer + model (e.g. "vivo V2043"), real
         // Android release, and the WebView's own Chrome version.
         val clean = { s: String ->
-            s.replace(Regex("[;()\\r\\n]"), " ").trim().replace(Regex("\\s+"), " ")
+            s.replace(Regex("[;()\\r\\n]"), " ").trim().replace(Regex("\\\\s+"), " ")
         }
         val manufacturer = clean(Build.MANUFACTURER ?: "")
         val model = clean(Build.MODEL ?: "")
