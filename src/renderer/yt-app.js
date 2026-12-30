@@ -27,7 +27,7 @@ import { applyDefaultTint, reapplyStoredTint, applyVideoAccent, samplePosterMeta
 import "./themes.js"; // preset surfaces reapply at boot
 import { appName, syncNativeIcon } from "./branding.js"; // RVX Theme settings app name
 import { getRvx } from "./rvx-prefs.js"; // Vertex Settings
-import { initPlatform, isAndroid } from "./yt-platform.js"; // Android UI layer
+import { initPlatform } from "./yt-platform.js"; // Android UI layer
 import {
   state, loadSettings, setMaxHeight, setSponsorBlock, escapeHtml,
   installQueueGlobal, isIncognito, setIncognito, suggestionCache,
@@ -236,11 +236,11 @@ async function refreshStatus() {
   writeAccountDisk();
 }
 
-// Android sign-in: Google blocks its sign-in page inside the embedded
-// WebView ("This browser or app may not be secure"), so the APK uses
-// the TV device-code flow — show a code, approve it on Google's own
-// page in the system browser, the backend polls and signs in by
-// itself. Cookie paste (Aeri's fallback) stays as the second path.
+// Sign-in, Aeri style on both platforms: "Sign in with Google"
+// opens Google's own sign-in page full-screen (desktop: child
+// WebView2 window; Android: the app WebView navigates there), and
+// the backend hands the youtube.com cookie back into the session
+// once the flow lands on youtube.com. No code, no popup sheet.
 function errText(e, fallback) {
   // Tauri command errors arrive as plain strings, not Error objects:
   // e?.message alone swallowed the real reason and every failure
@@ -249,84 +249,9 @@ function errText(e, fallback) {
   return t && t !== "[object Object]" ? t : fallback;
 }
 
-async function doSignInAndroid() {
-  // Open the sheet first, then ask Google for the code: on a slow
-  // phone network the old order (request, then modal) showed
-  // nothing but a toast when the request failed, so the user never
-  // saw the code screen or the reason.
-  return await new Promise((resolve) => {
-    let settled = false;
-    let userCode = "";
-    let verifyUrl = "https://www.youtube.com/activate";
-    const finish = (status) => { if (!settled) { settled = true; resolve(status); } };
-    const setBody = (html) => {
-      const el = document.getElementById("yt-device-body");
-      if (el) el.innerHTML = html;
-    };
-    const cookieHtml =
-      `<details style="margin-top:14px"><summary>Sign in with cookies instead</summary>` +
-      `<p class="m-sub" style="margin-top:8px">Paste a youtube.com Cookie header (it must contain SAPISID), like the desktop app uses.</p>` +
-      `<textarea id="yt-cookie-paste" rows="3" style="width:100%;box-sizing:border-box" placeholder="SID=...; SAPISID=..."></textarea></details>`;
-    const showCode = () => setBody(
-      `<p class="m-sub">Open <b>youtube.com/activate</b> in your browser and enter this code:</p>` +
-      `<p style="font-size:30px;font-weight:700;letter-spacing:2px;text-align:center;margin:14px 0">${escapeHtml(userCode)}</p>` +
-      `<p class="m-sub">Pick your Google account and tap Allow. This app signs in by itself after that. Your password is never typed into this app.</p>` + cookieHtml);
-    const showError = (msg) => setBody(
-      `<p class="m-sub">Could not get a sign-in code from Google.</p>` +
-      `<p class="m-sub" style="margin-top:8px">${escapeHtml(msg)}</p>` +
-      `<p class="m-sub" style="margin-top:8px">Check the connection and tap Retry, or use cookies below.</p>` + cookieHtml);
-    const close = openModal({
-      title: "Sign in with Google",
-      bodyHtml: `<div id="yt-device-body"><p class="m-sub">Getting a sign-in code from Google…</p></div>`,
-      actions: [
-        { label: "Cancel", onClick: () => { api.loginCancel().catch(() => {}); finish(null); } },
-        { label: "Retry", onClick: () => { request(); return false; } },
-        { label: "Copy code", onClick: () => {
-            if (!userCode) { toast("No code yet"); return false; }
-            navigator.clipboard?.writeText(userCode).catch(() => {}); toast("Code copied"); return false;
-          } },
-        { label: "Use cookies", onClick: () => {
-            const raw = document.getElementById("yt-cookie-paste")?.value || "";
-            if (!raw.trim()) { toast("Paste the cookie first"); return false; }
-            api.loginCancel().catch(() => {});
-            api.loginCookie(raw.trim()).then((st) => { close(); finish(st); }).catch((e) => toast(errText(e, "Cookie sign-in failed")));
-            return false;
-          } },
-        { label: "Open browser", primary: true, onClick: () => { api.openExternal(verifyUrl).catch(() => {}); return false; } },
-      ],
-      onClose: () => { if (!settled) { api.loginCancel().catch(() => {}); finish(null); } },
-    });
-    const poll = () => {
-      api.loginDevicePoll()
-        .then((st) => { close(); finish(st); })
-        .catch((e) => {
-          if (!settled) {
-            const msg = errText(e, "Sign-in failed");
-            if (!msg.startsWith("cancelled")) showError(msg);
-            else { close(); finish(null); }
-          }
-        });
-    };
-    const request = () => {
-      userCode = "";
-      setBody(`<p class="m-sub">Getting a sign-in code from Google…</p>`);
-      api.loginDeviceCode()
-        .then((code) => {
-          userCode = String(code?.userCode || "");
-          verifyUrl = String(code?.verificationUrl || verifyUrl);
-          if (!userCode) { showError("Google returned no code."); return; }
-          showCode();
-          poll();
-        })
-        .catch((e) => { if (!settled) showError(errText(e, "Sign-in failed")); });
-    };
-    request();
-  });
-}
-
 async function doSignIn() {
   try {
-    const status = isAndroid() ? await doSignInAndroid() : await api.loginStart();
+    const status = await api.loginStart();
     if (!status) { clearHomeSession(); await route({ freshScroll: true }); return; }
     state.signedIn = !!status.signedIn;
     paintAccount();

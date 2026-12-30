@@ -8,10 +8,12 @@
 //! Sign-in: on desktop `yt_login_start` spawns `<exe> --yt-login <profile dir>`
 //! (the WebView2 Google sign-in window, `youtube_core::youtube::login`) and
 //! waits for its one-line outcome; `yt_login_cancel` kills the child. On
-//! Android Google blocks sign-in inside the embedded WebView, so the APK
-//! uses the TV device-code flow instead (`yt_login_device_code` +
-//! `yt_login_device_poll`): the user approves a short code on Google's
-//! own page in the system browser and the app polls for OAuth tokens.
+//! Android navigates the app's own WebView to Google's sign-in page
+//! full-screen (Aeri style, no code/popup) and hands the youtube.com
+//! cookie back once the flow lands there. The WebView carries a plain
+//! Chrome-on-Android UA plus DOM storage and
+//! third-party cookies (SignInPlugin.kt, written by android-postinit); the desktop-Chrome UA it had
+//! before is what Google refused as "not secure".
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,8 +28,9 @@ use tauri_plugin_opener::OpenerExt;
 use youtube_core::youtube::clients::{VISIONOS, WEB};
 use youtube_core::youtube::innertube::InnertubeClient;
 use youtube_core::youtube::jsc::{Script, Solver};
+use youtube_core::youtube::login::Outcome;
 #[cfg(desktop)]
-use youtube_core::youtube::login::{Outcome, FLAG as LOGIN_FLAG};
+use youtube_core::youtube::login::FLAG as LOGIN_FLAG;
 use youtube_core::youtube::models::{
     AccountInfo, ChannelPage, Comment, CommentsPage, DearrowBranding, HomePage,
     LibraryPage, LibrarySectionPage, NotificationPreferenceResult, Playlist, PlaylistPage, SearchFilters, SearchPage,
@@ -330,6 +333,92 @@ async fn run_login_child(profile_dir: PathBuf, cancel: Arc<AtomicBool>) -> Outco
     }
 }
 
+/// Mobile sign-in: there is no child-process window and no second webview
+/// (wry's Android backend has one WebView per activity), so the app's own
+/// WebView is navigated to Google's normal sign-in page instead.
+///
+/// SignInPlugin.kt sets a plain Chrome-on-Android User-Agent (no
+/// `; wv)` WebView marker) and turns on DOM storage + third-party
+/// cookies on this WebView. The
+/// old desktop-Chrome UA inside an Android WebView is what made
+/// Google refuse the page as "not secure" in beta.1. Once the flow lands on
+/// youtube.com and the cookie store holds a SAPISID cookie, the cookies
+/// are read from the platform cookie store (`CookieManager.getCookie`,
+/// exposed by wry as `cookies_for_url`) and returned for the caller to
+/// verify and save. Android's Back button walks the WebView history back
+/// to the app page; seeing the app origin again ends the wait as
+/// cancelled.
+///
+/// Returns the outcome and the URL to navigate back to (None when the
+/// WebView is already back on the app page).
+#[cfg(mobile)]
+async fn run_login_mobile(app: &AppHandle, cancel: Arc<AtomicBool>) -> (Outcome, Option<tauri::Url>) {
+    let Some(window) = app.get_webview_window("main") else {
+        return (Outcome::Failed("the main window is not available".to_owned()), None);
+    };
+    let Ok(app_url) = window.url() else {
+        return (Outcome::Failed("could not read the current page URL".to_owned()), None);
+    };
+    let return_url = Some(app_url.clone());
+    let Ok(start) = tauri::Url::parse(youtube_core::youtube::login::START_URL) else {
+        return (Outcome::Failed("the sign-in URL could not be parsed".to_owned()), return_url);
+    };
+    let Ok(home) = tauri::Url::parse(youtube_core::youtube::login::HOME_URL) else {
+        return (Outcome::Failed("the YouTube home URL could not be parsed".to_owned()), return_url);
+    };
+    if let Err(e) = window.navigate(start) {
+        return (Outcome::Failed(format!("could not open Google sign-in: {e}")), return_url);
+    }
+    let app_origin = app_url.origin();
+    let began = std::time::Instant::now();
+    let mut left_app = false;
+    let outcome = loop {
+        if cancel.load(Ordering::SeqCst) {
+            break Outcome::Cancelled;
+        }
+        if began.elapsed() >= LOGIN_TIMEOUT {
+            break Outcome::Failed("sign-in timed out".to_owned());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let current = window.url().ok();
+        if let Some(url) = current.as_ref() {
+            if url.origin() == app_origin {
+                if left_app {
+                    // The Back button brought the WebView back to the app
+                    // page (which reloaded the renderer): the user cancelled.
+                    break Outcome::Cancelled;
+                }
+            } else {
+                left_app = true;
+            }
+        }
+        let on_youtube = current
+            .as_ref()
+            .is_some_and(|u| u.host_str() == Some("www.youtube.com"));
+        if !on_youtube {
+            continue;
+        }
+        match window.cookies_for_url(home.clone()) {
+            Ok(cookies) => {
+                let header = cookies
+                    .iter()
+                    .map(|c| format!("{}={}", c.name(), c.value()))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                if youtube_core::youtube::login::has_sapisid(&header) {
+                    break Outcome::Cookie(header);
+                }
+            }
+            Err(e) => eprintln!("[youtube] could not read sign-in cookies: {e}"),
+        }
+    };
+    let still_away = window
+        .url()
+        .ok()
+        .is_some_and(|u| u.origin() != app_origin);
+    (outcome, if still_away { return_url } else { None })
+}
+
 // ---------------------------------------------------------------- commands
 
 fn status_of(state: &YtState) -> YtStatus {
@@ -346,8 +435,8 @@ pub fn yt_status(state: State<'_, YtState>) -> YtStatus {
 }
 
 /// Opens the Google sign-in flow and saves the session on success:
-/// desktop runs the child-process sign-in window. Android uses the
-/// device-code commands below instead (Google blocks embedded WebViews).
+/// desktop runs the child-process sign-in window, Android navigates
+/// the app WebView full-screen (see [`run_login_mobile`]).
 #[tauri::command]
 pub async fn yt_login_start(app: AppHandle, state: State<'_, YtState>) -> Result<YtStatus, String> {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -381,14 +470,22 @@ pub async fn yt_login_start(app: AppHandle, state: State<'_, YtState>) -> Result
 
     #[cfg(mobile)]
     let result = {
-        let _ = (&app, &profile_dir, &cancel);
+        let _ = &profile_dir;
+        let (outcome, return_url) = run_login_mobile(&app, Arc::clone(&cancel)).await;
         if let Ok(mut g) = state.login_cancel.lock() {
             *g = None;
         }
-        // The renderer drives the device-code flow on Android
-        // (yt_login_device_code / yt_login_device_poll); there is no
-        // embedded-WebView sign-in to start here any more.
-        Err("login_failed: use the device-code sign-in on Android".to_owned())
+        let result = match outcome {
+            Outcome::Cookie(cookie) => save_login_cookie(&state, cookie).await,
+            Outcome::Cancelled => Err("cancelled: sign-in was cancelled".to_owned()),
+            Outcome::Failed(e) => Err(format!("login_failed: {e}")),
+        };
+        // Send the WebView back to the app page only once the session is
+        // stored, so the reloaded renderer's yt_status already sees it.
+        if let (Some(win), Some(url)) = (app.get_webview_window("main"), return_url) {
+            let _ = win.navigate(url);
+        }
+        result
     };
 
     result

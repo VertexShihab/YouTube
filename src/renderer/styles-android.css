@@ -803,11 +803,10 @@ html.android .stg-section + .stg-section { margin-top: 22px; }
 html.android .stg-card { padding: 4px 14px; border-radius: 14px; }
 
 /* beta.3 phone-test fixes */
-/* Double brand: when the RVX header wordmark image is on, the
-   mark + text word must hide on Android too (only .side-brand
-   had this rule, so the app bar showed YouTube twice). */
-html.android[data-brand-header="1"] .android-brand .mark,
-html.android[data-brand-header="1"] .android-brand .brand-word { display: none !important; }
+/* One brand only: the big mark + "YouTube" word. The small RVX
+   header wordmark image next to it is removed on Android (beta.3
+   kept the small one instead, which was the wrong pick). */
+html.android .android-brand .brand-wordmark { display: none !important; }
 /* Light mode neutral white, no pink/cream tint wash on Android. */
 html.android[data-theme="light"] {
   --bg: #ffffff;

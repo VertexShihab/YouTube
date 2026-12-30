@@ -23,6 +23,7 @@
 mod branding;
 mod media_session;
 mod orientation;
+mod signin;
 mod window_state;
 mod yt_commands;
 
@@ -2281,7 +2282,7 @@ pub fn run() {
     // RVX Theme settings: Android launcher-icon alias switcher plugin.
     // Android fullscreen video orientation (landscape while fullscreen).
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(branding::plugin()).plugin(orientation::plugin());
+    let builder = builder.plugin(branding::plugin()).plugin(orientation::plugin()).plugin(signin::plugin());
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
