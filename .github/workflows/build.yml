@@ -53,16 +53,16 @@ jobs:
           SDKM="$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n1)"
           if [ -z "$SDKM" ]; then echo "sdkmanager not found under $SDK/cmdline-tools"; exit 1; fi
           yes | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null || true
-          "$SDKM" --sdk_root="$SDK" --install "platform-tools" "platforms;android-37" "ndk;29.0.13846066"
-          if [ -d "$SDK/ndk/29.0.13846066" ]; then
-            echo "NDK_HOME=$SDK/ndk/29.0.13846066" >> "$GITHUB_ENV"
+          "$SDKM" --sdk_root="$SDK" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.3.13750724"
+          if [ -d "$SDK/ndk/27.3.13750724" ]; then
+            echo "NDK_HOME=$SDK/ndk/27.3.13750724" >> "$GITHUB_ENV"
           fi
           ls "$SDK/ndk" || true
 
       - name: Point bindgen at the NDK sysroot (rquickjs builds C bindings)
         shell: bash
         run: |
-          NDK="${NDK_HOME:-$ANDROID_HOME/ndk/29.0.13846066}"
+          NDK="${NDK_HOME:-$ANDROID_HOME/ndk/27.3.13750724}"
           SYSROOT="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
           for pair in \
             "aarch64-linux-android:aarch64-linux-android24" \
