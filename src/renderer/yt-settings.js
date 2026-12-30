@@ -876,6 +876,14 @@ async function openSettingsInner(deps, startPage) {
     `<input class="stg-search-input" type="search" placeholder="Search settings" aria-label="Search settings" />` +
     `<button type="button" class="stg-search-clear" aria-label="Clear search" hidden>${icon("close", 13)}</button></label>` +
     `<div class="stg-nav-scroll">` +
+    // RVX-style root: app card first (icon, name, version), then the
+    // category card list. The settings items are this app's own;
+    // only the layout follows RVX.
+    (mobile
+      ? `<div class="stg-app-card"><img class="stg-app-mark" src="logo-dark.png" alt="" />` +
+        `<span class="stg-app-text"><b>YouTube</b>` +
+        `<em>${appVersion ? `Version ${escapeHtml(appVersion)}` : "Vertex Settings"}</em></span></div>`
+      : "") +
     pages.map((p, i) => {
       const prev = pages[i - 1];
       const group = p.group && p.group !== prev?.group
@@ -884,7 +892,9 @@ async function openSettingsInner(deps, startPage) {
       return (
         group +
         `<button type="button" class="stg-nav-row" data-settings-page="${p.key}">` +
-        `<span class="stg-nav-ico">${icon(p.iconName, 17)}</span><span class="stg-nav-label">${p.label}</span></button>`
+        `<span class="stg-nav-ico">${icon(p.iconName, 17)}</span><span class="stg-nav-label">${p.label}</span>` +
+        (mobile ? `<span class="stg-nav-chev">${icon("chevronRight", 16)}</span>` : "") +
+        `</button>`
       );
     }).join("") +
     `</div></div>` +

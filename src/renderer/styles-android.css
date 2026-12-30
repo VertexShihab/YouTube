@@ -833,3 +833,49 @@ html.android .toast {
   text-align: center;
   z-index: 210;
 }
+
+/* Settings UI/UX layout follows RVX (items stay this app's own):
+   search pill, app card, category card list with chevrons, small
+   green section headers, green switches. RVX brand green from its
+   settings.json: light #456900, dark #94DB00. */
+html.android { --rvx-accent: #456900; }
+html.android[data-theme="dark"] { --rvx-accent: #94db00; }
+html.android .stg-app-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  margin: 6px 0 4px;
+  border-radius: 18px;
+  background: var(--raised, var(--card));
+}
+html.android .stg-app-mark { width: 44px; height: 44px; border-radius: 12px; object-fit: cover; }
+html.android .stg-app-text { display: grid; gap: 2px; }
+html.android .stg-app-text b { font-size: 17px; font-weight: 700; color: var(--text); }
+html.android .stg-app-text em { font-size: 12.5px; font-style: normal; color: var(--muted); }
+html.android .stg-nav-group {
+  padding: 20px 14px 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: var(--rvx-accent);
+}
+html.android .stg-nav-row {
+  height: 58px;
+  margin-bottom: 6px;
+  padding: 0 14px;
+  border-radius: 16px;
+  background: var(--raised, var(--card));
+}
+html.android .stg-nav-row:active { background: var(--stg-hover); }
+html.android .stg-nav-chev { display: grid; place-items: center; color: var(--faint); flex: none; }
+html.android .stg-section-head h3 {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: var(--rvx-accent);
+}
+html.android .stg-card { border-radius: 18px; background: var(--raised, var(--card)); border-color: transparent; }
+html.android .stg-row { min-height: 56px; }
+html.android .stg-sw input:checked + .track { background: var(--rvx-accent); border-color: var(--rvx-accent); }
+html.android[data-theme="dark"] .stg-sw input:checked + .track::after { background: #142100; }
