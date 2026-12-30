@@ -31,7 +31,6 @@ import { initPlatform } from "./yt-platform.js"; // Android UI layer
 import {
   state, loadSettings, setMaxHeight, setSponsorBlock, escapeHtml,
   installQueueGlobal, isIncognito, setIncognito, suggestionCache,
-  readSessionState, writeSessionState, markSessionClean, crashedSession,
   markStartup,
 } from "./yt-state.js";
 import {
@@ -52,7 +51,6 @@ import {
   profilePhotoUrl,
   paintPage,
   autoCheckForUpdates,
-  confirmModal,
   openModal,
 } from "./yt-shell.js";
 import { mountHome, clearHomeSession } from "./yt-home.js";
@@ -1247,27 +1245,6 @@ function wireScrollBlur() {
   );
 }
 
-/* Crash recovery (Speed 26, frontend): persist route + video +
-   position every 5 s and on route change; a clean unload marks
-   the session clean. A previous session without that mark is
-   offered for restore once, after first paint. */
-const previousSession = crashedSession(readSessionState());
-function persistSession() {
-  const video = document.getElementById("video");
-  writeSessionState({
-    route: location.hash || "#/",
-    videoId: state.videoId || null,
-    position: video && !video.paused ? video.currentTime || 0 : undefined,
-    title: document.title || "",
-    cleanUnload: false,
-  });
-}
-persistSession();
-setInterval(persistSession, 5000);
-window.addEventListener("hashchange", persistSession);
-window.addEventListener("pagehide", () => markSessionClean());
-window.addEventListener("beforeunload", () => markSessionClean());
-
 // Platform first (one IPC call): the APK gets html.android before the
 // first route paints, so no desktop shell flashes on cold start.
 initPlatform().then(() => {
@@ -1288,24 +1265,6 @@ initPlatform().then(() => {
   }));
   scheduleWarm();
   autoCheckForUpdates();
-  if (previousSession) {
-    const label = previousSession.title && previousSession.title !== appName()
-      ? previousSession.title.replace(/ — [^—]*$/, "")
-      : previousSession.route;
-    confirmModal({
-      title: "Restore your last session?",
-      body: `YouTube closed unexpectedly last time. Restore ${label}?`,
-      confirmLabel: "Restore",
-      cancelLabel: "Not now",
-    }).then((ok) => {
-      if (!ok) return;
-      let target = previousSession.route;
-      if (previousSession.videoId && previousSession.position > 10 && !target.includes("?t=")) {
-        target += `${target.includes("?") ? "&" : "?"}t=${Math.floor(previousSession.position)}`;
-      }
-      location.hash = target;
-    });
-  }
 });
 
 // Exposed for the live-use test harness (layer count only).
