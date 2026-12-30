@@ -502,6 +502,72 @@ pub async fn import_subscriptions(client: &InnertubeClient, session: Option<&Ses
     Ok(result)
 }
 
+
+/// Notifications inbox (`FEnotifications_inbox`), signed in only.
+/// Parses `notificationRenderer` rows (message + watch endpoint +
+/// thumbnail) and any plain video rows the answer carries.
+pub fn parse_notifications(resp: &Value) -> Vec<Video> {
+    fn thumbs(node: &Value) -> Vec<crate::youtube::models::Thumbnail> {
+        node.pointer("/thumbnails")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(|t| {
+                let url = t.get("url").and_then(Value::as_str)?;
+                Some(crate::youtube::models::Thumbnail {
+                    url: if url.starts_with("//") { format!("https:{url}") } else { url.to_owned() },
+                    width: t.get("width").and_then(Value::as_u64).unwrap_or(0) as u32,
+                    height: t.get("height").and_then(Value::as_u64).unwrap_or(0) as u32,
+                })
+            }).collect())
+            .unwrap_or_default()
+    }
+    fn walk(v: &Value, out: &mut Vec<Video>) {
+        match v {
+            Value::Object(map) => {
+                if let Some(n) = map.get("notificationRenderer") {
+                    let video_id = n.pointer("/navigationEndpoint/watchEndpoint/videoId")
+                        .and_then(Value::as_str).unwrap_or("");
+                    if !video_id.is_empty() && !out.iter().any(|x: &Video| x.id == video_id) {
+                        out.push(Video {
+                            id: video_id.to_owned(),
+                            title: crate::youtube::parse::runs_text(&n["shortMessage"]),
+                            channel_id: String::new(),
+                            channel_name: String::new(),
+                            thumbnails: thumbs(&n["thumbnail"]),
+                            duration_secs: 0,
+                            view_count: None,
+                            published_time: crate::youtube::parse::runs_text(&n["sentTimeText"]),
+                            description: String::new(),
+                            is_live: false,
+                            is_short: false,
+                            channel_thumbnails: thumbs(&n["channelThumbnail"]),
+                            resume_progress: None,
+                        });
+                    }
+                }
+                for (k, child) in map {
+                    if k != "notificationRenderer" { walk(child, out); }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(resp, &mut out);
+    if out.is_empty() { out = parse_subscriptions(resp); }
+    out
+}
+
+pub async fn notifications(
+    client: &InnertubeClient,
+    session: Option<&Session>,
+) -> Result<Vec<Video>, YtError> {
+    let session = session.ok_or(YtError::NotSignedIn)?;
+    let mut resp = client.call(&WEB, "browse", json!({"browseId": "FEnotifications_inbox"}), Some(session)).await?;
+    strip_ads(&mut resp);
+    Ok(parse_notifications(&resp))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

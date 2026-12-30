@@ -658,6 +658,9 @@
     },
     // One page of subscription videos: { videos, continuation }.
     // First page also refreshes the offline disk copy.
+    notifications: function () {
+      return invoke("yt_notifications", {});
+    },
     subscriptionsFeed: function (continuation, opts) {
       return cachedRead(
         "subscriptions:feed|" + (continuation || ""),

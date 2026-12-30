@@ -90,20 +90,22 @@ const PAGES = [
  *  Desktop keeps the original order. Pure; tested. */
 export function settingsPagesFor(android = isAndroid()) {
   if (!android) return PAGES;
+  // RVX root order (settings.json): General, Feed, Player, Shorts,
+  // Video, SponsorBlock... mapped to the pages this app really has.
   const order = [
-    ["player", "Vertex Settings"],
-    ["miniplayer", "Vertex Settings"],
-    ["shorts", "Vertex Settings"],
-    ["hide", "Vertex Settings"],
-    ["branding", "Vertex Settings"],
-    ["appearance", "YouTube settings"],
-    ["playback", "YouTube settings"],
-    ["general", "YouTube settings"],
-    ["account", "YouTube settings"],
-    ["data", "YouTube settings"],
-    ["about", "YouTube settings"],
+    ["general", "Vertex Settings", "General"],
+    ["hide", "Vertex Settings", "Feed"],
+    ["player", "Vertex Settings", "Player"],
+    ["shorts", "Vertex Settings", "Shorts"],
+    ["playback", "Vertex Settings", "Video"],
+    ["miniplayer", "Vertex Settings", "Miniplayer"],
+    ["branding", "Vertex Settings", "Theme settings"],
+    ["appearance", "YouTube settings", "Appearance"],
+    ["account", "YouTube settings", "Account"],
+    ["data", "YouTube settings", "Backup"],
+    ["about", "YouTube settings", "About"],
   ];
-  return order.map(([key, group]) => ({ ...PAGES.find((p) => p.key === key), group }));
+  return order.map(([key, group, label]) => ({ ...PAGES.find((p) => p.key === key), group, label }));
 }
 
 /** Search index over every settings row. */
@@ -682,14 +684,16 @@ export function renderBrandingPage() {
 
 function renderGeneralPage(deps) {
   const collapsed = document.documentElement.classList.contains("sidebar-collapsed");
-  return section(
-    "General",
+  const desktopRows = isAndroid() ? "" :
     toggleRow("yt-setting-collapse", "Collapse sidebar", "Shows the 68px icon rail instead of labels.", collapsed) +
       `<div class="stg-divider"></div>` +
       toggleRow("yt-setting-autostart", "Start with Windows", "Opens YouTube when you sign in to Windows.", getPref(PREF_KEYS.autostart)) +
       `<div class="stg-divider"></div>` +
       toggleRow("yt-setting-tray", "Close to tray", "Closing the window keeps YouTube running in the tray.", getPref(PREF_KEYS.closeToTray)) +
-      `<div class="stg-divider"></div>` +
+      `<div class="stg-divider"></div>`;
+  return section(
+    "General",
+    desktopRows +
       row(
         "Reset settings",
         "Appearance, playback and general preferences go back to defaults. Sign-in, downloads and watch history stay.",

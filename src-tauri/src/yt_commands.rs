@@ -1022,6 +1022,13 @@ pub async fn yt_subscriptions_feed(state: State<'_, YtState>, continuation: Opti
         .map_err(err_string)
 }
 
+/// Notifications inbox videos, signed in only.
+#[tauri::command]
+pub async fn yt_notifications(state: State<'_, YtState>) -> Result<Vec<Video>, String> {
+    let session = state.session();
+    youtube_core::youtube::subscriptions::notifications(&state.client, session.as_ref()).await.map_err(err_string)
+}
+
 /// One page of subscribed channels with bell state (`{channels:
 /// [{id, title, handle, thumbnails, subscribers, notificationLevel,
 /// notificationParams}], continuation}`).

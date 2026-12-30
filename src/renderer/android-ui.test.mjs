@@ -150,9 +150,9 @@ test("Android settings: Vertex Settings on top, YouTube settings below", () => {
   assert.deepEqual(groups, ["Vertex Settings", "YouTube settings"]);
   assert.deepEqual(
     android.filter((p) => p.group === "Vertex Settings").map((p) => p.key),
-    ["player", "miniplayer", "shorts", "hide", "branding"],
+    ["general", "hide", "player", "shorts", "playback", "miniplayer", "branding"],
   );
-  assert.equal(android[0].key, "player");
+  assert.equal(android[0].key, "general");
   assert.ok(android.findIndex((p) => p.group === "YouTube settings") > android.findIndex((p) => p.group === "Vertex Settings"));
   assert.ok(android.some((p) => p.key === "appearance" && p.group === "YouTube settings"));
   assert.ok(!android.some((p) => p.key === "shortcuts"), "no keyboard shortcuts page on a phone");

@@ -138,12 +138,12 @@ html.rvx-hide-shorts .yt-short-card {
 html.rvx-hide-suggest #suggest {
   display: none !important;
 }
-html.rvx-hide-nav-shorts #nav a[data-nav="#/shorts"],
-html.rvx-hide-nav-subs #nav a[data-nav="#/subscriptions"],
+html.rvx-hide-nav-shorts #nav a[data-nav="#/shorts"], html.android #android-nav a[data-nav="#/shorts"],
+html.rvx-hide-nav-subs #nav a[data-nav="#/subscriptions"], html.android #android-nav a[data-nav="#/subscriptions"],
 html.rvx-hide-nav-library #nav a[data-nav="#/library"],
 html.rvx-hide-nav-history #nav a[data-nav="#/history"],
 html.rvx-hide-nav-downloads #nav a[data-nav="#/downloads"],
-html.rvx-hide-nav-profile #nav a[data-nav="#/profile"] {
+html.rvx-hide-nav-profile #nav a[data-nav="#/profile"], html.android #android-nav a[data-nav="#/profile"] {
   display: none !important;
 }
 

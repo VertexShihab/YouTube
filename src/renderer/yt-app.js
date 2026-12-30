@@ -160,6 +160,12 @@ function paintAccount() {
     delete account.dataset.failedPhoto;
     account.innerHTML = `<span class="ac-mini guest">${icon("user", 16)}</span>`;
   }
+  const youIco = document.querySelector('#android-nav a[data-nav="#/profile"] .nav-ico');
+  if (youIco) {
+    youIco.innerHTML = signedIn && info?.photo
+      ? `<img class="nav-avatar" src="${escapeHtml(profilePhotoUrl(info.photo))}" alt="" referrerpolicy="no-referrer" />`
+      : icon("user", 20);
+  }
   account.title = signedIn ? info?.name || "Account" : "Sign in";
   account.setAttribute("aria-label", account.title);
 }
@@ -588,6 +594,10 @@ async function routeInner(opts = {}) {
     cleanup = arg === "channels"
       ? await mountAllChannels(view, { youtube: api, onSignIn: doSignIn, onSave })
       : await mountSubscriptionsPage(view, { youtube: api, onSignIn: doSignIn, onSave });
+  } else if (page === "notifications") {
+    const { mountNotifications } = await loadSubscriptions();
+    if (!isCurrent()) return;
+    cleanup = await mountNotifications(view, { youtube: api, onSignIn: doSignIn, onSave });
   } else if (page === "library") {
     const { mountLibrary } = await loadLibrary();
     if (!isCurrent()) return;
@@ -770,6 +780,7 @@ function wireShell() {
   setIco("nav-fwd", "chevronRight");
   setIco("nav-reload", "refresh");
   setIco("settings-ico", "gear", 20);
+  setIco("android-settings-ico", "gear", 20);
   const winMin = document.getElementById("win-min");
   if (winMin) winMin.innerHTML = winGlyph("minimize");
   const winMax = document.getElementById("win-max");

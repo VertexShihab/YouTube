@@ -2664,6 +2664,7 @@ pub fn run() {
             yt_commands::yt_subscriptions_export,
             yt_commands::yt_subscriptions_import,
             yt_commands::yt_subscriptions_feed,
+            yt_commands::yt_notifications,
             yt_commands::yt_subscribed_channels,
             yt_commands::yt_subscription_notification,
             yt_commands::yt_shorts_feed,

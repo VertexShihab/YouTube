@@ -223,6 +223,11 @@ export async function mountProfile(root, deps = {}) {
       actionLabel: "Sign in with Google",
     })}</div>`;
     wireStateActions(root, { onAction: () => deps.onSignIn?.() });
+    const settingsLink = document.createElement("a");
+    settingsLink.className = "btn yt-signedout-settings";
+    settingsLink.href = "#/settings";
+    settingsLink.textContent = "Settings";
+    root.querySelector(".yt-page")?.appendChild(settingsLink);
     // Beta diagnostic: why a restart came up signed out is
     // visible in a screenshot (session file + its folder).
     const diag = document.createElement("div");

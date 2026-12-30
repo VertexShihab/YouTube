@@ -161,6 +161,11 @@ html.android #android-nav a {
 html.android #android-nav a .nav-ico { display: grid; place-items: center; height: 26px; }
 html.android #android-nav a .nav-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html.android #android-nav a.active { color: var(--text-strong); font-weight: 700; }
+html.android #android-nav .nav-avatar { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; }
+html.android #android-nav a.active .nav-avatar { box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 3.5px var(--text-strong); }
+html.android #android-nav a { font-size: 10px; }
+#android-settings-btn { display: none; }
+html.android #android-settings-btn { display: grid; place-items: center; color: var(--text-strong); text-decoration: none; }
 html.android #android-nav a.active .nav-ico {
   color: var(--text-strong);
   position: relative;

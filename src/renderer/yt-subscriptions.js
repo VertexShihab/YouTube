@@ -658,3 +658,29 @@ export async function mountAllChannels(root, deps = {}) {
   }
   return cleanup;
 }
+
+/** Notifications tab (RVX nav): inbox rows as video cards. */
+export async function mountNotifications(root, deps = {}) {
+  const api = deps.youtube || window.youtube;
+  root.innerHTML = skeletonSubscriptionsPage();
+  let videos;
+  try {
+    videos = await api.notifications();
+  } catch (e) {
+    if (!feedRouteCurrent("notifications")) return () => {};
+    if (notSignedIn(e)) { signInGate(root, deps); return () => {}; }
+    root.innerHTML = `<div class="yt-page">${errorState({ message: e?.message || "" })}</div>`;
+    wireStateActions(root, { onRetry: () => mountNotifications(root, deps) });
+    return () => {};
+  }
+  if (!feedRouteCurrent("notifications")) return () => {};
+  const list = Array.isArray(videos) ? videos : [];
+  root.innerHTML = `<div class="yt-page"><h1 class="yt-page-title">Notifications</h1>${
+    list.length
+      ? `<div class="yt-grid">${list.map((v, i) => videoCard(v, i < 4)).join("")}</div>`
+      : emptyState({ iconName: "bell", title: "No notifications", sub: "New uploads from your subscriptions will show here." })
+  }</div>`;
+  paintPage(root);
+  wireHoverPreview(root, { api, onSave: deps.onSave });
+  return () => {};
+}
