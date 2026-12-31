@@ -1274,7 +1274,15 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   qoe.startHeight = plan.start ? plan.start.height || 0 : 0;
   qoe.targetHeight = plan.target ? plan.target.height || 0 : 0;
   let currentStream = plan.start;
-  let rampTarget = plan.ramp ? plan.target : null;
+  // Android plays on the src-swap path (load() skips MSE there), so
+  // the post-start ramp is a full <video> re-source: the harness
+  // measured 3-4 s of emptied element (black/held frame) 8 s into
+  // every video, then the bandwidth engine immediately stepped the
+  // 1080p ramp back down to 720p — the "plays a little, then
+  // flickers" phone report. No start ramp there: the connection
+  // plan picks the rendition, and Auto may still step DOWN on a
+  // link that cannot carry it. Desktop MSE keeps the seamless ramp.
+  let rampTarget = plan.ramp && !isAndroid() ? plan.target : null;
   let explicitQuality = false;
   // The exact height of the manual pick (HLS level lock), and a
   // generation bumped by every manual pick / Auto release: Auto
@@ -2784,6 +2792,11 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     });
     if (!decision) return null;
     if (rampTarget && decision.action === "up") return null; // ramp owns the climb
+    // On the Android src-swap path any quality change re-sources the
+    // <video> (a visible reload), so Auto only steps DOWN there — a
+    // rendition the link cannot carry. Climbing is the start plan's
+    // job (bandwidth memory) and the user's manual pick.
+    if (decision.action === "up" && isAndroid() && !(mse && mse.active)) return null;
     const target = pickQuality(pool, decision.targetHeight);
     if (!target || target === currentStream || (target.height || 0) > capHeight()) return null;
     if (decision.action === "down") rampTarget = null;
