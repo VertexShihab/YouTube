@@ -2206,6 +2206,17 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     audioFailed = true;
     noteAttempt("audio-gone", {});
     try { currentAudioEl && currentAudioEl.pause(); } catch { /* ignore */ }
+    // The audio URL is dead for good (its reload failed too): a picture
+    // without sound is not a playable video. Hand back to the page to
+    // re-resolve — the backend drops a range-limited visionOS source and
+    // mints the next client's streams — at the same position, capped and
+    // once per engine like any other recovery.
+    if (opts.onExpired && !expiredNotified) {
+      expiredNotified = true;
+      noteAttempt("give-up", { reason: "audio-expired", mode });
+      setStatus("Stream refused, reloading…");
+      opts.onExpired();
+    }
   };
   videoEl.addEventListener("play", onPlay);
   videoEl.addEventListener("pause", onPause);

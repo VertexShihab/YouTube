@@ -236,6 +236,23 @@ impl InnertubeClient {
         }
     }
 
+    /// Drops the cached VISIONOS visitor (memory and store) so the next
+    /// visionOS call starts without one and mints a fresh visitorData. For a
+    /// visitor YouTube put in its "limited" bucket: googlevideo then range-limits
+    /// every stream URL its player answers carry (only the first MBs are
+    /// served, the rest answers 403) and stays that way on every call, while a
+    /// fresh visitor usually gets unrestricted URLs. The WEB/ANDROID visitor is
+    /// left alone.
+    pub fn rotate_visionos_visitor(&self) {
+        if let Ok(mut v) = self.visionos_visitor.lock() {
+            *v = None;
+        }
+        if let Ok(mut v) = self.incognito_visionos_visitor.lock() {
+            *v = None;
+        }
+        self.persist_visitors();
+    }
+
     /// Write both visitors to the store file (temp file + rename, so a
     /// crash mid-write can't leave a torn file). Best-effort and silent:
     /// visitor data is an optimisation, never worth failing a call over,

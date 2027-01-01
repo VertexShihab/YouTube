@@ -2,7 +2,9 @@
 //!
 //! Strategy (proved by live probes on 2026-12-25, see `docs/youtube-apk-probe.md`):
 //! 1. `VISIONOS` 1.02 (client 101) — returns direct URLs for H.264 video and AAC
-//!    audio, plus an HLS master playlist. Primary.
+//!    audio, plus an HLS master playlist. Primary. A visitor in YouTube's
+//!    "limited" bucket gets URLs that serve only the first MBs, so the answer
+//!    is probed and re-asked with a fresh visitor when limited (`resolve_visionos`).
 //! 2. `ANDROID` 21.45.90 (client 3, the probed APK identity) — gives a progressive
 //!    stream (itag 18) for many videos; adaptive formats are SABR-only and skipped.
 //! 3. `WEB` with the signed-in session (if any) and the QuickJS EJS solver for
@@ -30,6 +32,8 @@
 //! (`MediaSource.isTypeSupported` / `canPlayType`) over these same
 //! duplicate entries. AV1/VP9-only heights (e.g. 1440p+, which has
 //! no H.264 encode) now appear in the ladder instead of vanishing.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{json, Value};
 
@@ -93,6 +97,91 @@ pub async fn player_raw(client: &InnertubeClient, which: &Client, video_id: &str
     let mut resp = client.call(which, "player", body, session).await?;
     strip_ads(&mut resp);
     Ok(resp)
+}
+
+/// Set when googlevideo refused a range that starts past the beginning of a
+/// visionOS URL: that URL's visitor is in YouTube's "limited" bucket (its
+/// player answers carry URLs that serve only the first MBs — an audio URL
+/// 403s past its first MiB, a video URL past a few MB — on every call). The
+/// next resolve drops that visitor before asking the player again.
+static VISIONOS_VISITOR_ROTATE: AtomicBool = AtomicBool::new(false);
+
+/// Called by the media proxy when googlevideo answers 403/410 to a range
+/// that starts past the beginning of the file (a range-limited URL, not an
+/// expired one). For a visionOS URL it flags the visitor for rotation.
+pub fn note_range_limited_url(url: &str) {
+    if url.contains("c=VISIONOS") || url.contains("c%3DVISIONOS") {
+        VISIONOS_VISITOR_ROTATE.store(true, Ordering::Relaxed);
+    }
+}
+
+/// visionOS player attempts per resolve: the first with the current visitor,
+/// the others after minting a fresh one for a limited answer.
+const VISIONOS_VISITOR_ATTEMPTS: usize = 3;
+
+/// Whether googlevideo range-limits the stream URLs of a visionOS player
+/// answer. A visitor in YouTube's "limited" bucket gets URLs that serve only
+/// a prefix of the file (audio past its first MiB, video past a few MB) and
+/// answer 403 for the rest — the phone log's audio 403 at offset 1048576,
+/// reproduced from a PC with a limited visitor. One 1 KB probe just past the
+/// first MiB of the audio URL tells the two apart: 403/410 = limited,
+/// 206 = unrestricted (an error or a short file is not taken as limited).
+async fn visionos_urls_limited(http: &reqwest::Client, resp: &Value) -> bool {
+    let audio = resp
+        .pointer("/streamingData/adaptiveFormats")
+        .and_then(Value::as_array)
+        .and_then(|formats| {
+            formats.iter().find_map(|f| {
+                let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
+                let url = f.get("url").and_then(Value::as_str)?;
+                // Only real googlevideo URLs are probed (tests use fake hosts).
+                if mime.starts_with("audio/") && url.contains("googlevideo.com/") {
+                    Some(url)
+                } else {
+                    None
+                }
+            })
+        });
+    let Some(url) = audio else { return false };
+    let probe = http
+        .get(url)
+        .header("User-Agent", crate::youtube::clients::VISIONOS_UA)
+        .header("Referer", "https://www.youtube.com/")
+        .header("Range", "bytes=1048576-1050623")
+        .send()
+        .await;
+    match probe {
+        Ok(r) => matches!(r.status().as_u16(), 403 | 410),
+        Err(_) => false,
+    }
+}
+
+/// Asks the visionOS player for streams and returns an answer that is not
+/// range-limited: the first call uses the cached visitor (its first call
+/// without a visitor is refused with LOGIN_REQUIRED and carries the visitorData
+/// in `responseContext`, the retry with that visitor answers OK — see
+/// `InnertubeClient::visitor_for`), and a limited answer is re-asked with a
+/// freshly minted visitor, since a limited visitor stays limited on every call
+/// while a fresh one usually gets unrestricted URLs.
+async fn resolve_visionos(client: &InnertubeClient, http: &reqwest::Client, video_id: &str) -> Result<Value, YtError> {
+    if VISIONOS_VISITOR_ROTATE.swap(false, Ordering::Relaxed) {
+        client.rotate_visionos_visitor();
+    }
+    for _ in 0..VISIONOS_VISITOR_ATTEMPTS {
+        let mut resp = player_raw(client, &VISIONOS, video_id, None).await?;
+        if playability_status(&resp) != "OK" && !client.visionos_visitor_data().is_empty() {
+            resp = player_raw(client, &VISIONOS, video_id, None).await?;
+        }
+        if playability_status(&resp) != "OK" {
+            return Ok(resp);
+        }
+        if !visionos_urls_limited(http, &resp).await {
+            return Ok(resp);
+        }
+        // Limited bucket: drop the visitor and mint a fresh one next round.
+        client.rotate_visionos_visitor();
+    }
+    Err(YtError::NoPlayableFormat("visionOS stream URLs are range-limited".into()))
 }
 
 /// The status text of a player response (`OK`, `LOGIN_REQUIRED`, `UNPLAYABLE`...).
@@ -1295,10 +1384,13 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
     // minted with a WEB/account visitor, so the open-ended `Range: bytes=0-`
     // a <video> element sends first gets 403. The first call has no VISIONOS
     // visitor yet and is refused with LOGIN_REQUIRED, carrying the visitorData
-    // in `responseContext`; the retry with that visitor answers OK.
+    // in `responseContext`; the retry with that visitor answers OK. A visitor
+    // that lands in YouTube's "limited" bucket gets URLs that serve only the
+    // first MBs, so `resolve_visionos` probes the answer and re-asks with a
+    // fresh visitor when it is limited.
     // VP9 fetch runs in parallel with VISIONOS: total is max(), not sum.
-    let (mut vos_call, mut vp9_fetched) = tokio::join!(
-        player_raw(client, &VISIONOS, video_id, None),
+    let (vos_call, mut vp9_fetched) = tokio::join!(
+        resolve_visionos(client, http, video_id),
         async {
             if supplemented {
                 fetch_vp9(client, http, solver, video_id, session, max_height, audio_track_id, audio_itag).await
@@ -1307,11 +1399,6 @@ async fn resolve_stream_uncached(client: &InnertubeClient, http: &reqwest::Clien
             }
         }
     );
-    if let Ok(resp) = &vos_call {
-        if playability_status(resp) != "OK" && !client.visionos_visitor_data().is_empty() {
-            vos_call = player_raw(client, &VISIONOS, video_id, None).await;
-        }
-    }
     match vos_call {
         Ok(resp) => {
             let status = playability_status(&resp);
