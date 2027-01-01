@@ -25,6 +25,10 @@ export const RVX_DEFAULTS = {
   ambientMode: false,          // player ambient glow (Android popup; off = no perf cost)
   stableVolume: false,         // volume normalization (compressor, proxy/MSE streams)
   onTheGo: false,              // background audio (On-the-go in the player popup)
+  skipSilence: false,          // NewPipe skip silence (analyser + rate boost, proxy/MSE)
+  audioOnly: false,            // NewPipe audio-only: audio stream only, no video bytes
+  playbackCache: true,         // NewPipe disk cache: proxy spans cached, seek-back instant
+  pitchSemitones: 0,           // NewPipe pitch control, -6..+6 semitones (WSOLA worklet)
   skipAutoplayCountdown: false, // revanced_skip_autoplay_countdown
   speedOverlay: true,          // revanced_disable_speed_overlay = false
   speedOverlayValue: 2,        // revanced_speed_overlay_value
@@ -148,6 +152,10 @@ export function normalizeRvx(raw) {
   out.miniWidth = Number.isFinite(width) && r.miniWidth !== "" && r.miniWidth != null
     ? Math.round(clamp(width, 220, 520))
     : RVX_DEFAULTS.miniWidth;
+  const pitch = Number(r.pitchSemitones);
+  out.pitchSemitones = Number.isFinite(pitch) && r.pitchSemitones !== "" && r.pitchSemitones != null
+    ? Math.round(clamp(pitch, -6, 6))
+    : RVX_DEFAULTS.pitchSemitones;
   out.miniStyle = MINI_STYLES.includes(r.miniStyle) ? r.miniStyle : RVX_DEFAULTS.miniStyle;
   out.startPage = START_PAGES.includes(r.startPage) ? r.startPage : RVX_DEFAULTS.startPage;
   return out;

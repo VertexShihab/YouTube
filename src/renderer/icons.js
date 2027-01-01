@@ -147,4 +147,8 @@ const BODIES = {
   loopVideo: "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M17 3.5 20.5 7 17 10.5\"/><path d=\"M20.5 7H8a4 4 0 0 0-4 4v1\"/><path d=\"M7 20.5 3.5 17 7 13.5\"/><path d=\"M3.5 17H16a4 4 0 0 0 4-4v-1\"/></g>",
   ambient: "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><rect x=\"5\" y=\"7\" width=\"14\" height=\"10\" rx=\"2\"/><path d=\"M12 3v1.6M4.2 5.2l1.1 1.1M19.8 5.2l-1.1 1.1M3 12H1.8M22.2 12H21\"/></g>",
   stableVolume: "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M7 12h1.6l1.2-3 1.8 6 1.6-4.4.9 1.4H17\"/></g>",
+  skipSilence: "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 10v4M8 7v10M12 10v4\"/><path d=\"M15 8l5 4-5 4z\" fill=\"currentColor\" stroke=\"none\"/></g>",
+  audioOnly: "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 18V6l10-2v11\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"15\" r=\"2.5\"/></g>",
+  pitch: "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M3 16c3-8 6-8 9 0s6 8 9 0\"/><path d=\"M12 4v4M10 6l2-2 2 2\"/></g>",
+  playbackCache: "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><ellipse cx=\"12\" cy=\"5.5\" rx=\"7.5\" ry=\"2.8\"/><path d=\"M4.5 5.5v13c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-13\"/><path d=\"M4.5 12c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8\"/></g>",
 };

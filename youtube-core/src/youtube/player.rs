@@ -1,7 +1,7 @@
 //! Playable streams for a video.
 //!
 //! Strategy (proved by live probes on 2026-12-25, see `docs/youtube-apk-probe.md`):
-//! 1. `VISIONOS` 1.02 (client 101) — returns direct URLs for H.264 video and AAC
+//! 1. `VISIONOS` 1.04 (client 101) — returns direct URLs for H.264 video and AAC
 //!    audio, plus an HLS master playlist. Primary. A visitor in YouTube's
 //!    "limited" bucket gets URLs that serve only the first MBs, so the answer
 //!    is probed and re-asked with a fresh visitor when limited (`resolve_visionos`).
@@ -460,7 +460,7 @@ async fn fetch_vp9(
     max_height: u32,
     audio_track_id: Option<&str>,
     audio_itag: Option<u32>,
-) -> Option<(Vec<StreamChoice>, Vec<Subtitle>)> {
+) -> Option<(Vec<StreamChoice>, Vec<Subtitle>, Option<Storyboard>)> {
     if std::env::var_os("YT_NO_VP9").is_some() { return None; }
     let work = async {
         let resp = player_raw(client, &WEB, video_id, session).await.ok()?;
@@ -468,6 +468,10 @@ async fn fetch_vp9(
             return None;
         }
         let mut captions = extract_subtitles(&resp);
+        // Seekbar preview: VISIONOS may not carry a storyboard;
+        // the WEB answer almost always does. Carry it back so the
+        // scrub preview is a sprite, not a second stream element.
+        let storyboard = extract_storyboard(&resp);
         let needs = needs_solve(&resp);
         let web_player: Option<Player> = if needs { solver.player(http, Script::Web).await.ok() } else { None };
         let mut streams = solved_streams_filtered(&resp, web_player.as_ref(), solver, audio_track_id, audio_itag, max_height, true).await;
@@ -508,7 +512,8 @@ async fn fetch_vp9(
                 }
             }
         }
-        streams.map(|s| (s, captions))
+        // Storyboard/captions ride back even with no VP9 streams.
+        Some((streams.unwrap_or_default(), captions, storyboard))
     };
     tokio::time::timeout(std::time::Duration::from_millis(SUPPLEMENT_CAP_MS), work).await.ok().flatten()
 }
@@ -518,8 +523,11 @@ async fn fetch_vp9(
 /// caption list is already merged here, and the caller must not
 /// ask WEB a second time for ASR captions it already said it
 /// does not have.
-fn apply_vp9(info: &mut PlayerInfo, fetched: Option<(Vec<StreamChoice>, Vec<Subtitle>)>) -> bool {
-    let Some((web_streams, captions)) = fetched else { return false };
+fn apply_vp9(info: &mut PlayerInfo, fetched: Option<(Vec<StreamChoice>, Vec<Subtitle>, Option<Storyboard>)>) -> bool {
+    let Some((web_streams, captions, storyboard)) = fetched else { return false };
+    if info.storyboard.is_none() {
+        info.storyboard = storyboard;
+    }
     // Captions merge even when the primary ladder already has
     // VP9: dropping them here sent the caller back to WEB for a
     // separate caption call.
@@ -2429,7 +2437,7 @@ mod tests {
             is_auto_generated: true,
             ..Default::default()
         }];
-        assert!(apply_vp9(&mut info, Some((Vec::new(), captions))));
+        assert!(apply_vp9(&mut info, Some((Vec::new(), captions, None))));
         assert_eq!(info.subtitles.len(), 1);
         assert_eq!(info.subtitles[0].kind, "asr");
         // No fetch result: WEB was not consulted.

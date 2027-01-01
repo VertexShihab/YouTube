@@ -124,11 +124,11 @@ jobs:
 
             ## What's new
 
-            - Video playback on Android now streams through the local proxy instead of downloading the whole file first, so playback starts instead of ending in PLAYBACK FAILED.
-            - Android skips the MSE path that produced no buffered video in the phone WebView and uses the streaming source path directly. Desktop playback is unchanged.
-            - Previous, pause, and next always sit in the centre of the player. On the first video the previous button stays visible but dimmed.
-            - The watch page no longer sits under the phone status bar.
-            - Comments now start as a preview box with the count and first comment. Tap it to expand the full comments; Up next suggestions stay right below the box.
+            - Playback buffering fix: streams now resolve with the current VISIONOS client identity and matching user agent, the local proxy sends the first bytes immediately, and Auto quality no longer downshifts on a healthy link and re-sources the video.
+            - Player tap fix: hidden controls no longer catch taps. Any tap shows the controls, a tap away from the buttons hides them, and buttons only work while visible.
+            - New player options: skip silence, audio-only mode, and pitch control in the player menu and settings.
+            - Watched spans are cached on disk (512 MB cap), so seeking back and replaying starts without waiting on the network.
+            - Double-tap seeking shows the total skipped time and landing time, and seekbar preview thumbnails use the storyboard when available.
 
             Download the APK below and sideload it by allowing installs from your file manager or browser when prompted.
 

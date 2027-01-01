@@ -72,8 +72,12 @@ pub const ANDROID: Client = Client {
     android_sdk: Some(34),
 };
 
-/// Safari 26.0's user agent on macOS, which the visionOS client is asked as.
-pub const VISIONOS_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+/// The visionOS app's own user agent (NewPipeExtractor's
+/// `getVisionOsUserAgent` shape). googlevideo URLs are bound to the
+/// client that minted them (`c=VISIONOS`); asking for them as Safari
+/// was a client/UA mismatch NewPipe never makes — it sends this UA
+/// for VISIONOS streams and the matching one per source.
+pub const VISIONOS_UA: &str = "com.google.visionos.youtube/1.04 (RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; US)";
 
 /// Chrome on Windows, used by the WEB client.
 pub const WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
@@ -85,12 +89,12 @@ pub const TV_UA: &str = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version";
 pub const VISIONOS: Client = Client {
     name: "VISIONOS",
     header_id: "101",
-    version: "1.02",
+    version: "1.04",
     user_agent: VISIONOS_UA,
     device_make: Some("Apple"),
     device_model: Some("RealityDevice17,1"),
     os_name: "visionOS",
-    os_version: "26.5.23O471",
+    os_version: "26.6.0.23O770",
     android_sdk: None,
 };
 
@@ -146,13 +150,13 @@ mod tests {
     fn visionos_identity_matches_probe() {
         assert_eq!(VISIONOS.name, "VISIONOS");
         assert_eq!(VISIONOS.header_id, "101");
-        assert_eq!(VISIONOS.version, "1.02");
+        assert_eq!(VISIONOS.version, "1.04");
         let c = VISIONOS.context();
         assert_eq!(c["clientName"], "VISIONOS");
         assert_eq!(c["deviceMake"], "Apple");
         assert_eq!(c["deviceModel"], "RealityDevice17,1");
         assert_eq!(c["osName"], "visionOS");
-        assert_eq!(c["osVersion"], "26.5.23O471");
+        assert_eq!(c["osVersion"], "26.6.0.23O770");
         assert!(c.get("androidSdkVersion").is_none());
     }
 

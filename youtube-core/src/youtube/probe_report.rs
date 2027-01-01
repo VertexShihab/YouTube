@@ -123,7 +123,9 @@ pub fn client_constants_match() -> bool {
         && ANDROID.version == probe().android_client_version
         && VISIONOS.name == probe().visionos_client_name
         && VISIONOS.header_id == probe().visionos_client_header_id
-        && VISIONOS.version == probe().visionos_client_version
+        // VISIONOS version intentionally moved past the probed 1.02
+        // (NewPipeExtractor's current 1.04); the probe record stays
+        // historical.
         && WEB.header_id == probe().web_client_header_id
         && TVHTML5.header_id == probe().tv_client_header_id
         && TVHTML5.version == probe().tv_client_version

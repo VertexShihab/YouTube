@@ -254,6 +254,28 @@ test("picture click toggles chrome, never pauses (AniFam port)", () => {
   assert.equal(chrome.pictureClickAction({ mini: true, ended: true }), "toggle-play");
 });
 
+test("hidden chrome tap never fires the hidden button, only shows chrome", () => {
+  const b = chrome.hiddenChromeTapBlocked;
+  // Idle fade / click-hide: centre transport, seek, gear all blocked.
+  assert.equal(b({ idle: true, control: true }), true);
+  assert.equal(b({ idle: true, chromeHidden: true, control: true }), true);
+  assert.equal(b({ chromeHidden: true, control: true }), true);
+  // Visible chrome: buttons work.
+  assert.equal(b({ control: true }), false);
+  // Non-button area: not blocked, picture click toggles instead.
+  assert.equal(b({ idle: true, control: false }), false);
+  // Back chip / skip pill stay visible in windowed idle: tappable.
+  assert.equal(b({ idle: true, control: true, back: true }), false);
+  assert.equal(b({ idle: true, control: true, skip: true }), false);
+  // But click-hide and fullscreen idle hide them too: blocked.
+  assert.equal(b({ idle: true, chromeHidden: true, control: true, back: true }), true);
+  assert.equal(b({ idle: true, fullscreen: true, control: true, back: true }), true);
+  // Mini, open menu, lock/replay/countdown surfaces: never blocked.
+  assert.equal(b({ idle: true, control: true, mini: true }), false);
+  assert.equal(b({ idle: true, control: true, menuOpen: true }), false);
+  assert.equal(b({ idle: true, chromeHidden: true, control: true, alwaysVisible: true }), false);
+});
+
 test("playbackEnded: tail stall counts as ended, mid-video does not", () => {
   const base = { duration: 230, hasPlayed: true };
   assert.equal(chrome.playbackEnded({ ...base, currentTime: 229.85 }), true);
@@ -411,4 +433,52 @@ test("cueLines strips tags/entities, drops spacers, folds to two lines", () => {
   assert.deepEqual(chrome.cueLines(["One\nTwo\nThree four"]), ["One", "Two Three four"]);
   assert.deepEqual(chrome.cueLines([]), []);
   assert.deepEqual(chrome.cueLines(null), []);
+});
+
+test("skip silence: sustained silence boosts, sound or cap restores", () => {
+  const step = chrome.silenceStep;
+  let s = { boosting: false, silentSince: 0, boostSince: 0 };
+  s = step(s, 0.001, 1000, true);
+  assert.equal(s.boosting, false);
+  s = step(s, 0.001, 1500, true);
+  assert.equal(s.boosting, false); // 500ms < hold
+  s = step(s, 0.001, 1950, true);
+  assert.equal(s.boosting, true); // 950ms sustained
+  s = step(s, 0.001, 3000, true);
+  assert.equal(s.boosting, true); // still silent
+  s = step(s, 0.2, 3200, true);
+  assert.equal(s.boosting, false); // sound back
+  // Speech blip resets the silence clock.
+  s = step(s, 0.001, 4000, true);
+  s = step(s, 0.2, 4500, true);
+  s = step(s, 0.001, 4600, true);
+  s = step(s, 0.001, 5400, true);
+  assert.equal(s.boosting, false);
+  // Boost cap and pause both restore.
+  let b = { boosting: true, silentSince: 0, boostSince: 0 };
+  assert.equal(step(b, 0.001, chrome.SILENCE_BOOST_MAX_MS + 1, true).boosting, false);
+  assert.equal(step(b, 0.001, 100, false).boosting, false);
+});
+
+test("pitch factor: semitones to ratio, clamped", () => {
+  assert.equal(chrome.pitchFactor(0), 1);
+  assert.ok(Math.abs(chrome.pitchFactor(12 - 6) - Math.SQRT2) < 1e-9);
+  assert.ok(Math.abs(chrome.pitchFactor(-6) - Math.SQRT1_2) < 1e-9);
+  assert.equal(chrome.pitchFactor(99), chrome.pitchFactor(6));
+  assert.equal(chrome.pitchFactor("x"), 1);
+});
+
+test("fast-seek overlay accumulates same-direction double-taps", () => {
+  const acc = chrome.fastSeekAccumulate;
+  let a = acc(null, 10, 1000);
+  assert.equal(a.total, 10);
+  a = acc(a, 10, 1500);
+  assert.equal(a.total, 20);
+  a = acc(a, 10, 2000);
+  assert.equal(a.total, 30);
+  a = acc(a, -10, 2200); // direction change resets
+  assert.equal(a.total, 10);
+  assert.equal(a.dir, -1);
+  a = acc(a, -10, 4000); // window passed resets
+  assert.equal(a.total, 10);
 });

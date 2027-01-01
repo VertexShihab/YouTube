@@ -66,6 +66,39 @@ test("streamVideoUrl / streamAudioUrl", () => {
   assert.equal(player.streamAudioUrl(proxy, { kind: "progressive" }), null);
 });
 
+test("audioOnlyEligible needs a standalone audio URL", () => {
+  // dash_pair carries its audio separately: eligible.
+  assert.equal(player.audioOnlyEligible(streams[0], null), true);
+  // dash_pair without an audio part, progressive and HLS carry
+  // sound inside the video bytes: honestly refused.
+  assert.equal(player.audioOnlyEligible({ kind: "dash_pair", url: "v" }, null), false);
+  assert.equal(player.audioOnlyEligible({ kind: "progressive", url: "p" }, null), false);
+  assert.equal(player.audioOnlyEligible(streams[3], null), false);
+  assert.equal(player.audioOnlyEligible(null, null), false);
+  // A picked dub override is standalone audio over any picture.
+  assert.equal(player.audioOnlyEligible({ kind: "progressive", url: "p" }, "dub"), true);
+  assert.equal(player.audioOnlyEligible(streams[3], "dub"), true);
+  assert.equal(player.audioOnlyEligible(null, "dub"), true);
+  assert.equal(player.audioOnlyEligible(streams[0], ""), true);
+});
+
+test("audioOnlySourceUrl prefers dub, then proxy audio, then direct", () => {
+  const proxy = { videoUrl: "http://p/media?u=v", audioUrl: "http://p/media?u=a" };
+  // The dub is the voice the user picked; the proxy registration
+  // only knows the stream's original audio.
+  assert.equal(player.audioOnlySourceUrl(proxy, streams[0], "dub"), "dub");
+  assert.equal(player.audioOnlySourceUrl(proxy, streams[0], null), "http://p/media?u=a");
+  // Proxy unavailable / no audio in the result: direct audioUrl.
+  assert.equal(player.audioOnlySourceUrl(null, streams[0], null), "a");
+  assert.equal(player.audioOnlySourceUrl({}, streams[0], null), "a");
+  // Ineligible streams source nothing, even if a proxy result
+  // happens to carry an audioUrl.
+  assert.equal(player.audioOnlySourceUrl(proxy, { kind: "progressive", url: "p" }, null), null);
+  assert.equal(player.audioOnlySourceUrl(proxy, streams[3], null), null);
+  assert.equal(player.audioOnlySourceUrl(null, null, null), null);
+  assert.equal(player.audioOnlySourceUrl(null, null, "dub"), "dub");
+});
+
 test("formatTime aliases formatDuration", () => {
   assert.equal(player.formatTime(65), "1:05");
   assert.equal(player.formatTime(3723), "1:02:03");
@@ -355,6 +388,13 @@ test("stallAction: proxy for throttled direct, downshift after, explicit never d
   assert.equal(player.stallAction({ ...pre, bufferedAhead: 2 }), "downshift");
   assert.equal(player.stallAction({ ...pre, bufferedAhead: 0 }), "proxy");
   assert.equal(player.stallAction({ ...pre, stallMs: 4000, bufferedAhead: 2 }), null);
+  // One recovery per stall episode: a second downshift inside
+  // 20s of the first is held (each Android downshift re-sources
+  // the element: loading + flicker, buffer thrown away).
+  assert.equal(player.stallAction(
+    { ...base, mode: "proxy", stallMs: 9000, sinceLastActionMs: 8000 }), null);
+  assert.equal(player.stallAction(
+    { ...base, mode: "proxy", stallMs: 9000, sinceLastActionMs: 21000 }), "downshift");
 });
 
 test("bandwidthSampleKbps ignores buffer-capped samples", () => {
@@ -365,9 +405,15 @@ test("bandwidthSampleKbps ignores buffer-capped samples", () => {
   // downloading ahead; the sample must not read as 720p bitrate.
   assert.equal(player.bandwidthSampleKbps(
     { gainedSecs: 2, wallSecs: 2, bufferedAhead: 30, height: 720 }), 0);
-  // Thin buffer growing at playback speed: download-bound, counts.
+  // Thin buffer growing at playback speed: still paced download,
+  // not capacity. Counting it read as exactly the current
+  // bitrate, dragged the EMA under it and Auto downshifted on a
+  // healthy link (Android: a src re-source per downshift).
   assert.equal(player.bandwidthSampleKbps(
-    { gainedSecs: 2, wallSecs: 2, bufferedAhead: 3, height: 720 }), 2800);
+    { gainedSecs: 2, wallSecs: 2, bufferedAhead: 3, height: 720 }), 0);
+  // Genuinely slower than playback counts at any depth.
+  assert.equal(player.bandwidthSampleKbps(
+    { gainedSecs: 1, wallSecs: 2, bufferedAhead: 3, height: 720 }), 1400);
   assert.equal(player.bandwidthSampleKbps({ gainedSecs: 0.1, wallSecs: 2, height: 720 }), 0);
   assert.equal(player.bandwidthSampleKbps({}), 0);
 });

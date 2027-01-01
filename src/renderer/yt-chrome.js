@@ -53,6 +53,69 @@ export function pictureClickAction({ mini = false, chromeHidden = false, ended =
  *  replays the finished video; only Enter accepts the next one.
  *  (Before: Space advanced to the next video — replaying with the
  *  keyboard was impossible whenever autoplay had a next.) */
+/* Hidden-chrome tap rule (2027-01-02): a button works only while it
+   is visible. When chrome is hidden (idle fade or click-hide), a tap
+   landing where a hidden control sits must not fire that control —
+   it only brings the chrome back. The next tap on a non-button area
+   hides again (pictureClickAction), a tap on a now-visible button
+   works. CSS pointer-events already routes the tap to the video;
+   this is the JS belt to that brace for any control that re-enables
+   its own hit-testing. Visible exceptions stay tappable: the back
+   chip and skip pill during windowed idle (they never fade there),
+   and the lock / replay / countdown surfaces, which are shown on
+   purpose over hidden chrome. */
+export function hiddenChromeTapBlocked({
+  idle = false, chromeHidden = false, fullscreen = false,
+  mini = false, menuOpen = false, control = false,
+  back = false, skip = false, alwaysVisible = false,
+} = {}) {
+  if (!control || mini || menuOpen || alwaysVisible) return false;
+  if (!idle && !chromeHidden) return false;
+  if ((back || skip) && idle && !chromeHidden && !fullscreen) return false;
+  return true;
+}
+/* Skip silence (NewPipe): while the analyser hears near-silence for
+   a sustained stretch during playback, playback rate boosts so the
+   gap passes quickly; sound returning restores the user's speed.
+   Pure state step so the thresholds are testable: feed RMS samples
+   with timestamps, get {boosting, silentSince, boostSince}. */
+export const SILENCE_RMS = 0.012; // ~-38 dBFS: room tone / gaps
+export const SOUND_RMS = 0.03; // clearly speech/music again
+export const SILENCE_HOLD_MS = 900; // silence must last this long
+export const SILENCE_BOOST_MAX_MS = 12000; // never boost forever
+export function silenceStep(state, rms, now, playing) {
+  const s = { boosting: false, silentSince: 0, boostSince: 0, ...(state || {}) };
+  if (!playing) return { boosting: false, silentSince: 0, boostSince: 0 };
+  if (s.boosting) {
+    if (rms > SOUND_RMS || now - s.boostSince > SILENCE_BOOST_MAX_MS) {
+      return { boosting: false, silentSince: 0, boostSince: 0 };
+    }
+    return s;
+  }
+  if (rms < SILENCE_RMS) {
+    if (!s.silentSince) return { ...s, silentSince: now };
+    if (now - s.silentSince >= SILENCE_HOLD_MS) {
+      return { boosting: true, silentSince: 0, boostSince: now };
+    }
+    return s;
+  }
+  return { ...s, silentSince: 0 };
+}
+/** Pitch factor for a semitone offset (NewPipe pitch control). */
+export function pitchFactor(semitones) {
+  const n = Math.max(-6, Math.min(6, Math.round(Number(semitones) || 0)));
+  return Math.pow(2, n / 12);
+}
+/** Fast-seek overlay accumulation (NewPipe): repeated double-taps
+   in one direction inside the window add up (+10, +20, +30…);
+   a direction change or a pause starts over. Pure. */
+export function fastSeekAccumulate(prev, delta, now) {
+  const dir = delta < 0 ? -1 : 1;
+  if (prev && prev.dir === dir && now - prev.at < 900) {
+    return { dir, total: prev.total + Math.abs(delta), at: now };
+  }
+  return { dir, total: Math.abs(delta), at: now };
+}
 export function countdownKeyAction(code) {
   if (code === "Enter") return "advance";
   if (code === "Space" || code === "KeyK") return "replay";
@@ -772,8 +835,40 @@ function wireChrome() {
     closeMenu();
   }, true);
 
+  // Hidden-chrome tap guard (see hiddenChromeTapBlocked): capture
+  // phase, so it runs before any button's own pointerdown/click.
+  // A blocked tap only wakes the chrome; it never fires the control.
+  const guardHiddenTap = (e) => {
+    const t = e.target;
+    const blocked = hiddenChromeTapBlocked({
+      idle: root.classList.contains("idle"),
+      chromeHidden: root.classList.contains("chrome-hidden"),
+      fullscreen: !!document.fullscreenElement,
+      mini: p.mini,
+      menuOpen: p.menuOpen,
+      control: !!t.closest?.("button, input, select, textarea, a, [role='button'], .seek-track, .player-top, .player-sub, .player-bottom"),
+      back: !!t.closest?.(".p-back"),
+      skip: !!t.closest?.("#p-skip"),
+      alwaysVisible: !!t.closest?.(".p-lock-overlay, .p-replay, .p-next-card, .p-loading"),
+    });
+    if (!blocked) return;
+    e.preventDefault();
+    e.stopPropagation();
+    wake(true);
+  };
+  root.addEventListener("pointerdown", guardHiddenTap, true);
+  root.addEventListener("click", guardHiddenTap, true);
+
+  // A touch tap synthesizes compat mouse events; that mousemove
+  // must not wake chrome before the click decides show vs hide,
+  // or a tap on hidden chrome would wake then immediately re-hide.
+  let lastTouchAt = 0;
+  root.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch" || e.pointerType === "pen") lastTouchAt = Date.now();
+  }, true);
   let lastMoveTarget = null;
   root.addEventListener("mousemove", (e) => {
+    if (Date.now() - lastTouchAt < 700) return;
     if (e.target !== lastMoveTarget) {
       lastMoveTarget = e.target;
       p._overChrome = !!e.target.closest?.(".player-top, .player-sub, .player-bottom, #p-menu, #p-skip, .p-next-card");
@@ -890,10 +985,23 @@ function seekTo(t) {
 function nudge(delta) {
   const v = P.video;
   if (P.countdown) cancelAutoNext(); // seeking = staying on this video
-  seekTo(Math.max(0, Math.min(v.duration || Infinity, (v.currentTime || 0) + delta)));
+  const target = Math.max(0, Math.min(v.duration || Infinity, (v.currentTime || 0) + delta));
+  seekTo(target);
   paintPlay();
+  // Fast-seek overlay (NewPipe): repeated double-taps accumulate —
+  // +10s, +20s, +30s — with the landing time under the total.
+  P._seekAcc = fastSeekAccumulate(P._seekAcc, delta, Date.now());
   const flash = delta < 0 ? $("p-flash-l") : $("p-flash-r");
-  flash.textContent = delta < 0 ? "-10s" : "+10s";
+  const other = delta < 0 ? $("p-flash-r") : $("p-flash-l");
+  other.classList.remove("go");
+  flash.innerHTML = "";
+  const big = document.createElement("span");
+  big.className = "p-flash-total";
+  big.textContent = `${delta < 0 ? "−" : "+"}${P._seekAcc.total}s`;
+  const small = document.createElement("span");
+  small.className = "p-flash-target";
+  small.textContent = formatDuration(target);
+  flash.append(big, small);
   flash.classList.remove("go");
   void flash.offsetWidth;
   flash.classList.add("go");
@@ -909,6 +1017,8 @@ function volumeBy(delta) {
 }
 function setSpeed(rate, announce) {
   P.speed = normalizeSpeed(rate);
+  P._silenceBoost = 0; // user's speed wins over a silence boost
+  P._silenceState = { boosting: false, silentSince: 0, boostSince: 0 };
   if (P.engine) P.engine.setSpeed(P.speed);
   preservePitch(P.video); P.video.playbackRate = P.speed;
   savePrefs({ speed: P.speed });
@@ -1098,10 +1208,15 @@ function paintTipAt(t, frac) {
   const w = track.clientWidth || 1;
   tip.style.left = `${Math.max(40, Math.min(w - 40, f * w))}px`;
   tip.classList.add("on");
-  // Clone-frame preview (no YouTube storyboard in the backend): a
-  // second muted element on the same video stream, seeked throttled.
-  // Any failure leaves the time-only pill.
-  if (P.seekPreview && !P.mini && P.session) previewFrame(t);
+  // Seekbar preview thumbnail (NewPipe): the storyboard sprite is
+  // painted by the engine (yt-player paintTipExtras) from the
+  // session storyboard — a small image, no stream cost. The
+  // clone-frame fallback (second muted element on the same stream)
+  // only runs on desktop without a storyboard: on Android it
+  // competed with playback for bandwidth and fed the buffering.
+  if (P.seekPreview && !P.mini && P.session && !P.session.storyboard && !isAndroid()) {
+    previewFrame(t);
+  }
 }
 function previewFrame(t) {
   const now = performance.now();
@@ -1597,6 +1712,19 @@ function paintMenuAndroid(s) {
         () => { selectCaption(i); paintMenu(); })));
       if (subsOn) body.push(subStyleGroup());
     }
+  } else if (view === "pitch") {
+    body = [pmHead("Pitch", "more"),
+      ...[-6, -4, -2, -1, 0, 1, 2, 4, 6].map((n) => pmPick(
+        n === 0 ? "Normal" : `${n > 0 ? "+" : ""}${n} semitones`,
+        (rvx.pitchSemitones || 0) === n,
+        () => {
+          setRvx({ pitchSemitones: n });
+          if (n !== 0 && !applyAudioFeatures()) {
+            setRvx({ pitchSemitones: 0 });
+            toast("Pitch needs the proxy stream for this video", 3400);
+          }
+          P.menuView = "more"; paintMenu();
+        }))];
   } else if (view === "sleep") {
     body = [pmHead("Sleep timer", "more"),
       ...SLEEP_OPTIONS.map((m) => pmPick(
@@ -1614,7 +1742,7 @@ function paintMenuAndroid(s) {
       pmRow("stableVolume", "Stable volume", { toggle: !!rvx.stableVolume, onclick: () => {
         const want = !rvx.stableVolume;
         setRvx({ stableVolume: want });
-        if (want && !applyStableVolume(true)) {
+        if (want && !applyAudioFeatures()) {
           // Direct stream: a WebAudio graph would silence it
           // (no CORS), so say so instead of faking the toggle.
           setRvx({ stableVolume: false });
@@ -1622,6 +1750,24 @@ function paintMenuAndroid(s) {
         }
         paintMenu();
       } }),
+      pmRow("skipSilence", "Skip silence", { toggle: !!rvx.skipSilence, onclick: () => {
+        const want = !rvx.skipSilence;
+        setRvx({ skipSilence: want });
+        if (want && !applyAudioFeatures()) {
+          setRvx({ skipSilence: false });
+          toast("Skip silence needs the proxy stream for this video", 3400);
+        }
+        paintMenu();
+      } }),
+      pmRow("audioOnly", "Audio only", {
+        sub: "Saves data", toggle: !!rvx.audioOnly,
+        onclick: () => { setRvx({ audioOnly: !rvx.audioOnly }); paintMenu(); },
+      }),
+      pmRow("pitch", "Pitch", {
+        value: (rvx.pitchSemitones || 0) === 0 ? "Normal" : `${rvx.pitchSemitones > 0 ? "+" : ""}${rvx.pitchSemitones}`,
+        chevron: true,
+        onclick: () => { P.menuView = "pitch"; paintMenu(); },
+      }),
       pmRow("moon", "Sleep timer", {
         value: sleepLabel(), chevron: true,
         onclick: () => { P.menuView = "sleep"; paintMenu(); },
@@ -1638,7 +1784,8 @@ function paintMenuAndroid(s) {
   } else {
     body = [pmHead("", null),
       pmRow("sliders", "Quality", {
-        value: qualityValue, chevron: true, disabled: !qOpts.length,
+        value: rvx.audioOnly ? "Audio only" : qualityValue,
+        chevron: true, disabled: !qOpts.length || !!rvx.audioOnly,
         onclick: () => { P.menuView = "quality"; paintMenu(); },
       }),
       pmRow("speedGauge", "Playback speed", {
@@ -1741,25 +1888,36 @@ function paintAmbient() {
   p.ambientEl.style.backgroundImage = thumb ? `url("${String(thumb).replace(/"/g, "%22")}")` : "";
 }
 
-/* Stable volume: DynamicsCompressor over the sounding element(s).
-   Only for blob (MSE) / loopback-proxy sources — those carry CORS;
-   a direct googlevideo source through WebAudio would go silent. */
+/* Unified WebAudio graph for the NewPipe audio features: stable
+   volume (DynamicsCompressor), skip silence (AnalyserNode) and
+   pitch control (WSOLA worklet). One graph, because
+   createMediaElementSource may run only once per element.
+   Chain: element(s) -> bus -> analyser -> [pitch] -> dry/comp ->
+   destination. Only for blob (MSE) / loopback-proxy sources —
+   those carry CORS; a direct googlevideo source through WebAudio
+   would go silent, so features refuse there instead of faking. */
 function stableSafeSrc(el) {
   const src = el?.currentSrc || el?.src || "";
   return src.startsWith("blob:") || /^https?:\/\/127\.0\.0\.1[:/]/.test(src);
 }
-function applyStableVolume(announce) {
-  const p = P; if (!p) return false;
-  const want = isAndroid() && !!p.rvx?.stableVolume;
-  if (!want) {
-    if (p._stable) { p._stable.wet.gain.value = 0; p._stable.dry.gain.value = 1; }
-    return true;
-  }
-  const els = [p.video, p.engine?.audioEl].filter((e) => e && (e.currentSrc || e.src));
-  if (!els.length || !els.every(stableSafeSrc)) return false;
+function soundingEls(p) {
+  return [p.video, p.engine?.audioEl].filter((e) => e && (e.currentSrc || e.src));
+}
+function audioGraphEligible(p) {
+  const els = soundingEls(p);
+  // A muted element may be wired safely even on a direct source
+  // (it contributes silence); the sounding one must be CORS-safe.
+  return els.length > 0 && els.every((e) => stableSafeSrc(e) || e.muted);
+}
+function ensureAudioGraph(p) {
+  if (!audioGraphEligible(p)) return null;
   try {
-    if (!p._stable) {
+    if (!p._agraph) {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const bus = ctx.createGain();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      const out = ctx.createGain();
       const comp = ctx.createDynamicsCompressor();
       comp.threshold.value = -24;
       comp.knee.value = 18;
@@ -1768,26 +1926,133 @@ function applyStableVolume(announce) {
       comp.release.value = 0.24;
       const wet = ctx.createGain();
       const dry = ctx.createGain();
-      comp.connect(wet); wet.connect(ctx.destination);
-      dry.connect(ctx.destination);
-      p._stable = { ctx, comp, wet, dry, wired: new WeakSet() };
+      wet.gain.value = 0;
+      bus.connect(analyser);
+      analyser.connect(out);
+      out.connect(dry); dry.connect(ctx.destination);
+      out.connect(comp); comp.connect(wet); wet.connect(ctx.destination);
+      p._agraph = { ctx, bus, analyser, out, comp, wet, dry, wired: new WeakSet(), pitchNode: null, pitchLoading: null };
+      // Back-compat handle for the stable-volume gains.
+      p._stable = p._agraph;
     }
-    const st = p._stable;
-    for (const e of els) {
-      if (!st.wired.has(e)) {
-        const src = st.ctx.createMediaElementSource(e);
-        src.connect(st.comp);
-        src.connect(st.dry);
-        st.wired.add(e);
+    const g = p._agraph;
+    for (const e of soundingEls(p)) {
+      if (!g.wired.has(e)) {
+        const src = g.ctx.createMediaElementSource(e);
+        src.connect(g.bus);
+        g.wired.add(e);
       }
     }
-    st.wet.gain.value = 1.15;
-    st.dry.gain.value = 0;
-    st.ctx.resume?.().catch?.(() => {});
-    return true;
+    g.ctx.resume?.().catch?.(() => {});
+    return g;
   } catch {
-    return false;
+    return null;
   }
+}
+async function ensurePitchNode(p) {
+  const g = ensureAudioGraph(p);
+  if (!g) return null;
+  if (g.pitchNode) return g.pitchNode;
+  if (!g.ctx.audioWorklet) return null;
+  if (!g.pitchLoading) {
+    g.pitchLoading = g.ctx.audioWorklet.addModule("yt-pitch-worklet.js")
+      .then(() => {
+        const node = new AudioWorkletNode(g.ctx, "yt-pitch", {
+          numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
+        });
+        // Insert between analyser and out.
+        try { g.analyser.disconnect(g.out); } catch { /* not connected */ }
+        g.analyser.connect(node);
+        node.connect(g.out);
+        g.pitchNode = node;
+        return node;
+      })
+      .catch(() => { g.pitchLoading = null; return null; });
+  }
+  return g.pitchLoading;
+}
+/** Applies stable volume + skip silence + pitch from prefs.
+   Returns false when a wanted feature cannot run on this stream
+   (direct source / no worklet) so the popup can say so. */
+function applyAudioFeatures() {
+  const p = P; if (!p) return true;
+  const rvx = p.rvx || getRvx();
+  const wantStable = isAndroid() && !!rvx.stableVolume;
+  const wantSilence = isAndroid() && !!rvx.skipSilence;
+  const wantPitch = isAndroid() && (rvx.pitchSemitones || 0) !== 0;
+  if (!wantStable && !wantSilence && !wantPitch) {
+    if (p._agraph) { p._agraph.wet.gain.value = 0; p._agraph.dry.gain.value = 1; }
+    stopSilenceWatch();
+    if (p._agraph?.pitchNode) p._agraph.pitchNode.parameters.get("pitch").value = 1;
+    return true;
+  }
+  const g = ensureAudioGraph(p);
+  if (!g) return false;
+  g.wet.gain.value = wantStable ? 1.15 : 0;
+  g.dry.gain.value = wantStable ? 0 : 1;
+  if (wantSilence) startSilenceWatch(g);
+  else stopSilenceWatch();
+  if (wantPitch) {
+    ensurePitchNode(p).then((node) => {
+      if (!node) {
+        toast("Pitch control is not available on this device", 3400);
+        setRvx({ pitchSemitones: 0 });
+        if (p.menuOpen) paintMenu();
+        return;
+      }
+      node.parameters.get("pitch").value = pitchFactor(getRvx().pitchSemitones);
+    });
+  } else if (g.pitchNode) {
+    g.pitchNode.parameters.get("pitch").value = 1;
+  }
+  return true;
+}
+function applyStableVolume() {
+  return applyAudioFeatures();
+}
+
+/* Skip silence watch: sample the analyser RMS while playing; the
+   pure silenceStep decides boost/restore. Boost is a temporary
+   rate multiplier over the user's speed, never a seek (a seek
+   would rebuffer — the exact loading this round is fixing). */
+function startSilenceWatch(g) {
+  const p = P; if (!p || p._silenceTimer) return;
+  const buf = new Float32Array(g.analyser.fftSize);
+  p._silenceState = { boosting: false, silentSince: 0, boostSince: 0 };
+  p._silenceTimer = setInterval(() => {
+    const rvx = p.rvx || getRvx();
+    if (!rvx.skipSilence || !p.session) { stopSilenceWatch(); return; }
+    g.analyser.getFloatTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    const rms = Math.sqrt(sum / buf.length);
+    const playing = !p.video.paused && !p.video.ended && !p.video.seeking;
+    const prev = p._silenceState;
+    const next = silenceStep(prev, rms, Date.now(), playing);
+    p._silenceState = next;
+    if (next.boosting && !prev.boosting) {
+      p._silenceBoost = Math.min(4, Math.max(2, p.speed * 3));
+      preservePitch(p.video);
+      p.video.playbackRate = p._silenceBoost;
+      p.engine?.setSpeed?.(p._silenceBoost);
+    } else if (!next.boosting && prev.boosting) {
+      p._silenceBoost = 0;
+      preservePitch(p.video);
+      p.video.playbackRate = p.speed;
+      p.engine?.setSpeed?.(p.speed);
+    }
+  }, 200);
+}
+function stopSilenceWatch() {
+  const p = P; if (!p) return;
+  if (p._silenceTimer) { clearInterval(p._silenceTimer); p._silenceTimer = null; }
+  if (p._silenceBoost) {
+    p._silenceBoost = 0;
+    preservePitch(p.video);
+    p.video.playbackRate = p.speed;
+    p.engine?.setSpeed?.(p.speed);
+  }
+  p._silenceState = { boosting: false, silentSince: 0, boostSince: 0 };
 }
 
 /* On-the-go (background audio) + auto PiP on minimize (Android).
@@ -2199,7 +2464,44 @@ function applyRvxPlayer() {
   try { p.video.loop = !!p.rvx.loopVideo; } catch { /* ignore */ }
   paintDim();
   paintAmbient();
-  applyStableVolume(false);
+  applyAudioFeatures();
+  applyAudioOnly();
+  // Disk playback cache toggle lives in Rust (proxy spans); the
+  // bridge call is fail-soft outside Tauri.
+  try {
+    const r = window.youtube?.setPlaybackCache?.(p.rvx.playbackCache !== false);
+    if (r?.catch) r.catch(() => {});
+  } catch { /* ignore */ }
+}
+
+/* Audio-only (NewPipe): engine swaps the element to the audio
+   stream; the shell poster becomes the picture. Refusal (no
+   separate audio stream: progressive/HLS) is said out loud and
+   the pref turns back off instead of pretending. */
+async function applyAudioOnly() {
+  const p = P; if (!p?.engine || !p.session) return;
+  const want = isAndroid() && !!getRvx().audioOnly;
+  const thumb = bestThumbnail(p.session.details?.thumbnails, 720) || p.session.thumb || "";
+  if (want && !p.engine.audioOnly) {
+    const ok = await p.engine.setAudioOnly(true).catch(() => false);
+    if (p.session && ok) {
+      p.root.classList.add("audio-only");
+      if (thumb) p.shell.style.backgroundImage = `url("${String(thumb).replace(/"/g, "%22")}")`;
+      toast("Audio only — video download off", 2200);
+    } else if (p.session) {
+      setRvx({ audioOnly: false });
+      toast("Audio only is not available for this video", 3200);
+      if (p.menuOpen) paintMenu();
+    }
+  } else if (!want && p.engine.audioOnly) {
+    await p.engine.setAudioOnly(false).catch(() => {});
+    p.root.classList.remove("audio-only");
+    clearSwitchPoster();
+  } else if (want && p.engine.audioOnly) {
+    p.root.classList.add("audio-only");
+    if (thumb) p.shell.style.backgroundImage = `url("${String(thumb).replace(/"/g, "%22")}")`;
+  }
+  applyAudioFeatures();
 }
 
 /** In-player brightness dim (Vertex Settings > Player > Video brightness). */
@@ -2356,8 +2658,8 @@ function wireRvxGestures(p) {
       lastTap = { t: 0, x: 0 };
       p._suppressClick = true;
       setTimeout(() => { p._suppressClick = false; }, 80);
-      if (x < rect.width * 0.38) { nudge(-10); showHud("−10 seconds"); }
-      else if (x > rect.width * 0.62) { nudge(10); showHud("+10 seconds"); }
+      if (x < rect.width * 0.38) nudge(-10);
+      else if (x > rect.width * 0.62) nudge(10);
       else togglePlay();
     } else {
       lastTap = { t: now, x: e.clientX };
@@ -3164,6 +3466,8 @@ export async function openSession(session, slot, opts = {}) {
   }
   p.engine = engine;
   p.engine.setSpeed(p.speed);
+  p.root.classList.remove("audio-only");
+  applyRvxPlayer(); // audio-only / stable / silence / pitch for this stream
   if (session.startAt > 0) {
     const seek = () => seekTo(session.startAt);
     if (p.video.readyState >= 1) seek();
@@ -3206,6 +3510,8 @@ export function closeSession() {
   closeMenu();
   setScreenLock(false);
   setSleepTimer(0);
+  stopSilenceWatch();
+  p.root.classList.remove("audio-only");
   syncOnTheGo(false);
   if (p.pipOut) {
     p.pipOut = false;

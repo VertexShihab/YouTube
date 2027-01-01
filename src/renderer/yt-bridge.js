@@ -111,6 +111,7 @@
       subscriptionsImport: fail,
       playlistsExport: fail,
       setIncognito: function () { return Promise.resolve(); },
+      setPlaybackCache: function () { return Promise.resolve(false); },
       setLocale: fail,
       setViewerDiscretion: fail,
       openExternal: fail,
@@ -962,6 +963,13 @@
       return invoke("yt_set_incognito", { on: !!on }).then(function (result) {
         return invalidateEverything().then(function () { return result; });
       });
+    },
+    // Disk playback cache toggle (playbackCache pref): capped media
+    // spans kept on disk for seek-back/replay. Fail-soft: an older
+    // backend without the command just leaves playback uncached.
+    setPlaybackCache: function (enabled) {
+      return invoke("yt_set_playback_cache", { enabled: !!enabled })
+        .catch(function () { return false; });
     },
     setLocale: function (language) { return invoke("yt_set_locale", { language: language || "en" }); },
     setViewerDiscretion: function (on) { return invoke("yt_set_viewer_discretion", { on: !!on }); },

@@ -318,9 +318,17 @@ export function pickDownshift(streams, current) {
  * An explicit quality pick is never downshifted.
  */
 export function stallAction({ mode = "direct", explicit = false, currentHeight = 0,
-  lowerHeight = 0, stallMs = 0, firstFrameSeen = false, bufferedAhead = 0 } = {}) {
+  lowerHeight = 0, stallMs = 0, firstFrameSeen = false, bufferedAhead = 0,
+  sinceLastActionMs = Infinity } = {}) {
   const threshold = firstFrameSeen ? 4000 : 5000;
   if (!(stallMs >= threshold)) return null;
+  // One recovery per stall episode, spaced: on the Android src
+  // path every downshift is a full re-source (loading + flicker),
+  // and the old 4s cadence cascaded 480 -> 360 -> 240 inside one
+  // bad patch, each swap throwing away the buffer that was
+  // rebuilding. A downshift gets 20s to prove itself; the first
+  // action of an episode is never delayed.
+  if (firstFrameSeen && mode !== "direct" && sinceLastActionMs < 20000) return null;
   // readyState can sit under 3 while seconds of buffer play fine;
   // that is not a stall and must never downshift quality silently.
   if (firstFrameSeen && bufferedAhead >= 2) return null;
@@ -507,6 +515,32 @@ export function streamVideoUrl(proxyResult, stream) {
 export function streamAudioUrl(proxyResult, stream) {
   if (!proxyResult || !stream || stream.kind !== "dash_pair") return null;
   return proxyResult.audioUrl || null;
+}
+
+/**
+ * Audio-only mode needs a standalone audio URL to point the
+ * <video> element at: a dash_pair stream's own audio part, or a
+ * picked dub track's override URL (which also makes a
+ * progressive/HLS picture eligible — the dub is separate already).
+ * A progressive/HLS stream with no override carries its sound
+ * inside the video bytes, so audio-only is honestly refused there
+ * instead of downloading video and calling it audio.
+ */
+export function audioOnlyEligible(stream, overrideUrl) {
+  if (overrideUrl) return true;
+  return !!(stream && stream.kind === "dash_pair" && stream.audioUrl);
+}
+
+/**
+ * The audio URL audio-only playback sources: the dub override
+ * first (it is the voice the user picked; the proxy registration
+ * only knows the stream's original audio), then the proxy's audio
+ * URL, then the direct dash_pair audioUrl. Null when ineligible.
+ */
+export function audioOnlySourceUrl(proxyResult, stream, overrideUrl) {
+  if (overrideUrl) return overrideUrl;
+  return streamAudioUrl(proxyResult, stream) ||
+    (stream && stream.kind === "dash_pair" ? stream.audioUrl || null : null);
 }
 
 
@@ -1055,7 +1089,15 @@ export function bandwidthSampleKbps({ gainedSecs = 0, wallSecs = 0, bufferedAhea
   height = 0, stream = null } = {}) {
   if (!(wallSecs > 0) || !(gainedSecs > 0.2)) return 0;
   const ratio = gainedSecs / wallSecs;
-  if (ratio >= 0.9 && ratio < 1.15 && bufferedAhead > 10) return 0;
+  // Paced download (buffer grows at playback speed) proves
+  // nothing about capacity at ANY buffer depth: googlevideo
+  // paces a bounded span and Chromium stops running ahead long
+  // before the old 10s guard, so the sample read as exactly the
+  // current bitrate, dragged the EMA under it, and Auto
+  // downshifted on a healthy link — on Android each downshift
+  // is a src re-source, i.e. the reported loading + flicker.
+  // Only outpacing (>1.15) or genuinely slower (<0.9) counts.
+  if (ratio >= 0.9 && ratio < 1.15) return 0;
   const kbps = Math.round(ratio * approxBitrateKbps(height, stream));
   return kbps >= 150 && kbps <= 80000 ? kbps : 0;
 }
@@ -1157,7 +1199,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     if (!enabled.length) return;
     const seg = enabled.reduce((a, b) => (b.end > a.end ? b : a));
     videoEl.currentTime = seg.end + 0.01;
-    if (currentAudioEl) currentAudioEl.currentTime = seg.end + 0.01;
+    if (currentAudioEl && !audioOnly) currentAudioEl.currentTime = seg.end + 0.01;
     opts.onSponsorSkip && opts.onSponsorSkip(seg);
   };
   // Live apply: toggling SponsorBlock on (player menu, Settings, or
@@ -1224,6 +1266,15 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   // Separate-audio-over-progressive/HLS: the video element's own
   // audio is muted and the picked track plays on the audio element.
   let separateAudio = false;
+  // Audio-only mode: the <video> element itself sources the audio
+  // stream (mode "audio"), the separate <audio> element is cleared
+  // and every sync/quality/error path that would resurrect it or
+  // re-source video is guarded on this flag. currentStream keeps
+  // naming the video rendition so turning it off reloads that
+  // rendition and the height getter keeps its label.
+  let audioOnly = false;
+  let audioOnlySeq = 0;
+  let audioOnlyEntering = null;
   // The user's mute, from prefs — never from the reused element:
   // a previous separate-audio (dub) session force-mutes the video
   // element, and reading that back made the next video silent.
@@ -1574,7 +1625,9 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     try { videoEl.muted = m; } finally { suppressVolumeSync = false; }
   };
   const holdAudioUntilFrame = () => {
-    if (audioGateOpen) return;
+    // Audio-only has no picture to wait for: never re-mute the
+    // element that is now the audible one, never hold its sound.
+    if (audioGateOpen || audioOnly) return;
     if (currentAudioEl && !currentAudioEl.paused) currentAudioEl.pause();
     if (!separateAudio && !videoEl.muted) {
       gateMutedVideo = true;
@@ -1589,7 +1642,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       gateMutedVideo = false;
       if (!separateAudio) setVideoMuted(userMuted);
     }
-    if (!audioFailed && currentAudioEl && currentAudioEl.getAttribute("src")) {
+    if (!audioOnly && !audioFailed && currentAudioEl && currentAudioEl.getAttribute("src")) {
       const at = firstFrameAudioSync(videoEl.currentTime, currentAudioEl.currentTime);
       if (at != null) {
         lastAudioSeekAt = Date.now();
@@ -1601,7 +1654,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   };
   let audioNudged = false;
   const seekAudioToVideo = (force = false) => {
-    if (audioFailed || !currentAudioEl || !currentAudioEl.getAttribute("src")) return;
+    if (audioOnly || audioFailed || !currentAudioEl || !currentAudioEl.getAttribute("src")) return;
     const signed = (currentAudioEl.currentTime || 0) - (videoEl.currentTime || 0);
     if (!force) {
       // Small drift: nudge the rate instead of seeking. A seek
@@ -1634,7 +1687,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     try { currentAudioEl.currentTime = videoEl.currentTime || 0; } catch { /* ignore */ }
   };
   const syncAudio = () => {
-    if (!currentAudioEl || audioFailed) return;
+    if (audioOnly || !currentAudioEl || audioFailed) return;
     if (!audioGateOpen) { holdAudioUntilFrame(); return; }
     if (audioHeldForStall) return; // resume on `playing`, never seek back
     seekAudioToVideo();
@@ -1643,13 +1696,14 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   };
 
   const onPlay = () => {
+    if (audioOnly) return; // the video element is the audio element
     if (!audioGateOpen) { holdAudioUntilFrame(); return; }
     if (currentAudioEl && !audioFailed) { seekAudioToVideo(); currentAudioEl.play().catch(() => {}); }
   };
-  const onPause = () => { if (currentAudioEl && !audioFailed) currentAudioEl.pause(); };
-  const onEnded = () => { if (currentAudioEl && !audioFailed) currentAudioEl.pause(); opts.onEnded && opts.onEnded(); };
+  const onPause = () => { if (!audioOnly && currentAudioEl && !audioFailed) currentAudioEl.pause(); };
+  const onEnded = () => { if (!audioOnly && currentAudioEl && !audioFailed) currentAudioEl.pause(); opts.onEnded && opts.onEnded(); };
   const onSeeked = () => {
-    if (!currentAudioEl || audioFailed) return;
+    if (audioOnly || !currentAudioEl || audioFailed) return;
     // Before the first frame a seek only repositions the held
     // audio (still silent); it must not start it early.
     seekAudioToVideo(true);
@@ -1660,17 +1714,23 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   // to the frozen position — the same restart, mid-video. Hold the
   // audio for the stall and resume it on `playing` instead.
   const onWaiting = () => {
-    if (!audioGateOpen || videoEl.paused || videoEl.ended) return;
+    if (audioOnly || !audioGateOpen || videoEl.paused || videoEl.ended) return;
     if (currentAudioEl && !currentAudioEl.paused) {
       audioHeldForStall = true;
       currentAudioEl.pause();
     }
   };
-  const onRate = () => { if (currentAudioEl) applySpeed(currentAudioEl, videoEl.playbackRate); };
+  const onRate = () => { if (!audioOnly && currentAudioEl) applySpeed(currentAudioEl, videoEl.playbackRate); };
   // The <audio> element has its own volume and mute state: follow the <video>
   // controls' volume slider and mute button.
   const syncVolume = () => {
     if (suppressVolumeSync) return;
+    if (audioOnly) {
+      // The video element carries the sound now: its mute IS the
+      // user's mute. The cleared audio element stays untouched.
+      userMuted = !!videoEl.muted;
+      return;
+    }
     if (!currentAudioEl) {
       // No audio element yet: still track the user's mute so the
       // gate restores the right state, unless the mute is ours.
@@ -1712,7 +1772,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
    *  flushes its buffer and adds a second rebuffer to the swap. */
   const seekBoth = (t, forceAudio = false) => {
     try { videoEl.currentTime = t; } catch { /* ignore */ }
-    if (currentAudioEl && currentAudioEl.getAttribute("src")) {
+    if (!audioOnly && currentAudioEl && currentAudioEl.getAttribute("src")) {
       const drift = Math.abs((currentAudioEl.currentTime || 0) - t);
       if (forceAudio || drift > 0.5) {
         lastAudioSeekAt = Date.now();
@@ -1728,7 +1788,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
    *  (the restart Shihab reported). Before the first frame the
    *  audio is held silent, so the plain resume point stands. */
   const resumeTarget = (at) => {
-    if (audioGateOpen && currentAudioEl && currentAudioEl.getAttribute("src") &&
+    if (!audioOnly && audioGateOpen && currentAudioEl && currentAudioEl.getAttribute("src") &&
         !currentAudioEl.paused && (currentAudioEl.currentTime || 0) > at + 0.35) {
       return currentAudioEl.currentTime;
     }
@@ -1737,6 +1797,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
 
   /** Sets the audio element's source (only when it changes). */
   const ensureAudio = (audioSrc, separate = false) => {
+    if (audioOnly) return; // never resurrect the separate element
     // A fresh audio URL (new stream / quality) gets a fresh chance
     // after the old track gave up.
     if (audioSrc && currentAudioEl && currentAudioEl.getAttribute("src") !== audioSrc) {
@@ -1897,7 +1958,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
 
   /** MSE gave up (not expiry): fall back to a src swap in place. */
   const mseFallback = (err) => {
-    if (stopped || mseFailed) return; // sb error + video error can both fire
+    if (stopped || mseFailed || audioOnly) return; // sb error + video error can both fire
     mseFailed = true;
     destroyMse();
     const t = firstFrameSeen ? videoEl.currentTime || 0 : Number(opts.startAt) || 0;
@@ -1944,6 +2005,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
         } catch { /* ignore */ }
       },
       onExpired: () => {
+        if (audioOnly) return; // video segments expiring is moot now
         destroyMse();
         if (opts.onExpired) {
           setStatus("Stream refused, reloading…");
@@ -1972,7 +2034,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
    * back to that same src swap, once, and latches MSE off.
    */
   const switchQualityTo = async (next, { manual = false, gen = qualityGen } = {}) => {
-    if (!next) return false;
+    if (!next || audioOnly) return false; // no video re-source in audio-only
     const allowed = () => !stopped && qualitySwitchAllowed({
       manual, explicitQuality, gen, currentGen: qualityGen,
     });
@@ -2052,7 +2114,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
    * and play state. Returns true when the switch happened.
    */
   const switchToProxy = async (stream) => {
-    if (!stream || !stream.url || typeof api.streamProxy !== "function") return false;
+    if (audioOnly || !stream || !stream.url || typeof api.streamProxy !== "function") return false;
     const at = videoEl.currentTime || 0;
     const wasPlaying = !videoEl.paused && !videoEl.ended;
     let pr;
@@ -2094,7 +2156,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
    * keeping position and play state.
    */
   const switchToDirect = (stream) => {
-    if (!stream || !stream.url) return false;
+    if (audioOnly || !stream || !stream.url) return false;
     const at = videoEl.currentTime || 0;
     const wasPlaying = !videoEl.paused && !videoEl.ended;
     destroyMse();
@@ -2116,6 +2178,32 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
 
   const onVideoError = async () => {
     if (stopped || busy) return;
+    if (audioOnly) {
+      // The audio source itself failed (expired/refused). Never
+      // switchToProxy/Direct — those re-source VIDEO. Hand back
+      // for a re-resolve once; chrome reapplies the audio-only
+      // pref on the fresh engine.
+      if (!videoEl.getAttribute("src") && !videoEl.currentSrc) return;
+      noteAttempt("video-error", {
+        mode,
+        ...mediaErrorInfo(videoEl),
+        src: urlOriginOf(videoEl.currentSrc || videoEl.getAttribute("src") || ""),
+      });
+      if (opts.onExpired) {
+        if (expiredNotified) return;
+        expiredNotified = true;
+        setStatus("Stream refused, reloading…");
+        opts.onExpired();
+        return;
+      }
+      if (errorNotified) return;
+      errorNotified = true;
+      const detail = `audio stream failed (${formatVideoError(videoEl.error)})`;
+      noteAttempt("give-up", { reason: "error", detail });
+      setStatus("Could not play this video — " + detail);
+      opts.onError && opts.onError(new Error(detail));
+      return;
+    }
     if (mode === "mse" && mse) {
       // The MediaSource itself errored (decode): one src-swap
       // fallback at the same position, MSE latched off.
@@ -2183,7 +2271,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
    *  its own sound). Only an audio failure on a video that shows
    *  nothing goes through the video's error recovery. */
   const onAudioError = () => {
-    if (stopped || busy) return;
+    if (stopped || busy || audioOnly) return;
     const aInfo = mediaErrorInfo(currentAudioEl);
     noteAttempt("audio-error", { mode, ...aInfo, videoError: videoEl.error ? (videoEl.error.code || 0) : 0 });
     const videoHealthy = !videoEl.error && !!(videoEl.getAttribute("src") || videoEl.currentSrc) &&
@@ -2239,7 +2327,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     // up; only a real drift earns one alignment seek.
     if (audioHeldForStall) {
       audioHeldForStall = false;
-      if (currentAudioEl && currentAudioEl.getAttribute("src") && !videoEl.ended) {
+      if (!audioOnly && currentAudioEl && currentAudioEl.getAttribute("src") && !videoEl.ended) {
         seekAudioToVideo();
         currentAudioEl.play().catch(() => {});
       }
@@ -2288,7 +2376,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       if (dt > 0 && dt < 1.5) playedSecs += dt;
     }
     lastTickTime = t;
-    if (!rampTarget || stopped || busy) return;
+    if (!rampTarget || stopped || busy || audioOnly) return;
     if (!shouldRamp({
       explicit: explicitQuality,
       ramped,
@@ -2330,6 +2418,27 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   async function load(stream, opts = {}) {
     if (!stream) {
       setStatus("No playable stream available.");
+      return;
+    }
+    if (audioOnly) {
+      // A load while audio-only (an audio-track switch is the
+      // only caller left: quality/adaptive/stall are guarded
+      // before they get here) re-points the element at the new
+      // stream's audio, never its video. A stream with no
+      // standalone audio cannot stay audio-only: exit honestly
+      // and load it normally — the audioOnly getter then tells
+      // chrome the truth instead of a label over a picture.
+      currentStream = stream;
+      if (!audioOnlyEligible(stream, audioOverrideUrl())) {
+        audioOnly = false;
+        return load(stream, opts);
+      }
+      // Eligible: enterAudioOnly resolving false here means a
+      // newer toggle/switch superseded this one and owns the
+      // state — never fall through to a video load on top of it.
+      await enterAudioOnly({
+        resumeAt: opts.resumeAt, resumePlay: opts.resumePlay,
+      });
       return;
     }
     const resumeAt = Number(opts.resumeAt) || 0;
@@ -2522,6 +2631,116 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     setStatus("");
   }
 
+  /**
+   * Points the <video> element itself at the current stream's
+   * audio (proxy audio URL preferred, direct audioUrl fallback; a
+   * picked dub's override URL is used as-is, like every other
+   * path). Position and play state carry over; the separate
+   * <audio> element is paused and cleared so no second clock —
+   * and no video bytes — download after the switch. Returns false
+   * without touching playback when the stream has no standalone
+   * audio (progressive/HLS without a dub override).
+   */
+  async function enterAudioOnly({ resumeAt = null, resumePlay = null } = {}) {
+    const stream = currentStream;
+    const override = audioOverrideUrl();
+    if (stopped || !audioOnlyEligible(stream, override)) return false;
+    const seq = ++audioOnlySeq;
+    let src = override;
+    if (!src && typeof api.streamProxy === "function") {
+      try {
+        const pr = await resolveProxy(stream);
+        src = audioOnlySourceUrl(pr, stream, null);
+      } catch { src = null; /* direct fallback below */ }
+    }
+    if (!src) src = audioOnlySourceUrl(null, stream, override);
+    if (!src || stopped || seq !== audioOnlySeq) return false;
+    if (currentStream !== stream) {
+      // A switch landed while the proxy resolved: re-aim at the
+      // stream that is actually current, position recaptured.
+      return enterAudioOnly();
+    }
+    const at = resumeAt != null ? Number(resumeAt) || 0 : videoEl.currentTime || 0;
+    const wasPlaying = resumePlay != null
+      ? !!resumePlay
+      : !videoEl.paused && !videoEl.ended;
+    // Flag first: teardown below (clearing the audio element,
+    // destroying MSE/HLS) can fire error/sync handlers, and every
+    // one of them must already see audio-only and stand down.
+    audioOnly = true;
+    separateAudio = false;
+    audioHeldForStall = false;
+    rampTarget = null; // the start climb is moot; no double re-source on exit
+    lastQualitySwitchAt = Date.now();
+    destroyMse();
+    destroyHls();
+    releaseFrameHold();
+    if (currentAudioEl) {
+      try {
+        currentAudioEl.pause();
+        currentAudioEl.removeAttribute("src");
+        currentAudioEl.load(); // abort its download, not just pause it
+      } catch { /* ignore */ }
+    }
+    // Invalidate any in-flight load / quality switch decided
+    // before the toggle: neither may land video on top of this.
+    const loadSeqAt = ++loadSeq;
+    switchSeq++;
+    mode = "audio";
+    loadStartedAt = Date.now();
+    waitingSince = null;
+    gateMutedVideo = false;
+    setVideoMuted(userMuted);
+    noteAttempt("audio-only", { on: true, atSecs: Math.round(at), src: urlOriginOf(src) });
+    videoEl.addEventListener("loadedmetadata", () => {
+      if (loadSeqAt !== loadSeq || !audioOnly) return;
+      try { videoEl.currentTime = at; } catch { /* ignore */ }
+      if (wasPlaying) tryPlay();
+    }, { once: true });
+    videoEl.preload = "auto";
+    videoEl.src = src;
+    videoEl.load();
+    if (at > 0) {
+      try { videoEl.currentTime = at; } catch { /* loadedmetadata seek covers it */ }
+    }
+    setStatus("");
+    return true;
+  }
+
+  /**
+   * Audio-only toggle for chrome. ON resolves true only when the
+   * element actually re-sourced to audio; an ineligible stream
+   * (progressive/HLS, no dub override) resolves false and keeps
+   * playing video. OFF reloads the current rendition at the same
+   * position/play state. Idempotent: asking for the state already
+   * in effect resolves true without a re-source. The last toggle
+   * wins over one still resolving its proxy URL.
+   */
+  async function setAudioOnly(on) {
+    if (stopped) return false;
+    if (on) {
+      if (audioOnly) return true;
+      // A second ON while the first still resolves its proxy URL
+      // joins that attempt instead of superseding it into a
+      // false the caller would read as a refusal.
+      if (!audioOnlyEntering) {
+        audioOnlyEntering = enterAudioOnly()
+          .finally(() => { audioOnlyEntering = null; });
+      }
+      return audioOnlyEntering;
+    }
+    audioOnlySeq++; // cancel a still-pending enter
+    if (!audioOnly) return true;
+    const at = videoEl.currentTime || 0;
+    const wasPlaying = !videoEl.paused && !videoEl.ended;
+    audioOnly = false; // before load(), whose guard keys on it
+    lastQualitySwitchAt = Date.now();
+    noteAttempt("audio-only", { on: false, atSecs: Math.round(at) });
+    if (!currentStream) return false;
+    await load(currentStream, { resumeAt: at, resumePlay: wasPlaying });
+    return true;
+  }
+
   /* ---- player extras: audio picker, subtitle delay, storyboard,
      chapters/heatmap, QoE/bandwidth (injected into AniFam chrome;
      yt-chrome.js itself is another worker's file) ---- */
@@ -2555,6 +2774,13 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
 
   /** Plays `url` on the audio element over a muted video element. */
   function applySeparateAudio(url) {
+    if (audioOnly) {
+      // The picked dub is the audio-only source now; the caller
+      // already recorded it as selectedAudio, so enterAudioOnly
+      // resolves it through audioOverrideUrl().
+      enterAudioOnly();
+      return;
+    }
     if (!currentAudioEl) {
       currentAudioEl = audioEl || document.getElementById("yt-audio") || document.createElement("audio");
       currentAudioEl.id = "yt-audio";
@@ -2610,6 +2836,12 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     if (resolvedUrl) {
       selectedAudio = { ...track, url: resolvedUrl };
       audioTracks = audioTracks.map((x) => (x.id === track.id ? selectedAudio : x));
+      if (audioOnly) {
+        // Re-point the element at the new dub; the separate
+        // <audio> element stays cleared.
+        await enterAudioOnly({ resumeAt: t, resumePlay: wasPlaying });
+        return finishAudioSwitch(track);
+      }
       if (currentStream && currentStream.kind === "dash_pair") {
         separateAudio = false;
         if (videoEl.muted && !userMuted && audioGateOpen) setVideoMuted(false);
@@ -2638,6 +2870,9 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     }
     if (trackStream === currentStream) {
       selectedAudio = track;
+      // Leaving a dub override for the stream's own audio (or the
+      // reverse) changes the audio-only source: re-point it.
+      if (audioOnly) await enterAudioOnly({ resumeAt: t, resumePlay: wasPlaying });
       return finishAudioSwitch(track);
     }
     playerToast(`Audio track "${audioTrackLabel(track)}" has no playable stream in this video`, 3600);
@@ -2765,7 +3000,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
   // middle where the network changes under a playing video. An
   // explicit popup pick is never overridden.
   const maybeAdaptQuality = (now = Date.now()) => {
-    if (stopped || busy || !currentStream || mode === "hls" || explicitQuality) return null;
+    if (stopped || busy || !currentStream || mode === "hls" || explicitQuality || audioOnly) return null;
     if (!firstFrameSeen || videoEl.paused || videoEl.ended || videoEl.seeking) return null;
     const pool = (selectedAudio && streamsForTrack(selectedAudio.id)) || streams;
     const byHeight = new Map();
@@ -2808,6 +3043,14 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     // rendition the link cannot carry. Climbing is the start plan's
     // job (bandwidth memory) and the user's manual pick.
     if (decision.action === "up" && isAndroid() && !(mse && mse.active)) return null;
+    // Same path, down: a src re-source throws away the buffer, so
+    // an estimate-only downshift while seconds of buffer remain
+    // causes the stall it claims to prevent (loading + flicker
+    // on a link that was coping). Android Auto steps down only
+    // when the buffer is actually draining toward empty; the
+    // stall watchdog owns the emergency case.
+    if (decision.action === "down" && isAndroid() && !(mse && mse.active) &&
+        bufferedAheadAt(videoEl.buffered, t) >= 4) return null;
     const target = pickQuality(pool, decision.targetHeight);
     if (!target || target === currentStream || (target.height || 0) > capHeight()) return null;
     if (decision.action === "down") rampTarget = null;
@@ -2865,6 +3108,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     return 0;
   };
   onExtra(videoEl, "timeupdate", () => {
+    if (audioOnly) { bwSample = null; return; }
     if (stopped || videoEl.paused || videoEl.seeking || !firstFrameSeen) return;
     const now = Date.now();
     const end = bufferedEndAt(videoEl.currentTime || 0);
@@ -3167,7 +3411,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
    * threshold, switch direct -> proxy, else downshift Auto quality
    * one step. Actions are spaced so each gets time to prove itself. */
   const checkStall = async () => {
-    if (stopped || busy || !currentStream || mode === "hls") return;
+    if (stopped || busy || !currentStream || mode === "hls" || audioOnly) return;
     if (videoEl.paused || videoEl.ended || videoEl.seeking) {
       waitingSince = null;
       loadStartedAt = Date.now(); // a pause is not a stall
@@ -3191,6 +3435,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       stallMs: now - stallStart,
       firstFrameSeen,
       bufferedAhead: bufferedAheadAt(videoEl.buffered, videoEl.currentTime || 0),
+      sinceLastActionMs: lastStallActionAt ? now - lastStallActionAt : Infinity,
     });
     // MSE data buffered but no frame presented for 10s: the
     // decoder is not going to present this rendition here.
@@ -3240,6 +3485,9 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
 
   return {
     async setQuality(maxHeight, { explicit = true } = {}) {
+      // No quality to switch in audio-only, and no lock to take:
+      // the pick is dropped, not stored to land on exit.
+      if (audioOnly) return;
       // Auto (0 / "auto"): the only release of a manual lock.
       // Hand quality back to the adaptive engine under the
       // preferred-quality cap, and evaluate at once instead of
@@ -3335,7 +3583,7 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
     seekTo(t) { seekBoth(Math.max(0, Number(t) || 0), true); },
     setSpeed(rate) {
       applySpeed(videoEl, rate);
-      if (currentAudioEl) applySpeed(currentAudioEl, videoEl.playbackRate);
+      if (!audioOnly && currentAudioEl) applySpeed(currentAudioEl, videoEl.playbackRate);
     },
     setSponsorBlock(on, segments) {
       sponsorOn = !!on;
@@ -3378,6 +3626,8 @@ export async function attachPlayer(videoEl, audioEl, streams, opts) {
       }
     },
     setAudioTrack,
+    setAudioOnly,
+    get audioOnly() { return audioOnly; },
     get audioTracks() { return [...audioTracks]; },
     get audioTrack() { return selectedAudio; },
     setSubtitleDelay,

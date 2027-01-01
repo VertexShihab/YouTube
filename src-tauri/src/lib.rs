@@ -2650,6 +2650,7 @@ pub fn run() {
             yt_commands::yt_login_cancel,
             yt_commands::yt_logout,
             yt_commands::yt_set_incognito,
+            yt_commands::yt_set_playback_cache,
             yt_commands::yt_set_locale,
             yt_commands::yt_set_viewer_discretion,
             yt_commands::yt_stream_proxy,

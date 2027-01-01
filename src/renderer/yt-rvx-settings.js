@@ -87,6 +87,10 @@ export function renderRvxPlayerPage() {
         toggle("hideRelated", "Hide related videos", "Hides the Up next column beside the video.", p) + divider +
         toggle("ambientMode", "Ambient mode", "Blurred poster glow around the video in the player. Off by default — it costs performance on low-end phones.", p) + divider +
         toggle("stableVolume", "Stable volume", "Evens out loud and quiet parts of the audio. Works on proxy/MSE streams.", p) + divider +
+        toggle("skipSilence", "Skip silence", "Speeds through silent gaps in speech. Works on proxy/MSE streams.", p) + divider +
+        toggle("audioOnly", "Audio only", "Plays the audio stream only and stops downloading video. Saves data.", p) + divider +
+        select("pitchSemitones", "Pitch", "Raises or lowers the voice pitch without changing speed.", [[-6, "-6 semitones"], [-4, "-4 semitones"], [-2, "-2 semitones"], [-1, "-1 semitone"], [0, "Normal"], [1, "+1 semitone"], [2, "+2 semitones"], [4, "+4 semitones"], [6, "+6 semitones"]], p, true) + divider +
+        toggle("playbackCache", "Playback cache", "Caches downloaded stream parts on disk so seeking back and rewatching start instantly. Up to 512 MB, cleared with Clear cache.", p) + divider +
         toggle("onTheGo", "On-the-go", "Keeps audio playing when the app goes to the background.", p)
     ) +
     section(

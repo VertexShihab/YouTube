@@ -1004,6 +1004,31 @@ body.reduce-motion .yt-watch-load { transition: none; }
 #player-root.chrome-hidden .player-sub .p-back { pointer-events: none; }
 #player-root.chrome-hidden { cursor: none; }
 
+/* Hidden chrome must not take taps (2027-01-02). pointer-events:none
+   on a parent does NOT stop a child that sets pointer-events:auto —
+   the Android centre transport buttons and seek row do exactly that,
+   so invisible prev/play/next/fullscreen/seek kept working under the
+   hidden chrome. Kill hit-testing on every descendant of a hidden
+   chrome container; the tap then lands on the video and only shows
+   the chrome. Buttons work again the moment chrome is visible.
+   Idle keeps the visible back chip / top bar (windowed) tappable:
+   only the faded containers (bottom bar, top-right cluster) and, in
+   fullscreen idle, the whole sub row are cut. */
+#player-root.chrome-hidden .player-top *,
+#player-root.chrome-hidden .player-sub *,
+#player-root.chrome-hidden .player-bottom *,
+#player-root.chrome-hidden #p-skip,
+#player-root.clean .player-top *,
+#player-root.clean .player-sub *,
+#player-root.clean .player-bottom *,
+#player-root.clean #p-skip,
+#player-root.idle .player-bottom *,
+#player-root.idle .player-sub .player-top-actions *,
+#player-root:fullscreen.idle .player-sub *,
+#player-root:fullscreen.idle #p-skip {
+  pointer-events: none !important;
+}
+
 /* Like count beside the "Like" label ("Like 342K"): tabular so the
    +/- tick on toggle does not shift the pill width. */
 .yt-like-count { font-variant-numeric: tabular-nums; }

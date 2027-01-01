@@ -124,7 +124,7 @@ impl YtState {
         // back to the same directory.
         client.load_visitor_store(&session_dir);
         let solver = Arc::new(Solver::new(app_data));
-        let proxy = Arc::new(MediaProxy::start().map_err(|e| format!("media proxy: {e}"))?);
+        let proxy = Arc::new(MediaProxy::start_with_cache(media_cache_dir(app_data)).map_err(|e| format!("media proxy: {e}"))?);
         let default_downloads_dir = app_data.join("youtube-downloads");
         let (downloads_dir, unavailable_downloads_dir) =
             resolve_downloads_dir(app_data, &default_downloads_dir);
@@ -775,6 +775,16 @@ pub fn yt_set_incognito(state: State<'_, YtState>, on: bool) -> bool {
     state.client.set_incognito(on);
     youtube_core::youtube::player::stream_cache().clear();
     state.client.incognito()
+}
+
+/// Disk playback cache on/off (`playbackCache` pref, default on):
+/// capped media spans are kept on disk so a seek back or replay is
+/// served locally instead of re-downloading. Off = no cache reads,
+/// no cache writes; existing files stay until Clear cache.
+#[tauri::command]
+pub fn yt_set_playback_cache(state: State<'_, YtState>, enabled: bool) -> bool {
+    state.proxy.set_cache_enabled(enabled);
+    state.proxy.cache_enabled()
 }
 
 #[tauri::command]
@@ -1993,18 +2003,28 @@ fn cache_dir(app_data: &Path) -> PathBuf {
     app_data.join("ejs")
 }
 
-/// Deletes the on-disk cache; returns how many bytes it held.
-/// The solver recreates it on the next play.
+/// The disk playback cache directory (media proxy span files).
+fn media_cache_dir(app_data: &Path) -> PathBuf {
+    app_data.join("media-cache")
+}
+
+/// Deletes the on-disk caches (prepared player + playback spans);
+/// returns how many bytes they held. The solver and the media proxy
+/// recreate their directories on next use.
 fn clear_backend_cache(app_data: &Path) -> u64 {
-    let dir = cache_dir(app_data);
-    let bytes = dir_size(&dir);
-    if dir.exists() {
-        let _ = std::fs::remove_dir_all(&dir);
+    let mut freed = 0;
+    for dir in [cache_dir(app_data), media_cache_dir(app_data)] {
+        let bytes = dir_size(&dir);
+        if dir.exists() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        // Report what actually went: a locked file (solver mid-play,
+        // a span being served) survives remove_dir_all, and claiming
+        // its bytes as freed made Settings announce space that was
+        // never reclaimed.
+        freed += bytes.saturating_sub(dir_size(&dir));
     }
-    // Report what actually went: a locked file (solver mid-play)
-    // survives remove_dir_all, and claiming its bytes as freed
-    // made Settings announce space that was never reclaimed.
-    bytes.saturating_sub(dir_size(&dir))
+    freed
 }
 
 /// Lets the webview read download files from `dir` over the asset
@@ -2056,7 +2076,7 @@ pub async fn yt_storage_info(state: State<'_, YtState>) -> Result<serde_json::Va
             "unavailableDownloadsDir": unavailable.as_ref().map(|p| p.to_string_lossy().into_owned()),
             "downloadsBytes": downloads_bytes(&dir),
             "downloadsCount": count,
-            "cacheBytes": dir_size(&cache_dir(&app_data)),
+            "cacheBytes": dir_size(&cache_dir(&app_data)) + dir_size(&media_cache_dir(&app_data)),
             "appDataDir": app_data.to_string_lossy(),
             "appDataBytes": dir_size(&app_data),
             "sessionDir": session_dir.to_string_lossy(),
@@ -2321,10 +2341,14 @@ mod storage_tests {
         std::fs::create_dir_all(&ejs).unwrap();
         std::fs::write(ejs.join("player.js"), vec![0u8; 1000]).unwrap();
         std::fs::write(cache_dir(&app_data).join("player.qbc"), vec![0u8; 234]).unwrap();
+        let span = media_cache_dir(&app_data).join("abc123");
+        std::fs::create_dir_all(&span).unwrap();
+        std::fs::write(span.join("0-99.bin"), vec![0u8; 100]).unwrap();
         std::fs::write(app_data.join("keep.txt"), b"keep").unwrap();
         assert_eq!(dir_size(&cache_dir(&app_data)), 1234);
-        assert_eq!(clear_backend_cache(&app_data), 1234);
+        assert_eq!(clear_backend_cache(&app_data), 1334);
         assert!(!cache_dir(&app_data).exists());
+        assert!(!media_cache_dir(&app_data).exists());
         assert_eq!(dir_size(&cache_dir(&app_data)), 0);
         assert_eq!(clear_backend_cache(&app_data), 0);
         assert!(app_data.join("keep.txt").exists());
